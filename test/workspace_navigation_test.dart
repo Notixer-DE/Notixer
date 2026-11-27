@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noter/data/document_task.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
@@ -144,6 +145,80 @@ void main() {
     expect(tester.widget<JournalCalendar>(calendar).selected, selected);
     expect(tester.widget<JournalCalendar>(calendar).month, month);
     expect(tester.takeException(), isNull);
+    await _disposeWorkspace(tester, repository);
+  });
+
+  testWidgets('journal overview toggles linked tasks on desktop and phone', (
+    tester,
+  ) async {
+    final today = DateTime.now();
+    final day = DateTime(today.year, today.month, 10);
+    final (journal, linked) = (await tester.runAsync(() async {
+      final store = KnowledgeStore(repository);
+      final journal = await store.journal(day);
+      const source = '- [ ] Parent\n  - [ ] Child\n\n```\n- [ ] Example\n```\n';
+      const copy = '- [ ] Linked child\n';
+      final linked = await store.capture(
+        'Linked journal task',
+        setDocumentTaskLinkId(
+          copy,
+          markdownTaskOffsets(copy).single,
+          'journal-child',
+        ),
+      );
+      await repository.save(
+        journal,
+        MarkdownDocument(
+          setDocumentTaskLinkId(
+            source,
+            markdownTaskOffsets(source).last,
+            'journal-child',
+          ),
+        ).encode(),
+      );
+      return (journal, linked);
+    }))!;
+
+    await launch(tester, const Size(1200, 900));
+    await tester.tap(_destination('journal'));
+    final date = find.byKey(ValueKey('journal-day-${journalDate(day)}'));
+    await settleFileIo(tester, () => date.evaluate().isNotEmpty);
+    await tester.tap(date);
+    final boxes = find.byType(Checkbox);
+    await settleFileIo(tester, () => boxes.evaluate().length == 2);
+
+    Future<void> toggleChild(bool checked) async {
+      final child = boxes.last;
+      await tester.ensureVisible(child);
+      await tester.tap(child);
+      await settleFileIo(
+        tester,
+        () =>
+            boxes.evaluate().length == 2 &&
+            tester.widget<Checkbox>(child).value == checked,
+      );
+      expect(tester.widget<Checkbox>(boxes.first).value, isFalse);
+      expect(find.byType(MarkdownEditorPage), findsNothing);
+      final (entry, other) = (await tester.runAsync(() async {
+        final entry = MarkdownDocument.decode(
+          await repository.load(journal.id),
+        );
+        final other = MarkdownDocument.decode(await repository.load(linked.id));
+        return (entry.source, other.source);
+      }))!;
+      final mark = checked ? 'x' : ' ';
+      expect(entry, contains('- [$mark] Child'));
+      expect(other, contains('- [$mark] Linked child'));
+      expect(entry, contains('- [ ] Example'));
+    }
+
+    await toggleChild(true);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pump();
+    await settleFileIo(tester, () => boxes.evaluate().length == 2);
+    await tester.drag(find.byType(JournalCalendar), const Offset(0, -420));
+    await tester.pumpAndSettle();
+    await toggleChild(false);
     await _disposeWorkspace(tester, repository);
   });
 

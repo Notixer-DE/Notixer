@@ -100,15 +100,17 @@ class MarkdownPreview extends StatefulWidget {
     this.zoom = 1,
     required this.scrollController,
     required this.onToggle,
-    required this.onFollow,
+    this.onFollow,
     this.onCopyTask,
+    this.showImages = true,
   });
   final MarkdownDocument document;
   final double zoom;
   final ScrollController scrollController;
   final void Function(int offset, bool checked) onToggle;
-  final void Function(String href) onFollow;
+  final void Function(String href)? onFollow;
   final void Function(int offset)? onCopyTask;
+  final bool showImages;
   @override
   State<MarkdownPreview> createState() => MarkdownPreviewState();
 }
@@ -143,11 +145,19 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
     final zoomChanged = oldWidget.zoom != widget.zoom;
     final copyChanged =
         (oldWidget.onCopyTask == null) != (widget.onCopyTask == null);
-    if (assetsChanged || zoomChanged || copyChanged) _widgets.clear();
+    final linkChanged =
+        (oldWidget.onFollow == null) != (widget.onFollow == null);
+    final styleChanged =
+        assetsChanged ||
+        zoomChanged ||
+        copyChanged ||
+        linkChanged ||
+        oldWidget.showImages != widget.showImages;
+    if (styleChanged) _widgets.clear();
     if (oldWidget.document.source != widget.document.source) {
       _navigation++;
       _load();
-    } else if (assetsChanged || zoomChanged || copyChanged) {
+    } else if (styleChanged) {
       _makeDelegate();
     }
   }
@@ -214,12 +224,15 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
               compactTaskSpacing: compactTaskSpacing,
               headingKeys: [for (final slug in block.headings) _anchors[slug]!],
               assets: widget.document.assets,
+              showImages: widget.showImages,
               onToggle: (offset, checked) {
                 if (_pendingSource == null) {
                   widget.onToggle(offset, checked);
                 }
               },
-              onFollow: (href) => widget.onFollow(href),
+              onFollow: widget.onFollow == null
+                  ? null
+                  : (href) => widget.onFollow?.call(href),
               onCopyTask: widget.onCopyTask == null
                   ? null
                   : (offset) {
@@ -363,6 +376,7 @@ class _MarkdownBlock extends StatefulWidget {
     required this.compactTaskSpacing,
     required this.headingKeys,
     required this.assets,
+    required this.showImages,
     required this.onToggle,
     required this.onFollow,
     this.onCopyTask,
@@ -373,8 +387,9 @@ class _MarkdownBlock extends StatefulWidget {
   final bool compactTaskSpacing;
   final List<GlobalKey> headingKeys;
   final Map<String, Uint8List> assets;
+  final bool showImages;
   final void Function(int, bool) onToggle;
-  final void Function(String) onFollow;
+  final void Function(String)? onFollow;
   final void Function(int)? onCopyTask;
   @override
   State<_MarkdownBlock> createState() => _MarkdownBlockState();
@@ -413,6 +428,7 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
       styleSheet: style,
       imageDirectory: null,
       imageBuilder: (uri, title, alt) {
+        if (!widget.showImages) return Text(alt ?? 'Attachment');
         final bytes = widget.assets[markdownAssetPath(uri)];
         if (bytes == null) {
           return Text(
@@ -500,10 +516,10 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
 
   @override
   GestureRecognizer createLink(String text, String? href, String title) {
-    final recognizer = TapGestureRecognizer()
-      ..onTap = () {
-        if (href != null) widget.onFollow(href);
-      };
+    final recognizer = TapGestureRecognizer();
+    if (href != null && widget.onFollow != null) {
+      recognizer.onTap = () => widget.onFollow?.call(href);
+    }
     _recognizers.add(recognizer);
     return recognizer;
   }
