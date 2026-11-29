@@ -729,7 +729,7 @@ void main() {
     await tester.tap(find.text('All tags'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Inbox').last);
-    await tester.pumpAndSettle();
+    await waitKnowledge(tester, () => find.text('Inbox').evaluate().isNotEmpty);
     await openSection(tester, 'Tags');
     await tester.tap(find.text('#Inbox'));
     await tester.pumpAndSettle();
