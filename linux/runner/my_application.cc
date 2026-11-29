@@ -12,6 +12,9 @@ struct _MyApplication {
   char** dart_entrypoint_arguments;
   FlMethodChannel* close_channel;
   gboolean close_pending;
+  guint close_timeout;
+  guint close_generation;
+  GCancellable* close_cancellable;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -21,25 +24,68 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+struct CloseRequest {
+  GWeakRef window;
+  guint generation;
+};
+
 // Ask Dart to flush edits before closing the window.
 static void close_ready_cb(GObject* source, GAsyncResult* result, gpointer data) {
-  GtkWidget* window = GTK_WIDGET(data);
-  GtkApplication* application = gtk_window_get_application(GTK_WINDOW(window));
+  auto* request = static_cast<CloseRequest*>(data);
+  g_autoptr(GtkWidget) window = GTK_WIDGET(g_weak_ref_get(&request->window));
+  const guint generation = request->generation;
+  g_weak_ref_clear(&request->window);
+  g_free(request);
+
   g_autoptr(GError) error = nullptr;
   g_autoptr(FlMethodResponse) response = fl_method_channel_invoke_method_finish(
       FL_METHOD_CHANNEL(source), result, &error);
-  if (application != nullptr) {
-    MY_APPLICATION(application)->close_pending = FALSE;
-    FlValue* value = response != nullptr && FL_IS_METHOD_SUCCESS_RESPONSE(response)
-        ? fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response))
-        : nullptr;
-    // Only an explicit veto from Dart keeps the window open.
-    if (value == nullptr || fl_value_get_type(value) != FL_VALUE_TYPE_BOOL ||
-        fl_value_get_bool(value)) {
-      gtk_widget_destroy(window);
-    }
+  if (window == nullptr) return;
+  GtkApplication* application = gtk_window_get_application(GTK_WINDOW(window));
+  if (application == nullptr) return;
+  MyApplication* self = MY_APPLICATION(application);
+  if (generation != self->close_generation) return;
+
+  self->close_pending = FALSE;
+  if (self->close_timeout != 0) {
+    g_source_remove(self->close_timeout);
+    self->close_timeout = 0;
   }
-  g_object_unref(window);
+  g_clear_object(&self->close_cancellable);
+  FlValue* value = response != nullptr && FL_IS_METHOD_SUCCESS_RESPONSE(response)
+      ? fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response))
+      : nullptr;
+  // Only an explicit veto from Dart keeps the window open.
+  if (value == nullptr || fl_value_get_type(value) != FL_VALUE_TYPE_BOOL ||
+      fl_value_get_bool(value)) {
+    gtk_widget_destroy(window);
+  }
+}
+
+static gboolean close_timeout_cb(gpointer data) {
+  GtkWidget* window = GTK_WIDGET(data);
+  GtkApplication* application = gtk_window_get_application(GTK_WINDOW(window));
+  if (application == nullptr) return G_SOURCE_REMOVE;
+  MyApplication* self = MY_APPLICATION(application);
+  self->close_timeout = 0;
+  ++self->close_generation;  // A late reply must not close the window.
+  g_cancellable_cancel(self->close_cancellable);
+  g_clear_object(&self->close_cancellable);
+
+  GtkWidget* dialog = gtk_message_dialog_new(
+      GTK_WINDOW(window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING,
+      GTK_BUTTONS_NONE, "Notixer did not respond while saving.");
+  gtk_message_dialog_format_secondary_text(
+      GTK_MESSAGE_DIALOG(dialog),
+      "Keep the window open to retry, or close it and lose unsaved changes.");
+  gtk_dialog_add_button(GTK_DIALOG(dialog), "Keep Open", GTK_RESPONSE_CANCEL);
+  gtk_dialog_add_button(GTK_DIALOG(dialog), "Close Anyway", GTK_RESPONSE_ACCEPT);
+  gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CANCEL);
+  const gint answer = gtk_dialog_run(GTK_DIALOG(dialog));
+  gtk_widget_destroy(dialog);
+  self->close_pending = FALSE;
+  if (answer == GTK_RESPONSE_ACCEPT) gtk_widget_destroy(window);
+  return G_SOURCE_REMOVE;
 }
 
 static gboolean window_delete_cb(GtkWidget* window, GdkEvent*, gpointer data) {
@@ -47,8 +93,16 @@ static gboolean window_delete_cb(GtkWidget* window, GdkEvent*, gpointer data) {
   if (self->close_channel == nullptr) return FALSE;
   if (!self->close_pending) {
     self->close_pending = TRUE;
+    self->close_cancellable = g_cancellable_new();
+    auto* request = g_new0(CloseRequest, 1);
+    g_weak_ref_init(&request->window, G_OBJECT(window));
+    request->generation = ++self->close_generation;
+    self->close_timeout = g_timeout_add_seconds_full(
+        G_PRIORITY_DEFAULT, 10, close_timeout_cb, g_object_ref(window),
+        g_object_unref);
     fl_method_channel_invoke_method(self->close_channel, "prepareClose", nullptr,
-        nullptr, close_ready_cb, g_object_ref(window));
+                                    self->close_cancellable, close_ready_cb,
+                                    request);
   }
   return TRUE;
 }
@@ -165,6 +219,14 @@ static void my_application_shutdown(GApplication* application) {
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  if (self->close_timeout != 0) {
+    g_source_remove(self->close_timeout);
+    self->close_timeout = 0;
+  }
+  if (self->close_cancellable != nullptr) {
+    g_cancellable_cancel(self->close_cancellable);
+    g_clear_object(&self->close_cancellable);
+  }
   g_clear_object(&self->close_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }

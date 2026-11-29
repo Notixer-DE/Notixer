@@ -4,9 +4,9 @@ A self-hosted synchronization server for Notixer using Loco/Rust, PostgreSQL and
 
 ## Setup with Docker Compose
 
-Compose uses `notixer` as both the PostgreSQL role and database name. PostgreSQL creates them when it initializes an empty volume. To keep an existing database, follow the [in-place upgrade](#upgrade-a-database-initialized-as-noter). To start a fresh instance alongside an older installation, stop the old stack to free the host port, then use `docker compose -p notixer-fresh up -d --build --wait`. This creates separate database and file volumes while preserving the old volumes. Use `-p notixer-fresh` on subsequent Compose commands for that instance.
+Use Docker Compose 2.20 or newer. Compose uses `notixer` as both the PostgreSQL role and database name. PostgreSQL creates them when it initializes an empty volume. To keep an existing database, follow the [in-place upgrade](#upgrade-a-database-initialized-as-noter). To start a fresh instance alongside an older installation, stop the old stack to free the host port, then use `docker compose -p notixer-fresh up -d --build --wait`. This creates separate database and file volumes while preserving the old volumes. Use `-p notixer-fresh` on subsequent Compose commands for that instance.
 
-1. Create the configuration and set a random database password (hexadecimal characters) in `.env`:
+1. Create the configuration and set a randomly generated database password in `.env`:
 
    ```sh
    cp .env.example .env

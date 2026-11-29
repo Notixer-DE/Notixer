@@ -22,7 +22,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && groupadd --gid 10001 noter && useradd --uid 10001 --gid noter --no-create-home noter \
     && mkdir -p /app/data/blobs && chown -R noter:noter /app
 WORKDIR /app
-COPY --from=builder /noter-server /usr/local/bin/noter-server
+COPY --from=builder /noter-server /usr/local/libexec/noter-server
+COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/noter-server
 COPY config ./config
 USER noter
 ENV BLOB_DIR=/app/data/blobs

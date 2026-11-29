@@ -5,4 +5,5 @@ Comment=Handwritten notes and PDF annotations
 Exec=notixer
 Icon=notixer
 Terminal=false
+StartupWMClass=de.noter.noter
 Categories=Office;Graphics;

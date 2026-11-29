@@ -109,8 +109,9 @@ jobs:
           APP_VERSION: ${{ needs.metadata.outputs.version }}
           BUILD_NUMBER: ${{ needs.metadata.outputs.build_number }}
         run: |
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/app/outputs/flutter-apk/app-release.apk
-          badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging build/app/outputs/flutter-apk/app-release.apk)"
+          build_tools="$(bash tools/find-android-build-tools.sh apksigner aapt)"
+          "$build_tools/apksigner" verify --verbose --print-certs build/app/outputs/flutter-apk/app-release.apk
+          badging="$("$build_tools/aapt" dump badging build/app/outputs/flutter-apk/app-release.apk)"
           grep -Fqx "application-label:'Notixer'" <<< "$badging"
           grep -Fq "package: name='de.noter.noter' versionCode='$BUILD_NUMBER'" <<< "$badging"
           mkdir -p release-assets
