@@ -20,6 +20,7 @@ import '../ui/selection_transform_overlay.dart';
 import 'live_canvas.dart';
 import 'live_channel.dart';
 import 'live_sessions.dart';
+import '../ui/busy_progress.dart';
 
 enum _CanvasTool { pen, marker, eraser, lasso }
 
@@ -782,7 +783,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
                 Text(_status),
               ],
             ),
-            if (_busy) const LinearProgressIndicator(),
+            BusyProgress(busy: _busy),
             if (_error case final error?)
               Text(
                 error,

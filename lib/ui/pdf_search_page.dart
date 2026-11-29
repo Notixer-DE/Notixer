@@ -5,6 +5,7 @@ import '../data/notebook.dart';
 import '../data/pdf_search.dart';
 import 'editor.dart';
 import 'document_tab.dart';
+import 'busy_progress.dart';
 
 class PdfSearchPage extends StatefulWidget {
   const PdfSearchPage({
@@ -237,7 +238,7 @@ class _PdfSearchPageState extends State<PdfSearchPage> {
                       '${_hits.length} matches for “$_searchedQuery” · '
                       '$_completed/${_selected.length} ${_selected.length == 1 ? 'document' : 'documents'} searched',
                     ),
-                  if (_searching) const LinearProgressIndicator(),
+                  BusyProgress(busy: _searching),
                   if (_cancelled) const Text('Search cancelled.'),
                   if (_openError != null) Text(_openError!),
                 ],

@@ -807,6 +807,7 @@ class KnowledgeStore {
     bool onlyQuickTodos = false,
     bool completedTasks = false,
     bool includeCompletedTasks = false,
+    ({List<NotebookSearchEntry> entries, List<String> errors})? listing,
     bool Function(Notebook)? includeNote,
     bool Function()? cancelled,
     void Function(int, int)? onProgress,
@@ -824,7 +825,7 @@ class KnowledgeStore {
               (tag) => tag.toLowerCase() == view.tag.toLowerCase(),
             )) &&
         (view.folder.isEmpty || note.folderId == view.folder);
-    final listing = await repository.listForSearch();
+    listing ??= await repository.listForSearch();
     final notes = listing.entries
         .where(
           (entry) =>

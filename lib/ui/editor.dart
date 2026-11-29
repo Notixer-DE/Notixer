@@ -21,6 +21,7 @@ import 'template_library.dart';
 import 'noter_theme.dart';
 import 'document_tab.dart';
 import 'workspace_chrome.dart';
+import 'busy_progress.dart';
 
 class EditorPage extends StatefulWidget {
   const EditorPage({
@@ -1130,7 +1131,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
           SafeArea(
             child: Column(
               children: [
-                if (_busy) const LinearProgressIndicator(),
+                BusyProgress(busy: _busy),
                 if (_showChrome &&
                     !_inlineModeStrip(context) &&
                     _workspaceModes &&

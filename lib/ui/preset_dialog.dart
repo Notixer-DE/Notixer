@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../data/catalog.dart';
+import 'drawing_color_swatch.dart';
 
 class PresetDialog extends StatefulWidget {
   const PresetDialog({super.key, required this.preset});
@@ -61,6 +62,7 @@ class _PresetDialogState extends State<PresetDialog> {
             const SizedBox(height: 16),
             TextFormField(
               controller: color,
+              onChanged: (_) => setState(() {}),
               decoration: const InputDecoration(
                 labelText: 'Color (hex)',
                 prefixText: '#',
@@ -88,7 +90,11 @@ class _PresetDialogState extends State<PresetDialog> {
                           .padLeft(6, '0')
                           .toUpperCase(),
                     ),
-                    icon: Icon(Icons.circle, color: Color(0xFF000000 | c)),
+                    isSelected: int.tryParse(color.text, radix: 16) == c,
+                    icon: DrawingColorSwatch(
+                      Color(0xFF000000 | c),
+                      selected: int.tryParse(color.text, radix: 16) == c,
+                    ),
                   ),
               ],
             ),

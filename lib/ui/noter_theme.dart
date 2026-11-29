@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 
 /// Shared visual language for PDF, Markdown and all supporting screens.
 abstract final class NoterTheme {
-  static const accent = Color(0xFF238B7E);
+  static const accent = Color(0xFF1D766B);
   static const accentStrong = Color(0xFF176B61);
 
   static ButtonStyle selectableIconStyle(ButtonStyle base, Color unselected) =>
@@ -30,6 +30,7 @@ abstract final class NoterTheme {
   static const workspace = Color(0xFFF5F7F7);
   static const active = Color(0xFFEAF5F1);
   static const border = Color(0xFFE7EBE9);
+  static const controlBorder = Color(0xFF74847F);
   static const markupYellow = Color(0xFFFFE481);
   static const markupBlue = Color(0xFFB3E1F4);
   static const markupPink = Color(0xFFF4BBD0);
@@ -177,7 +178,7 @@ abstract final class NoterTheme {
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(6),
-          side: const BorderSide(color: border),
+          side: const BorderSide(color: controlBorder),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -231,7 +232,7 @@ abstract final class NoterTheme {
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
-          borderSide: const BorderSide(color: border),
+          borderSide: const BorderSide(color: controlBorder),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
@@ -243,9 +244,9 @@ abstract final class NoterTheme {
         thickness: const WidgetStatePropertyAll(5),
         radius: const Radius.circular(3),
         thumbColor: WidgetStateProperty.resolveWith(
-          (states) => secondary.withValues(
-            alpha: states.contains(WidgetState.hovered) ? .6 : .3,
-          ),
+          (states) => states.contains(WidgetState.hovered)
+              ? accentStrong
+              : controlBorder,
         ),
       ),
       listTileTheme: ListTileThemeData(
@@ -260,7 +261,7 @@ abstract final class NoterTheme {
       chipTheme: ChipThemeData(
         backgroundColor: Colors.white,
         selectedColor: active,
-        side: const BorderSide(color: border),
+        side: const BorderSide(color: controlBorder),
         shape: rounded,
         labelStyle: text.labelLarge,
         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -312,7 +313,7 @@ abstract final class NoterTheme {
         style: ButtonStyle(
           textStyle: WidgetStatePropertyAll(text.labelLarge),
           shape: WidgetStatePropertyAll(rounded),
-          side: const WidgetStatePropertyAll(BorderSide(color: border)),
+          side: const WidgetStatePropertyAll(BorderSide(color: controlBorder)),
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) =>
                 states.contains(WidgetState.selected) ? active : Colors.white,
