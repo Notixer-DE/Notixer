@@ -804,6 +804,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
               name: p.basename(asset),
               bytes: _session.document.assets[asset]!,
               format: format,
+              fullResolutionImage: true,
             ),
           ),
         );
@@ -1635,7 +1636,37 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     );
   }
 
-  void _toggleFolderSidebar() {
+  Widget _documentSidebar() => WorkspaceSidebar(
+    child: Material(
+      type: MaterialType.transparency,
+      child: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          ListTile(
+            leading: const Icon(Icons.format_list_bulleted),
+            title: const Text('Outline'),
+            onTap: _outline,
+          ),
+          const Divider(),
+          const ListTile(title: Text('Backlinks')),
+          if (_backlinks.isEmpty)
+            const ListTile(subtitle: Text('No backlinks yet.')),
+          for (final note in _backlinks)
+            ListTile(
+              leading: const Icon(Icons.link),
+              title: Text(
+                note.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => _open(note, anchor: ''),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  void _toggleSidebar() {
     setState(() => _showSidebar = !_showSidebar);
     unawaited(
       widget.repository.catalog.displayPreferences
@@ -2080,17 +2111,27 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                       titleSpacing: 0,
                       title: Row(
                         children: [
-                          if (desktop && widget.tabController == null)
+                          if (desktop)
                             IconButton(
-                              tooltip: _showSidebar
-                                  ? 'Hide folders'
-                                  : 'Show folders',
+                              tooltip: widget.tabController != null
+                                  ? (_showSidebar
+                                        ? 'Hide sidebar'
+                                        : 'Show sidebar')
+                                  : (_showSidebar
+                                        ? 'Hide folders'
+                                        : 'Show folders'),
                               isSelected: _showSidebar,
-                              icon: const Icon(Icons.folder_outlined),
-                              selectedIcon: const Icon(
-                                Icons.folder_open_outlined,
+                              icon: Icon(
+                                widget.tabController != null
+                                    ? Icons.view_sidebar_outlined
+                                    : Icons.folder_outlined,
                               ),
-                              onPressed: _toggleFolderSidebar,
+                              selectedIcon: Icon(
+                                widget.tabController != null
+                                    ? Icons.view_sidebar
+                                    : Icons.folder_open_outlined,
+                              ),
+                              onPressed: _toggleSidebar,
                             ),
                           if (!desktop || widget.tabController == null)
                             IconButton(
@@ -2210,11 +2251,13 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                   SafeArea(
                     child: Row(
                       children: [
-                        if (desktop &&
-                            widget.tabController == null &&
-                            _showChrome &&
-                            _showSidebar)
-                          SizedBox(width: 196, child: _rail()),
+                        if (desktop && _showChrome && _showSidebar)
+                          SizedBox(
+                            width: 196,
+                            child: widget.tabController == null
+                                ? _rail()
+                                : _documentSidebar(),
+                          ),
                         if (desktop &&
                             widget.tabController == null &&
                             _showChrome &&
