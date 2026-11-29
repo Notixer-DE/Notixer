@@ -435,10 +435,18 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
             'Image unavailable: ${alt ?? uri}. External images are not loaded automatically.',
           );
         }
-        return Image.memory(
+        final image = Image.memory(
           bytes,
           cacheWidth: 1400,
           errorBuilder: (_, _, _) => const Text('Could not display the image.'),
+        );
+        if (widget.onFollow == null) return image;
+        return Tooltip(
+          message: 'Open image viewer',
+          child: InkWell(
+            onTap: () => widget.onFollow?.call(uri.toString()),
+            child: image,
+          ),
         );
       },
       checkboxBuilder: (checked) {

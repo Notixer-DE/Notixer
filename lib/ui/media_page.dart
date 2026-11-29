@@ -22,10 +22,12 @@ class MediaPage extends StatefulWidget {
     this.repository,
     this.tabController,
     this.onLibrary,
+    this.fullResolutionImage = false,
   });
   final String name;
   final Uint8List bytes;
   final MediaFormat format;
+  final bool fullResolutionImage;
   final Notebook? note;
   final LocalNotebookRepository? repository;
   final DocumentTabController? tabController;
@@ -289,7 +291,7 @@ class _MediaPageState extends State<MediaPage> {
                     child: Center(
                       child: Image.memory(
                         widget.bytes,
-                        cacheWidth: 2048,
+                        cacheWidth: widget.fullResolutionImage ? null : 2048,
                         fit: BoxFit.contain,
                         errorBuilder: (_, _, _) =>
                             const Text('This image cannot be displayed.'),

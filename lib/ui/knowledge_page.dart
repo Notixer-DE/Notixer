@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../data/document_task.dart';
 import '../data/file_gateway.dart';
 import '../data/knowledge.dart';
@@ -11,6 +12,7 @@ import '../data/library_backup.dart';
 import '../data/notebook.dart';
 import '../data/quick_todos.dart';
 import '../data/markdown_document.dart';
+import '../data/markdown_library.dart';
 import 'journal_calendar.dart';
 import 'journal_template_dialog.dart';
 import 'markdown_editor.dart';
@@ -1390,6 +1392,29 @@ class KnowledgePageState extends State<KnowledgePage> {
     });
   }
 
+  Future<void> _followJournalLink(Notebook journal, String href) async {
+    final uri = Uri.tryParse(href);
+    if (uri == null) return;
+    if (uri.scheme == 'http' || uri.scheme == 'https') {
+      await _work(() async {
+        if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          throw const FormatException('Could not open the link.');
+        }
+      });
+      return;
+    }
+    final note = MarkdownLibrary.target(
+      _notes.where(widget.includeNote ?? (_) => true).toList(),
+      journal,
+      href,
+    );
+    if (note != null) {
+      await _showJournalNote(note, anchor: uri.fragment);
+    } else if (mounted) {
+      setState(() => _error = 'Could not find the linked file.');
+    }
+  }
+
   Widget _journalDetail(Notebook note) {
     final key = (note.id, note.modified);
     if (_journalPreviewKey != key) {
@@ -1415,6 +1440,9 @@ class KnowledgePageState extends State<KnowledgePage> {
             : cutoff > 0
             ? '${source.substring(0, cutoff)}\n\n…'
             : '${visibleTaskText(source.split('\n').first).characters.take(limit)}…';
+        // Preserve source offsets for the checklist while suppressing the
+        // empty bullet inserted by the default journal template.
+        final preview = excerpt.replaceAll('## Notes\n- \n', '## Notes\n  \n');
         return Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -1427,11 +1455,12 @@ class KnowledgePageState extends State<KnowledgePage> {
                 physics: const NeverScrollableScrollPhysics(),
                 slivers: [
                   MarkdownPreview(
-                    document: MarkdownDocument(excerpt),
+                    document: MarkdownDocument(preview),
                     showImages: false,
                     scrollController: _journalPreviewScroll,
                     onToggle: (offset, checked) =>
                         _toggleJournalTask(note, source, offset, checked),
+                    onFollow: (href) => _followJournalLink(note, href),
                   ),
                 ],
               ),
