@@ -399,7 +399,11 @@ async fn viewer(socket: &mut WebSocket, room: &Room, mut events: broadcast::Rece
             _ = ended.changed() => {},
             _ = publisher.changed() => {
                 let offline = publisher.borrow_and_update().is_none();
-                if offline && !send(socket, Message::Text("host-offline".into())).await {
+                // Once the room has ended, dropping the publisher also wakes
+                // this branch. Termination takes precedence over host status.
+                if offline && !*ended.borrow() &&
+                    !send(socket, Message::Text("host-offline".into())).await
+                {
                     return;
                 }
             }
