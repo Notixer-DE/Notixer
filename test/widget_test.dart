@@ -6,6 +6,7 @@ import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/main.dart';
+import 'package:noter/ui/library.dart';
 import 'package:noter/ui/notebook_preview.dart';
 import 'package:noter/ui/noter_theme.dart';
 
@@ -53,6 +54,35 @@ void main() {
     await repository.create('Lecture', pdf, paper: 'lined');
   });
   tearDown(() => directory.delete(recursive: true));
+  testWidgets('file preview preserves room for the library list', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(home: LibraryPage(repository: repository)),
+    );
+    final actions = find.byTooltip('Note actions');
+    await settleFileIo(tester, () => actions.evaluate().isNotEmpty);
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Preview'));
+    await tester.pump();
+    final close = find.byTooltip('Close file preview');
+    expect(close, findsOneWidget);
+
+    tester.view.physicalSize = const Size(1080, 900);
+    await tester.pump();
+    expect(close, findsNothing);
+    await tester.tap(find.byTooltip('Hide folders'));
+    await tester.pump();
+    expect(close, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a library PDF can be saved directly to a device file', (
     tester,
   ) async {

@@ -16,12 +16,13 @@ class LibraryNavigation extends StatelessWidget {
     required this.onFolder,
     required this.onTag,
     required this.onManage,
+    this.showDivider = true,
   });
 
   final List<Notebook> notes;
   final List<NoteFolder> folders;
   final String? folder, tag;
-  final bool enabled;
+  final bool enabled, showDivider;
   final ValueChanged<String?> onFolder, onTag;
   final VoidCallback onManage;
 
@@ -42,6 +43,7 @@ class LibraryNavigation extends StatelessWidget {
           selectedTileColor: NoterTheme.active,
         );
     return WorkspaceSidebar(
+      showDivider: showDivider,
       child: Material(
         color: Colors.white,
         child: ListTileTheme(
