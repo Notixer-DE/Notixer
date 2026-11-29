@@ -335,6 +335,94 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('empty Today and Files offer direct creation and import', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 980);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(
+      () async => repository.delete((await repository.list()).single.id),
+    );
+    await tester.pumpWidget(NoterApp(repository: repository));
+    final create = find.text('Create a file');
+    final import = find.text('Import a file');
+    await settleFileIo(tester, () => create.evaluate().isNotEmpty);
+    expect(import, findsOneWidget);
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AlertDialog, 'New file'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settleFileIo(
+      tester,
+      () => find.byType(AlertDialog).evaluate().isEmpty,
+    );
+    await openWorkspaceFiles(tester);
+    await settleFileIo(tester, () => create.evaluate().isNotEmpty);
+    expect(import, findsOneWidget);
+  });
+
+  testWidgets(
+    'Files sorts results, clears search and tags the whole selection',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 980);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.runAsync(
+        () => repository.create(
+          'Algebra',
+          MarkdownDocument('Draft').encode(),
+          paper: 'markdown',
+        ),
+      );
+      await tester.pumpWidget(NoterApp(repository: repository));
+      await openWorkspaceFiles(tester);
+      await settleFileIo(
+        tester,
+        () => find.text('Algebra').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byTooltip('Sort files'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Title A–Z'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 files · Title A–Z'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Algebra')).dy,
+        lessThan(tester.getTopLeft(find.text('Lecture')).dy),
+      );
+
+      final search = find.widgetWithText(TextField, 'Search file titles');
+      await tester.enterText(search, 'Algebra');
+      await tester.pumpAndSettle();
+      expect(find.text('Lecture'), findsNothing);
+      await tester.tap(find.byTooltip('Clear title search'));
+      await tester.pumpAndSettle();
+      expect(find.text('Lecture'), findsOneWidget);
+      await tester.enterText(search, 'Algebra');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reset filters'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+      await tester.tap(find.byTooltip('Select files'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Select all visible files'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Add tag to selected files'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Tag'), 'Study');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Add tag'));
+      await settleFileIo(
+        tester,
+        () => find.text('2 notes tagged.').evaluate().isNotEmpty,
+      );
+      final notes = (await tester.runAsync(repository.list))!;
+      expect(notes.map((note) => note.tags), everyElement(['Study']));
+    },
+  );
+
   testWidgets(
     'folder and tag filters combine with search',
     (tester) async {

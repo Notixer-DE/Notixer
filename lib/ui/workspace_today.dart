@@ -19,6 +19,8 @@ class WorkspaceToday extends StatefulWidget {
     required this.revision,
     required this.recentIds,
     required this.onOpen,
+    required this.onCreateFile,
+    required this.onImportFile,
     required this.onTasks,
     required this.onStudy,
     required this.onJournal,
@@ -31,7 +33,7 @@ class WorkspaceToday extends StatefulWidget {
   final int revision;
   final List<String> recentIds;
   final ValueChanged<Notebook> onOpen;
-  final VoidCallback onTasks;
+  final VoidCallback onTasks, onCreateFile, onImportFile;
   final void Function({required bool addEntry}) onJournal;
   final Future<void> Function() onStudy;
   final Future<void> Function(Notebook? note) onChangeTask;
@@ -400,7 +402,32 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                                 'Continue reading',
                                 Icons.menu_book_outlined,
                                 [
-                                  if (recent.isEmpty)
+                                  if (snapshot.hasData && notes.isEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        16,
+                                        0,
+                                        16,
+                                        16,
+                                      ),
+                                      child: Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: [
+                                          FilledButton.icon(
+                                            onPressed: widget.onCreateFile,
+                                            icon: const Icon(Icons.add),
+                                            label: const Text('Create a file'),
+                                          ),
+                                          OutlinedButton.icon(
+                                            onPressed: widget.onImportFile,
+                                            icon: const Icon(Icons.file_open),
+                                            label: const Text('Import a file'),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  else if (recent.isEmpty)
                                     const ListTile(
                                       title: Text(
                                         'Open a PDF or Markdown note to start.',

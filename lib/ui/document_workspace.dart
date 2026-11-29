@@ -623,6 +623,10 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                     note,
                     anchor: note.isMarkdown ? 'resume:reading' : null,
                   ),
+                  onCreateFile: () =>
+                      _action(_library.commands[AppShortcut.newNote]),
+                  onImportFile: () =>
+                      _action(_library.commands[AppShortcut.importFile]),
                   onTasks: () =>
                       _openArea(WorkspaceArea.tasks, taskView: 'today'),
                   onStudy: _startStudying,
