@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'catalog.dart';
 import 'journal_template.dart';
 import 'document_task.dart';
 import 'file_gateway.dart';
@@ -168,8 +169,12 @@ class KnowledgeTask {
   final Duration? workTime, countdown;
   QuickTodo? get todo => quickTodo ?? documentTodo;
   bool get isQuickTodo => quickTodo != null || _isQuickTodo(note);
-  String? get projectFolderId =>
-      quickTodo?.project ?? (_isQuickTodo(note) ? note.folderId : null);
+  NoteFolder? projectFolder(LibraryCatalog catalog) => catalog.projectFolder(
+    isQuickTodo
+        ? quickTodo?.project ?? note.folderId
+        : documentTodo?.documentProjectId,
+    isQuickTodo ? null : documentTodo?.project,
+  );
   bool get done => todo?.done ?? false;
 
   KnowledgeTask withTimer({
@@ -684,6 +689,7 @@ class KnowledgeStore {
         document.source,
         task.offset,
         project: project?.name,
+        projectId: project?.id,
         due: date,
       );
       if (source == document.source) return current;
@@ -814,6 +820,8 @@ class KnowledgeStore {
     void Function(KnowledgeScan)? onPartial,
   }) async {
     final completed = completedTasks || view.completedTasks;
+    final filterByProject = view.tasksOnly && view.folder.isNotEmpty;
+    if (filterByProject) await repository.catalog.load();
     bool matchesFilters(Notebook note) =>
         (!view.tasksOnly || note.isMarkdown) &&
         (view.kind == 'all' ||
@@ -824,7 +832,11 @@ class KnowledgeStore {
             note.tags.any(
               (tag) => tag.toLowerCase() == view.tag.toLowerCase(),
             )) &&
-        (view.folder.isEmpty || note.folderId == view.folder);
+        (view.folder.isEmpty ||
+            filterByProject ||
+            note.folderId == view.folder);
+    bool matchesProject(KnowledgeTask task) =>
+        task.projectFolder(repository.catalog)?.id == view.folder;
     listing ??= await repository.listForSearch();
     final notes = listing.entries
         .where(
@@ -875,7 +887,10 @@ class KnowledgeStore {
           }
           final task = KnowledgeTask.fromQuickTodo(todo);
           final note = task.note;
-          if (!matchesFilters(note)) continue;
+          if (!matchesFilters(note) ||
+              (filterByProject && !matchesProject(task))) {
+            continue;
+          }
           tasks.add(task);
           hits.add(KnowledgeHit(note, todo.text, task.anchor));
         }
@@ -899,8 +914,21 @@ class KnowledgeStore {
         completed: completed,
         includeCompleted: includeCompletedTasks,
       );
-      hits.addAll(batch.hits);
-      tasks.addAll(batch.tasks);
+      if (filterByProject) {
+        final matchingTasks = batch.tasks.where(matchesProject).toList();
+        final locations = {
+          for (final task in matchingTasks) (task.note.id, task.anchor),
+        };
+        hits.addAll(
+          batch.hits.where(
+            (hit) => locations.contains((hit.note.id, hit.anchor)),
+          ),
+        );
+        tasks.addAll(matchingTasks);
+      } else {
+        hits.addAll(batch.hits);
+        tasks.addAll(batch.tasks);
+      }
       warnings.addAll(batch.warnings);
       done += batch.processed;
       if (done == notes.length ||

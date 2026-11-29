@@ -553,10 +553,8 @@ class KnowledgePageState extends State<KnowledgePage> {
   Future<void> _planTodo(KnowledgeTask task) async {
     final plan = await showDialog<TodoPlan>(
       context: context,
-      builder: (_) => PlanTodoDialog(
-        task: task,
-        folders: widget.repository.catalog.folders,
-      ),
+      builder: (_) =>
+          PlanTodoDialog(task: task, catalog: widget.repository.catalog),
     );
     if (!mounted || plan == null) return;
     await _work(() async {
@@ -583,11 +581,8 @@ class KnowledgePageState extends State<KnowledgePage> {
     if (mounted && _error == null) await _search();
   }
 
-  String? _taskProject(KnowledgeTask task) {
-    final catalog = widget.repository.catalog;
-    if (task.documentTodo?.project case final name?) return name;
-    return catalog.folderName(task.projectFolderId);
-  }
+  String? _taskProject(KnowledgeTask task) =>
+      task.projectFolder(widget.repository.catalog)?.name;
 
   List<KnowledgeHit> _taskHits(KnowledgeScan scan, String today) {
     final include = widget.includeNote;
@@ -600,17 +595,15 @@ class KnowledgePageState extends State<KnowledgePage> {
       return visible;
     }
     final catalog = widget.repository.catalog;
-    final selected = catalog.folderName(_projectFilter);
+    final selected = catalog.projectFolder(_projectFilter, null);
     final hits = visible.where((hit) {
       final task = scan.tasksByLocation['${hit.note.id}:${hit.anchor}'];
       if (task == null || !task.canPlan) return false;
-      final project = _taskProject(task);
+      final project = task.projectFolder(catalog);
       return switch (_taskView) {
         _TaskView.unsorted => task.isQuickTodo && project == null,
         _TaskView.projects =>
-          project != null &&
-              (selected == null ||
-                  project.toLowerCase() == selected.toLowerCase()),
+          project != null && (selected == null || project.id == selected.id),
         _TaskView.today => switch (task.due) {
           final String due => due.compareTo(today) <= 0,
           null => false,

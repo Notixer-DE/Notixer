@@ -11,10 +11,10 @@ typedef TodoPlan = ({
 });
 
 class PlanTodoDialog extends StatefulWidget {
-  const PlanTodoDialog({super.key, required this.task, required this.folders});
+  const PlanTodoDialog({super.key, required this.task, required this.catalog});
 
   final KnowledgeTask task;
-  final List<NoteFolder> folders;
+  final LibraryCatalog catalog;
 
   @override
   State<PlanTodoDialog> createState() => _PlanTodoDialogState();
@@ -22,17 +22,7 @@ class PlanTodoDialog extends StatefulWidget {
 
 class _PlanTodoDialogState extends State<PlanTodoDialog> {
   static const _newProject = ':new-project:';
-  late String _project =
-      widget.folders
-          .where((folder) {
-            final name = widget.task.documentTodo?.project;
-            return name == null
-                ? folder.id == widget.task.projectFolderId
-                : folder.name.toLowerCase() == name.toLowerCase();
-          })
-          .firstOrNull
-          ?.id ??
-      '';
+  late String _project = widget.task.projectFolder(widget.catalog)?.id ?? '';
   String _projectName = '';
   late String _text = widget.task.text;
   late DateTime? _due = DateTime.tryParse(widget.task.due ?? '');
@@ -80,7 +70,7 @@ class _PlanTodoDialogState extends State<PlanTodoDialog> {
             ),
             items: [
               const DropdownMenuItem(value: '', child: Text('Unsorted')),
-              for (final folder in widget.folders)
+              for (final folder in widget.catalog.folders)
                 DropdownMenuItem(
                   value: folder.id,
                   child: Text(folder.name, overflow: TextOverflow.ellipsis),

@@ -154,10 +154,8 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
     try {
       final plan = await showDialog<TodoPlan>(
         context: context,
-        builder: (_) => PlanTodoDialog(
-          task: task,
-          folders: widget.repository.catalog.folders,
-        ),
+        builder: (_) =>
+            PlanTodoDialog(task: task, catalog: widget.repository.catalog),
       );
       if (!mounted || plan == null) return;
       if (task.quickTodo == null && !await FileGateway.prepareClose()) return;
@@ -317,9 +315,11 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                                           'Overdue'
                                         else
                                           'Today',
-                                        ?widget.repository.catalog.folderName(
-                                          task.projectFolderId,
-                                        ),
+                                        ?task
+                                            .projectFolder(
+                                              widget.repository.catalog,
+                                            )
+                                            ?.name,
                                         if (task.quickTodo == null)
                                           task.note.title,
                                       ].join(' · '),
