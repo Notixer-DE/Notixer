@@ -158,6 +158,20 @@ void main() {
         expect(find.byKey(ValueKey('document-tab-${a.id}')), findsOneWidget);
         expect(pane.viewer.zoom, closeTo(zoom, .001));
 
+        await tester.tap(find.byTooltip('Open library and another note'));
+        await io();
+        await tester.tap(find.byKey(const ValueKey('workspace-today')));
+        await io();
+        expect(find.byTooltip('Local library'), findsOneWidget);
+        await tester.tap(find.byTooltip('Hide document tabs'));
+        await io();
+        expect(tabsBar, findsNothing);
+        await tester.tap(find.byTooltip('Show document tabs'));
+        await io();
+        expect(tabsBar, findsOneWidget);
+        await tester.tap(find.byKey(ValueKey('document-tab-${a.id}')));
+        await io();
+
         expect(pane.editing.tool, isNull);
         await tester.tap(find.byKey(const ValueKey('pdf-mode-draw')));
         await io();
