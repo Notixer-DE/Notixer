@@ -65,10 +65,12 @@ class FileGateway {
   static const _channel = MethodChannel('de.noter/files');
 
   static String exportName(String title, String extension) {
-    final suffix = '.$extension';
+    var suffix = '.$extension';
     var stem = title.replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1F]'), '_').trim();
     if (stem.toLowerCase().endsWith(suffix.toLowerCase())) {
-      stem = stem.substring(0, stem.length - suffix.length);
+      final suffixStart = stem.length - suffix.length;
+      suffix = stem.substring(suffixStart);
+      stem = stem.substring(0, suffixStart);
     }
     stem = stem.replaceAll(RegExp(r'^[ .]+|[ .]+$'), '');
     if (stem.isEmpty) stem = 'Notixer';
