@@ -222,6 +222,72 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.linux}),
   );
 
+  testWidgets('search updates on filter changes and after editing a result', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final store = KnowledgeStore(repository);
+      await store.capture('Editable note', 'Old orbital phrase.');
+      final done = await store.addQuickTodo('Completed orbital task');
+      await store.changeTaskStatus(done, true);
+    });
+    await launch(tester, const Size(1100, 900));
+    await tester.tap(find.byTooltip('Search (Ctrl + K)'));
+    final search = find.widgetWithText(
+      TextField,
+      'Search titles, text and tasks',
+    );
+    await settleFileIo(tester, () => search.evaluate().isNotEmpty);
+    await tester.enterText(search, 'orbital');
+    await tester.tap(find.byTooltip('Search'));
+    final old = find.text('Old orbital phrase.');
+    final completed = find.text('Completed orbital task');
+    await settleFileIo(tester, () => old.evaluate().isNotEmpty);
+    await tester.tap(completed);
+    await tester.pumpAndSettle();
+    expect(find.text('Plan to-do'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    final filters = find.byTooltip('Show search filters');
+    if (filters.evaluate().isNotEmpty) {
+      await tester.tap(filters);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('All files'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PDFs').last);
+    await settleFileIo(
+      tester,
+      () => find.text('No matches.').evaluate().isNotEmpty,
+    );
+    expect(old, findsNothing);
+    await tester.tap(find.text('PDFs').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All files').last);
+    await settleFileIo(tester, () => old.evaluate().isNotEmpty);
+
+    await tester.tap(old);
+    await settleFileIo(
+      tester,
+      () => find.byType(MarkdownEditorPage).evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Edit').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('markdown-source')),
+      'An unrelated phrase.',
+    );
+    await tester.tap(find.byTooltip('Back to library'));
+    await settleFileIo(
+      tester,
+      () => search.evaluate().isNotEmpty && completed.evaluate().isNotEmpty,
+    );
+    expect(old, findsNothing);
+    expect(tester.widget<TextField>(search).controller!.text, 'orbital');
+    await _disposeWorkspace(tester, repository);
+  });
+
   testWidgets('journal overview toggles linked tasks on desktop and phone', (
     tester,
   ) async {

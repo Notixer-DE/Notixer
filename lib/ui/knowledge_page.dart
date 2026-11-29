@@ -128,7 +128,8 @@ class KnowledgePageState extends State<KnowledgePage> {
       _busy = false,
       _searching = false,
       _cancelRequested = false;
-  int _generation = 0, _completed = 0, _total = 0;
+  int _generation = 0, _reloadRequest = 0, _completed = 0, _total = 0;
+  Completer<void>? _operation;
   String? _error, _backupStatus;
   KnowledgeScan? _scan;
   List<Notebook> _notes = [];
@@ -141,6 +142,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       (_taskView == _TaskView.all && _completedAllTasksOnly);
   bool get _fixedTag => _section == 'Inbox';
   bool get _autoSearch => _taskSection || _section == 'Inbox';
+  bool get _resultsSection => _section == 'Search' || _autoSearch;
   @override
   void initState() {
     super.initState();
@@ -194,9 +196,8 @@ class KnowledgePageState extends State<KnowledgePage> {
         _searchFocus.requestFocus();
       }
       if (_section != 'Search' || _scan == null || revised || applyView) {
-        await _reload();
+        await _reload(runSearch: applyView, clearResults: applyView);
       }
-      if (mounted && applyView && _scan == null) await _search();
       if (mounted && widget.active && requested && widget.addJournalEntry) {
         await _appendJournal();
       }
@@ -213,8 +214,21 @@ class KnowledgePageState extends State<KnowledgePage> {
     super.dispose();
   }
 
+  void _finishOperation() {
+    final operation = _operation;
+    _operation = null;
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _searching = false;
+      });
+    }
+    operation?.complete();
+  }
+
   Future<void> _work(Future<void> Function() action) async {
     if (_busy) return;
+    _operation = Completer<void>();
     setState(() {
       _busy = true;
       _error = null;
@@ -224,7 +238,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _finishOperation();
     }
   }
 
@@ -255,11 +269,24 @@ class KnowledgePageState extends State<KnowledgePage> {
     }
   });
 
-  Future<void> _reload() async {
-    final refreshResults = _scan != null || _autoSearch;
+  Future<void> _reload({
+    bool runSearch = false,
+    bool clearResults = false,
+  }) async {
+    final request = ++_reloadRequest;
+    final refreshResults =
+        runSearch || _searching || _scan != null || _autoSearch;
+    if (_searching) _generation++;
+    while (mounted && request == _reloadRequest && _operation != null) {
+      await _operation!.future;
+    }
+    if (!mounted || request != _reloadRequest) return;
     await _load();
-    if (mounted && _error == null && refreshResults) {
-      await _search(keepResults: true);
+    if (mounted &&
+        request == _reloadRequest &&
+        _error == null &&
+        refreshResults) {
+      await _search(keepResults: !clearResults);
     }
   }
 
@@ -268,7 +295,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     query: _query.text.trim(),
     tag: _fixedTag ? _section : _tag,
     folder: _folder,
-    kind: _kind,
+    kind: _taskSection ? 'all' : _kind,
     openTasks: _taskSection
         ? !_showCompletedTasks
         : _section == 'Search' && _onlyTasks,
@@ -279,8 +306,13 @@ class KnowledgePageState extends State<KnowledgePage> {
   void submitSearch() => unawaited(_search());
 
   Future<void> _search({bool keepResults = false}) async {
-    if (_busy) return;
     final generation = ++_generation;
+    while (mounted && generation == _generation && _operation != null) {
+      await _operation!.future;
+    }
+    if (!mounted || generation != _generation || !_resultsSection) return;
+    final view = _view;
+    _operation = Completer<void>();
     setState(() {
       _busy = true;
       _error = null;
@@ -292,10 +324,10 @@ class KnowledgePageState extends State<KnowledgePage> {
     });
     try {
       final result = await _store.scan(
-        _view,
+        view,
         includeNote: widget.includeNote,
         includeCompletedTasks:
-            widget.embedded && _section == 'Search' && !_view.tasksOnly,
+            widget.embedded && _section == 'Search' && !view.tasksOnly,
         cancelled: () =>
             !mounted || generation != _generation || _cancelRequested,
         onProgress: (done, total) {
@@ -325,12 +357,7 @@ class KnowledgePageState extends State<KnowledgePage> {
         setState(() => _error = '$error');
       }
     } finally {
-      if (mounted && generation == _generation) {
-        setState(() {
-          _busy = false;
-          _searching = false;
-        });
-      }
+      _finishOperation();
     }
   }
 
@@ -674,8 +701,14 @@ class KnowledgePageState extends State<KnowledgePage> {
     return details.isEmpty ? null : details.join(' · ');
   }
 
+  void _changeSearchFilter(VoidCallback apply) {
+    setState(apply);
+    unawaited(_search());
+  }
+
   Widget _results() {
     final scan = _scan;
+    final canFilter = !_busy || _searching;
     final today = journalDate(DateTime.now());
     final hits = scan == null ? const <KnowledgeHit>[] : _taskHits(scan, today);
     final taskIndices = <(String, String), int>{
@@ -686,7 +719,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     final filtersVisible =
         _filtersExpanded ?? NoterTheme.desktopControls(context);
     final activeFilters = [
-      _kind != 'all',
+      !_taskSection && _kind != 'all',
       !_fixedTag && _tag.isNotEmpty,
       _folder.isNotEmpty,
       _section == 'Search' && (_onlyTasks || _completedOnly),
@@ -790,30 +823,31 @@ class KnowledgePageState extends State<KnowledgePage> {
                         runSpacing: 8,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          DropdownButton<String>(
-                            value: _kind,
-                            items: const [
-                              DropdownMenuItem(
-                                value: 'all',
-                                child: Text('All files'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'markdown',
-                                child: Text('Markdown'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'pdf',
-                                child: Text('PDFs'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'media',
-                                child: Text('Media'),
-                              ),
-                            ],
-                            onChanged: _busy
-                                ? null
-                                : (v) => setState(() => _kind = v!),
-                          ),
+                          if (!_taskSection)
+                            DropdownButton<String>(
+                              value: _kind,
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'all',
+                                  child: Text('All files'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'markdown',
+                                  child: Text('Markdown'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'pdf',
+                                  child: Text('PDFs'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'media',
+                                  child: Text('Media'),
+                                ),
+                              ],
+                              onChanged: canFilter
+                                  ? (v) => _changeSearchFilter(() => _kind = v!)
+                                  : null,
+                            ),
                           if (!_fixedTag)
                             DropdownButton<String>(
                               value: _tag,
@@ -839,9 +873,9 @@ class KnowledgePageState extends State<KnowledgePage> {
                                     ),
                                   ),
                               ],
-                              onChanged: _busy
-                                  ? null
-                                  : (v) => setState(() => _tag = v!),
+                              onChanged: canFilter
+                                  ? (v) => _changeSearchFilter(() => _tag = v!)
+                                  : null,
                             ),
                           DropdownButton<String>(
                             value: _folder,
@@ -878,9 +912,9 @@ class KnowledgePageState extends State<KnowledgePage> {
                                   ),
                                 ),
                             ],
-                            onChanged: _busy
-                                ? null
-                                : (v) => setState(() => _folder = v!),
+                            onChanged: canFilter
+                                ? (v) => _changeSearchFilter(() => _folder = v!)
+                                : null,
                           ),
                           if (_section == 'Search' ||
                               (_taskSection && _taskView == _TaskView.all))
@@ -909,20 +943,17 @@ class KnowledgePageState extends State<KnowledgePage> {
                                   child: Text('Completed tasks only'),
                                 ),
                               ],
-                              onChanged: _busy
-                                  ? null
-                                  : (value) {
-                                      setState(() {
-                                        if (_taskSection) {
-                                          _completedAllTasksOnly =
-                                              value == 'completed';
-                                        } else {
-                                          _onlyTasks = value == 'open';
-                                          _completedOnly = value == 'completed';
-                                        }
-                                      });
-                                      if (_taskSection) unawaited(_search());
-                                    },
+                              onChanged: canFilter
+                                  ? (value) => _changeSearchFilter(() {
+                                      if (_taskSection) {
+                                        _completedAllTasksOnly =
+                                            value == 'completed';
+                                      } else {
+                                        _onlyTasks = value == 'open';
+                                        _completedOnly = value == 'completed';
+                                      }
+                                    })
+                                  : null,
                             ),
 
                           if (!_taskSection || _taskView == _TaskView.all)
@@ -1105,9 +1136,7 @@ class KnowledgePageState extends State<KnowledgePage> {
                 onTap: _busy && (!_searching || task?.quickTodo != null)
                     ? null
                     : task?.quickTodo != null
-                    ? task!.quickTodo!.done
-                          ? null
-                          : () => _planTodo(task)
+                    ? () => _planTodo(task!)
                     : () => _open(hit.note, hit.anchor),
               );
               return task == null || !_view.tasksOnly
@@ -1607,6 +1636,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     _folder = view.folder;
     _onlyTasks = view.openTasks;
     _completedOnly = view.completedTasks;
+    _scan = null;
   }
 
   Widget _views() => ListView(
@@ -1836,6 +1866,8 @@ class KnowledgePageState extends State<KnowledgePage> {
     ],
   );
   void _selectSection(String section) {
+    _generation++;
+    _reloadRequest++;
     if (widget.shortcuts != null) _hubFocus.requestFocus();
     setState(() {
       _section = section == unsortedTodos ? 'Tasks' : section;
