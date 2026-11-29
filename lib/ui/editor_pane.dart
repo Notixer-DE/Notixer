@@ -117,8 +117,8 @@ class EditorPaneState extends State<EditorPane> {
   final Set<String> _revealed = {};
   String? _selectedTape, _unsavedRating;
   bool _rating = false;
-  PdfEditTool? _returnTool = PdfEditTool.ink;
   PdfEditTool? _normalTool = PdfEditTool.ink;
+  bool _modeActivationPending = false;
   PdfEditingController get editing => widget.session.editing;
   bool _positionReady = false;
   final _initialPosition = Completer<void>();
@@ -230,10 +230,9 @@ class EditorPaneState extends State<EditorPane> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await widget.session.toolReady;
       if (!mounted) return;
-      _normalTool = widget.readOnlyMode
-          ? null
-          : widget.session.baseTool ??
-                (widget.startDrawing ? PdfEditTool.ink : null);
+      _normalTool =
+          widget.session.baseTool ??
+          (widget.readOnlyMode || widget.startDrawing ? PdfEditTool.ink : null);
       if (mounted && widget.active) activateTools();
       if (!mounted) return;
       final positions = widget.session.repository.catalog.readingPositions;
@@ -263,6 +262,23 @@ class EditorPaneState extends State<EditorPane> {
     });
   }
 
+  @override
+  void didUpdateWidget(EditorPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.readOnlyMode == widget.readOnlyMode) return;
+    if (widget.readOnlyMode) {
+      _mode = _Mode.normal;
+      _learning = false;
+    }
+    _modeActivationPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _modeActivationPending = false;
+      if (mounted && widget.active && widget.session.toolsReady) {
+        activateTools();
+      }
+    });
+  }
+
   void toggleSearch() {
     setState(() => _showSearch = !_showSearch);
     if (!_showSearch) {
@@ -278,7 +294,7 @@ class EditorPaneState extends State<EditorPane> {
       _framePending = false;
       if (!mounted) return;
       final previousMode = (_mode, _learning);
-      if (widget.active) {
+      if (widget.active && !_modeActivationPending) {
         if (_mode != _Mode.normal &&
             editing.tool != PdfEditTool.select &&
             editing.tool != PdfEditTool.eraser) {
@@ -343,32 +359,42 @@ class EditorPaneState extends State<EditorPane> {
     );
   }
 
-  void normalTool() {
-    widget.session.temporaryTool = false;
+  void _resetModes() {
     setState(() {
       _mode = _Mode.normal;
       _learning = false;
     });
+  }
+
+  void normalTool() {
+    _resetModes();
+    activateTools();
+    widget.onModeChanged?.call();
+  }
+
+  void selectTool(PdfEditTool tool) {
+    _resetModes();
+    _normalTool = tool;
+    widget.session.temporaryTool = false;
+    widget.session.eraser.setBaseTool(tool);
     widget.onModeChanged?.call();
   }
 
   void selectText({bool temporary = false}) {
-    normalTool();
-    widget.session.temporaryTool = temporary;
+    _resetModes();
+    widget.session.temporaryTool = temporary || widget.readOnlyMode;
     if (!temporary) _normalTool = null;
-    _returnTool = null;
     widget.session.eraser.setBaseTool(null);
+    widget.onModeChanged?.call();
   }
 
   void _setMode(_Mode mode) {
     editing.finishInk();
-    if (_mode == _Mode.normal && !_learning) _returnTool = editing.tool;
     setState(() {
       _mode = _mode == mode ? _Mode.normal : mode;
       _learning = false;
     });
-    widget.session.temporaryTool = _mode != _Mode.normal;
-    editing.tool = _mode == _Mode.normal ? _returnTool : PdfEditTool.select;
+    activateTools();
     widget.onModeChanged?.call();
   }
 
@@ -376,13 +402,11 @@ class EditorPaneState extends State<EditorPane> {
   void toggleTape() => _setMode(_Mode.tape);
   void toggleLearning() {
     editing.finishInk();
-    if (!_learning) _returnTool = editing.tool;
     setState(() {
       _learning = !_learning;
       _mode = _Mode.normal;
     });
-    widget.session.temporaryTool = _learning;
-    editing.tool = _learning ? null : _returnTool;
+    activateTools();
     widget.onModeChanged?.call();
   }
 
@@ -864,11 +888,7 @@ class EditorPaneState extends State<EditorPane> {
               if (widget.showChrome)
                 IconButton(
                   tooltip: 'Exit mode',
-                  onPressed: () {
-                    final old = _returnTool;
-                    normalTool();
-                    editing.tool = old;
-                  },
+                  onPressed: normalTool,
                   icon: const Icon(Icons.close, size: 18),
                 ),
             ],
@@ -1915,11 +1935,7 @@ class EditorPaneState extends State<EditorPane> {
                     ),
                     IconButton(
                       tooltip: 'Exit mode',
-                      onPressed: () {
-                        final old = _returnTool;
-                        normalTool();
-                        editing.tool = old;
-                      },
+                      onPressed: normalTool,
                       icon: const Icon(Icons.close),
                     ),
                   ],
