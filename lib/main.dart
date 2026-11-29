@@ -51,7 +51,7 @@ class _Startup extends StatefulWidget {
 }
 
 class _StartupState extends State<_Startup> {
-  late final Future<LocalNotebookRepository> _repository;
+  late Future<LocalNotebookRepository> _repository;
   LocalNotebookRepository? _opened;
   AutomaticBackupScheduler? _backups;
   Future<bool> Function()? _previousFallback;
@@ -76,6 +76,7 @@ class _StartupState extends State<_Startup> {
             p.join((await getApplicationSupportDirectory()).path, 'notebooks'),
           ),
         );
+    await repository.directory.create(recursive: true);
     if (mounted) {
       _opened = repository;
       _backups = AutomaticBackupScheduler(
@@ -102,15 +103,33 @@ class _StartupState extends State<_Startup> {
   Widget build(BuildContext context) => FutureBuilder(
     future: _repository,
     builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
       if (snapshot.hasError) {
         return Scaffold(
           body: Center(
-            child: SelectableText('Could not open storage: ${snapshot.error}'),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SelectableText('Could not open storage: ${snapshot.error}'),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () {
+                      final opening = _open();
+                      setState(() {
+                        _repository = opening;
+                      });
+                    },
+                    child: const Text('Try again'),
+                  ),
+                ],
+              ),
+            ),
           ),
         );
-      }
-      if (!snapshot.hasData) {
-        return const Scaffold(body: Center(child: CircularProgressIndicator()));
       }
       return DocumentWorkspace(repository: snapshot.data!);
     },

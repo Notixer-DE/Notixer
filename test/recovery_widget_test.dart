@@ -6,6 +6,7 @@ import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/main.dart';
 import 'package:noter/ui/recovery_page.dart';
+import 'media_test.dart' show samplePng;
 import 'widget_test.dart' show openWorkspaceFiles, settleFileIo;
 
 void main() {
@@ -21,6 +22,69 @@ void main() {
   tearDown(() async {
     PdfViewer.debugAutoRenderWorkerEnabled = true;
     await directory.delete(recursive: true);
+  });
+
+  testWidgets('system back clears file selection and keeps Files visible', (
+    tester,
+  ) async {
+    await tester.pumpWidget(NoterApp(repository: repository));
+    await openWorkspaceFiles(tester);
+    await settleFileIo(
+      tester,
+      () => find.byTooltip('Select files').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.byTooltip('Select files'));
+    await tester.pump();
+    expect(find.byTooltip('Close selection'), findsOneWidget);
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pump();
+    expect(find.byTooltip('Close selection'), findsNothing);
+    expect(find.byTooltip('Select files'), findsOneWidget);
+  });
+
+  testWidgets('media recovery preview shares the recovery app bar', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final image = await repository.create(
+        'Archived photo',
+        samplePng,
+        paper: 'media:png',
+      );
+      await repository.delete(image.id);
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: RecoveryPage(repository: repository)),
+    );
+    await settleFileIo(
+      tester,
+      () => find.text('Archived photo').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Archived photo'));
+    await settleFileIo(tester, () => find.byType(Image).evaluate().isNotEmpty);
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.text('Preview: Archived photo'), findsOneWidget);
+    expect(find.byTooltip('Export media'), findsNothing);
+    expect(find.text('Restore as a new note'), findsOneWidget);
+  });
+
+  testWidgets('startup retries opening the storage after a filesystem error', (
+    tester,
+  ) async {
+    final blocked = File('${directory.path}/blocked');
+    await tester.runAsync(() => blocked.writeAsString('not a directory'));
+    await tester.pumpWidget(
+      NoterApp(repository: LocalNotebookRepository(Directory(blocked.path))),
+    );
+    await settleFileIo(
+      tester,
+      () => find.text('Try again').evaluate().isNotEmpty,
+    );
+    expect(find.textContaining('Could not open storage'), findsOneWidget);
+    await tester.runAsync(blocked.delete);
+    await tester.tap(find.text('Try again'));
+    await openWorkspaceFiles(tester);
+    expect(find.text('Try again'), findsNothing);
   });
 
   testWidgets(

@@ -490,6 +490,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     onManageTemplates: () => _openArea(WorkspaceArea.templates),
     onNotebookTemplates: () =>
         _action(_library.commands[AppShortcut.templates]),
+    hasRecoverableMedia: _library.hasRecoverableMedia,
     onRecoverMedia: () =>
         _action(_library.actions[LibraryWorkspaceAction.recoverMedia]),
     onUseSavedView: (view) => _openSavedView(view),
@@ -1005,6 +1006,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                             child: _workspaceHome(
                               LibraryPage(
                                 key: const ValueKey('workspace-library'),
+                                active:
+                                    _selected < 0 &&
+                                    _area == WorkspaceArea.files,
                                 onWorkspaceSection: _openSection,
                                 repository: widget.repository,
                                 syncController: _sync,
@@ -1132,6 +1136,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     _sync.removeListener(_workspaceSyncChanged);
     _library.onLegacyTasksMigrated = null;
     _library.conflicts.dispose();
+    _library.hasRecoverableMedia.dispose();
     _sync.dispose();
     _workspaceFocus.dispose();
     _shortcuts.dispose();
