@@ -4,6 +4,7 @@ import PairDeviceDialog from './PairDeviceDialog.vue';
 
 export default {
   components: { PairDeviceDialog },
+  directives: { focus: { mounted: element => element.focus() } },
   setup: setupDashboard,
 };
 </script>
@@ -11,7 +12,7 @@ export default {
 <template>
 <div class="dashboard">
     <!-- Header -->
-    <header>
+    <header :inert="!!createdDevice || showPasswordModal || !!pairingAccount">
       <div class="brand">
         <div class="brand-icon">N</div>
         <span>Notixer Sync Server</span>
@@ -31,25 +32,25 @@ export default {
     </header>
 
     <!-- Login View -->
-    <div class="main-container" v-if="!authenticated">
+    <div class="main-container" v-if="!authenticated" :inert="!!createdDevice">
       <div class="login-container">
         <h2 style="font-size: 1.4rem; font-weight: 700; margin-bottom: 0.5rem;">Administration Login</h2>
         <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1.5rem;">
           Sign in to manage accounts and device access tokens.
         </p>
 
-        <div class="error-msg" v-if="loginError">
+        <div class="error-msg" v-if="loginError" role="alert">
           {{ loginError }}
         </div>
 
         <form @submit.prevent="login">
           <div class="form-group">
-            <label class="form-label">Username</label>
-            <input type="text" class="form-control" v-model="loginForm.username" required autocomplete="username" autofocus>
+            <label class="form-label" for="login-name">Username</label>
+            <input id="login-name" type="text" class="form-control" v-model="loginForm.username" required autocomplete="username" autofocus>
           </div>
           <div class="form-group">
-            <label class="form-label">Password</label>
-            <input type="password" class="form-control" v-model="loginForm.password" required autocomplete="current-password">
+            <label class="form-label" for="login-password">Password</label>
+            <input id="login-password" type="password" class="form-control" v-model="loginForm.password" required autocomplete="current-password">
           </div>
           <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 0.5rem;" :disabled="loggingIn">
             {{ loggingIn ? 'Sign in...' : 'Sign in' }}
@@ -63,7 +64,7 @@ export default {
     </div>
 
     <!-- Authenticated Dashboard -->
-    <div class="main-container" v-else>
+    <div class="main-container" v-else :inert="!!createdDevice || showPasswordModal || !!pairingAccount">
       <!-- Quick Stats -->
       <div class="stats-grid">
         <div class="stat-card">
@@ -98,6 +99,7 @@ export default {
           class="search-input"
           placeholder="Filter by account ID..."
           v-model="searchQuery"
+          aria-label="Search accounts"
         >
       </div>
 
@@ -143,10 +145,10 @@ export default {
               <div class="account-meta-item">
                 Revisions: <strong>{{ acc.revision_count }}</strong>
               </div>
-              <button class="btn btn-primary btn-sm" @click="openPairing(acc.id)">
+              <button class="btn btn-primary btn-sm" @click="openPairing(acc)">
                 Pair device by QR code
               </button>
-              <button class="btn btn-outline btn-sm" @click="addDevice(acc.id)">
+              <button class="btn btn-outline btn-sm" @click="addDevice(acc.id)" :disabled="addingDevice || !!createdDevice">
                 + Add device
               </button>
               <button class="btn btn-danger btn-sm" title="Permanently delete the account and all its data" @click="deleteAccount(acc.id)">
@@ -165,7 +167,8 @@ export default {
               No devices registered yet. Choose <em>Pair device by QR code</em> above to add a device.
             </div>
 
-            <table class="device-table" v-else>
+            <div class="device-table-scroll" v-else tabindex="0" role="region" aria-label="Linked devices">
+            <table class="device-table">
               <thead>
                 <tr>
                   <th>Device ID</th>
@@ -208,15 +211,16 @@ export default {
                 </tr>
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       </div>
     </div>
 
     <!-- Device Created / Token Modal -->
-    <div class="modal-backdrop" v-if="createdDevice" @click.self="createdDevice = null">
-      <div class="modal">
-        <h3 class="modal-title">Device and access token created</h3>
+    <div class="modal-backdrop" v-if="createdDevice">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="token-dialog-title" tabindex="-1" v-focus>
+        <h3 id="token-dialog-title" class="modal-title">Device and access token created</h3>
         <p class="modal-subtitle">
           Device ID: <code style="color: #38bdf8;">{{ createdDevice.id }}</code>
         </p>
@@ -232,7 +236,7 @@ export default {
         </div>
 
         <div style="display: flex; justify-content: flex-end; gap: 0.75rem;">
-          <button class="btn btn-outline" @click="createdDevice = null">
+          <button class="btn btn-outline" @click="closeCreatedDevice">
             Close
           </button>
           <button class="btn btn-primary" @click="copyText(createdDevice.token, 'Access token copied to clipboard!')">
@@ -244,24 +248,24 @@ export default {
 
     <!-- Change Password Modal -->
     <div class="modal-backdrop" v-if="showPasswordModal" @click.self="showPasswordModal = false">
-      <div class="modal">
-        <h3 class="modal-title">Change admin password</h3>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="password-dialog-title">
+        <h3 id="password-dialog-title" class="modal-title">Change admin password</h3>
         <p class="modal-subtitle">Set a new, secure password for the user <strong>{{ username }}</strong>.</p>
 
-        <div class="error-msg" v-if="pwdError">{{ pwdError }}</div>
+        <div class="error-msg" v-if="pwdError" role="alert">{{ pwdError }}</div>
 
         <form @submit.prevent="changePassword">
           <div class="form-group">
-            <label class="form-label">Current password</label>
-            <input type="password" class="form-control" v-model="pwdForm.current" required>
+            <label class="form-label" for="current-password">Current password</label>
+            <input id="current-password" type="password" class="form-control" v-model="pwdForm.current" required autocomplete="current-password" v-focus>
           </div>
           <div class="form-group">
-            <label class="form-label">New password</label>
-            <input type="password" class="form-control" v-model="pwdForm.new" required minlength="12">
+            <label class="form-label" for="new-password">New password</label>
+            <input id="new-password" type="password" class="form-control" v-model="pwdForm.new" required minlength="12" autocomplete="new-password">
           </div>
           <div class="form-group">
-            <label class="form-label">Repeat new password</label>
-            <input type="password" class="form-control" v-model="pwdForm.repeat" required minlength="12">
+            <label class="form-label" for="repeat-password">Repeat new password</label>
+            <input id="repeat-password" type="password" class="form-control" v-model="pwdForm.repeat" required minlength="12" autocomplete="new-password">
           </div>
           <div style="display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.5rem;">
             <button type="button" class="btn btn-outline" @click="showPasswordModal = false">Cancel</button>
@@ -274,7 +278,7 @@ export default {
     </div>
 
     <!-- Toast Notifications -->
-    <div class="toast-container">
+    <div class="toast-container" role="status" aria-live="polite">
       <div
         class="toast"
         :class="t.type === 'danger' ? 'toast-danger' : 'toast-success'"
@@ -286,8 +290,10 @@ export default {
     </div>
     <PairDeviceDialog
       v-if="authenticated && pairingAccount"
-      :account="pairingAccount"
+      :account="pairingAccount.id"
+      :existing-vault="pairingAccount.needs_key"
       @close="closePairing"
+      @expired="expireSession"
     />
 </div>
 </template>
