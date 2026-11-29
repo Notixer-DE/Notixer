@@ -124,8 +124,19 @@ class LibraryCatalog extends ChangeNotifier {
   Future<void> _recover(Object error) async {
     // Optional library metadata must not prevent opening intact documents.
     // Preserve the source before replacing the in-memory catalog defaults.
-    await file.copy('${file.path}.invalid');
+    final backup = File('${file.path}.invalid');
     await _restoreMarker.writeAsString('', flush: true);
+    if (await backup.exists()) {
+      await backup.rename(
+        '${backup.path}-${DateTime.now().microsecondsSinceEpoch}',
+      );
+    }
+    await file.rename(backup.path);
+    await _recoverReferencedFolders();
+    loadWarning = 'Could not read the library catalog: $error';
+  }
+
+  Future<void> _recoverReferencedFolders() async {
     _folders = [];
     // Keep IDs still referenced by documents, so notes stay in their folders
     // and folders restored by sync (matched by name) reuse the same identity.
@@ -145,7 +156,6 @@ class LibraryCatalog extends ChangeNotifier {
         // Best effort only; sync can still restore folders by name.
       }
     }
-    loadWarning = 'Could not read the library catalog: $error';
   }
 
   /// Supplies folder identities still referenced by documents.
@@ -160,7 +170,10 @@ class LibraryCatalog extends ChangeNotifier {
   Future<void> _load() async {
     await drawingPreferences.load();
     await displayPreferences.load();
-    if (!await file.exists()) return;
+    if (!await file.exists()) {
+      if (await _restoreMarker.exists()) await _recoverReferencedFolders();
+      return;
+    }
     final json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
     if (json['version'] != 1) {
       throw const FormatException('Unsupported library catalog.');
@@ -204,8 +217,12 @@ class LibraryCatalog extends ChangeNotifier {
     await file.parent.create(recursive: true);
     if (await file.exists() && await file.readAsString() == snapshot) return;
     final temporary = File('${file.path}.tmp');
-    await temporary.writeAsString(snapshot, flush: true);
-    await temporary.rename(file.path);
+    try {
+      await temporary.writeAsString(snapshot, flush: true);
+      await temporary.rename(file.path);
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+    }
     _folders = folders;
     _presets = presets;
     notifyListeners();

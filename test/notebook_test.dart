@@ -19,6 +19,65 @@ void main() {
   tearDown(() async {
     await directory.delete(recursive: true);
   });
+  test('invalid note metadata reports a format error', () async {
+    final note = await repository.create('Note', await createPaper('blank'));
+    for (final fields in [
+      {'version': 4, 'created': 42},
+      {'version': 5, 'learning': []},
+    ]) {
+      expect(
+        () => Notebook.fromJson({...note.toJson(), ...fields}),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test(
+    'foreign filenames do not stop sync or appear in the sync inventory',
+    () async {
+      final note = await repository.create('Note', await createPaper('blank'));
+      final foreign = File('${directory.path}/external document.noter');
+      await foreign.writeAsString('external data');
+      expect(await repository.syncIds(), [note.id]);
+      expect(await foreign.exists(), isTrue);
+    },
+  );
+
+  test('an unreadable trash entry leaves other notes recoverable', () async {
+    final note = await repository.create('Note', await createPaper('blank'));
+    await repository.delete(note.id);
+    final broken = File('${directory.path}/.trash/broken.noter');
+    await broken.writeAsString('invalid archive');
+    final entries = await repository.recovery();
+    expect(entries.single.note.id, note.id);
+    expect(repository.recoveryReadErrors, ['broken.noter']);
+    expect(
+      (await repository.restore(entries.single)).title,
+      '${note.title} (Restored)',
+    );
+    expect(await broken.readAsString(), 'invalid archive');
+  });
+
+  test(
+    'trash preserves the archive and quarantines a corrupt ink journal',
+    () async {
+      final note = await repository.create('Note', await createPaper('blank'));
+      final inkDirectory = Directory('${directory.path}/.ink');
+      await inkDirectory.create();
+      final journal = File('${inkDirectory.path}/${note.id}.jsonl');
+      const malformed = 'invalid journal\n';
+      await journal.writeAsString(malformed);
+      await repository.delete(note.id);
+      expect((await repository.recovery()).single.note.id, note.id);
+      expect(await journal.exists(), isFalse);
+      final preserved = await inkDirectory
+          .list()
+          .where((entry) => entry is File)
+          .single;
+      expect(await (preserved as File).readAsString(), malformed);
+    },
+  );
+
   test('all paper templates create valid multipage documents', () async {
     for (final paper in ['blank', 'lined', 'grid']) {
       final bytes = await createPaper(paper, pages: 3);
