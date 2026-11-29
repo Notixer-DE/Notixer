@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ class _Repository extends LocalNotebookRepository {
   int loads = 0, concurrent = 0, maximum = 0;
   int markdownLoads = 0;
   bool fail = false;
+  Completer<void>? pdfStarted, releasePdf;
   @override
   Future<Uint8List> load(String id) {
     markdownLoads++;
@@ -24,6 +26,8 @@ class _Repository extends LocalNotebookRepository {
     concurrent++;
     if (concurrent > maximum) maximum = concurrent;
     try {
+      pdfStarted?.complete();
+      await releasePdf?.future;
       if (fail) throw const FormatException('unreadable preview');
       return await super.loadPdf(id);
     } finally {
@@ -67,7 +71,7 @@ void main() {
 
   test('serializes work and evicts older cached documents', () async {
     final requests = [
-      for (var i = 0; i < 10; i++)
+      for (var i = 0; i < 26; i++)
         cache.load(
           note.copy(modified: note.modified.add(Duration(seconds: i))),
           () => true,
@@ -75,9 +79,9 @@ void main() {
     ];
     expect(await Future.wait(requests), everyElement(isNotNull));
     expect(repository.maximum, 1);
-    expect(repository.loads, 10);
+    expect(repository.loads, 26);
     await cache.load(note, () => true);
-    expect(repository.loads, 11);
+    expect(repository.loads, 27);
   });
 
   test('a new visible card can reuse a request from a disposed card', () async {
@@ -112,6 +116,27 @@ void main() {
     expect(repository.markdownLoads, 2);
   });
 
+  test('waiting for a PDF does not delay a Markdown preview', () async {
+    final markdown = await repository.create(
+      'Checklist',
+      MarkdownDocument('- [ ] Draft').encode(),
+      paper: 'markdown',
+    );
+    repository.pdfStarted = Completer<void>();
+    final blocking = repository.releasePdf = Completer<void>();
+    final pdfPreview = cache.load(note, () => true);
+    await repository.pdfStarted!.future;
+    try {
+      final preview = await cache
+          .loadMarkdown(markdown, () => true)
+          .timeout(const Duration(seconds: 3));
+      expect(preview?.$3, 1);
+    } finally {
+      blocking.complete();
+    }
+    expect(await pdfPreview, isNotNull);
+  });
+
   test(
     'skips offscreen or disposed work and tolerates unreadable PDFs',
     () async {
@@ -120,9 +145,12 @@ void main() {
       repository.fail = true;
       expect(await cache.load(note, () => true), isNull);
       expect(repository.loads, 1);
+      repository.fail = false;
+      expect(await cache.load(note, () => true), isNotNull);
+      expect(repository.loads, 2);
       cache.dispose();
       expect(await cache.load(note, () => true), isNull);
-      expect(repository.loads, 1);
+      expect(repository.loads, 2);
     },
   );
 }

@@ -1,5 +1,36 @@
 part of 'knowledge.dart';
 
+typedef IndexedMarkdownLinks = ({
+  Map<String, List<String>> links,
+  List<String> warnings,
+});
+
+Future<IndexedMarkdownLinks> indexedMarkdownLinks(
+  String directory,
+  List<NotebookSearchEntry> entries,
+  Map<String, String> sourceOverrides,
+) => Isolate.run(() {
+  final index = _KnowledgeIndex(directory);
+  final links = <String, List<String>>{};
+  final warnings = <String>[];
+  for (final entry in entries) {
+    final note = entry.note;
+    if (!note.isMarkdown) continue;
+    try {
+      final source = sourceOverrides[note.id] ?? index.markdown(entry).source;
+      links[note.id] = extractMarkdownTargets(source);
+    } catch (error) {
+      warnings.add('Could not read links in ${note.title}: $error');
+    }
+  }
+  return (links: links, warnings: warnings);
+}, debugName: 'noter:graph-links');
+
+List<String> extractMarkdownTargets(String source) => [
+  for (final link in markdownLinks(source))
+    if (!link.image) link.href,
+];
+
 const _knowledgeBatchSize = 64;
 // Bump when the extracted text or task offset format changes.
 const _knowledgeCacheVersion = 1;

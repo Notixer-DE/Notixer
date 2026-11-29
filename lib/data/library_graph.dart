@@ -1,5 +1,9 @@
+import 'package:flutter/foundation.dart' show compute;
+
+import '../sync/notebook_sync.dart' show SettingsConflictNote;
+import 'knowledge.dart'
+    show IndexedMarkdownLinks, indexedMarkdownLinks, extractMarkdownTargets;
 import 'markdown_document.dart';
-import 'markdown_library.dart';
 import 'notebook.dart';
 
 class LibraryGraphNode {
@@ -22,46 +26,101 @@ class LibraryGraph {
     NotebookRepository repository, {
     Map<String, String> sourceOverrides = const {},
   }) async {
-    final notes = await repository.list();
-    final nodes = <LibraryGraphNode>[
-      for (final note in notes)
-        LibraryGraphNode('note:${note.id}', note.title, note: note),
-    ];
-    final tags = <String, String>{};
-    final edges = <LibraryGraphEdge>{};
-    final warnings = <String>[];
-    for (final note in notes) {
-      for (final raw in note.tags) {
-        final tag = raw.trim();
-        if (tag.isEmpty) continue;
-        final id = 'tag:${tag.toLowerCase()}';
-        tags.putIfAbsent(id, () => tag);
-        edges.add((from: 'note:${note.id}', to: id));
-      }
-      if (!note.isMarkdown) continue;
-      try {
-        final source =
-            sourceOverrides[note.id] ??
-            (await decodeMarkdownAsync(await repository.load(note.id))).source;
-        for (final link in markdownLinks(source).where((link) => !link.image)) {
-          final target = MarkdownLibrary.target(notes, note, link.href);
-          if (target != null && target.id != note.id) {
-            edges.add((from: 'note:${note.id}', to: 'note:${target.id}'));
-          }
+    final List<Notebook> notes;
+    final IndexedMarkdownLinks indexed;
+    final List<String> listingWarnings;
+    if (repository is LocalNotebookRepository) {
+      final listing = await repository.listForSearch();
+      final entries = listing.entries
+          .where((entry) => _visible(entry.note))
+          .toList();
+      notes = [for (final entry in entries) entry.note];
+      listingWarnings = listing.errors;
+      indexed = await indexedMarkdownLinks(
+        repository.directory.path,
+        entries,
+        sourceOverrides,
+      );
+    } else {
+      notes = (await repository.list()).where(_visible).toList();
+      listingWarnings = const [];
+      final links = <String, List<String>>{};
+      final warnings = <String>[];
+      for (final note in notes.where((note) => note.isMarkdown)) {
+        try {
+          final source =
+              sourceOverrides[note.id] ??
+              (await decodeMarkdownAsync(
+                await repository.load(note.id),
+              )).source;
+          links[note.id] = await compute(extractMarkdownTargets, source);
+        } catch (error) {
+          warnings.add('Could not read links in ${note.title}: $error');
         }
-      } catch (error) {
-        warnings.add('Could not read links in ${note.title}: $error');
+      }
+      indexed = (links: links, warnings: warnings);
+    }
+    return compute(_assembleGraph, (
+      notes,
+      indexed,
+      listingWarnings,
+    ), debugLabel: 'noter:graph-edges');
+  }
+
+  static bool _visible(Notebook note) =>
+      !note.isSettingsConflict && !note.id.startsWith('conflict_');
+}
+
+LibraryGraph _assembleGraph(
+  (List<Notebook>, IndexedMarkdownLinks, List<String>) input,
+) {
+  final (notes, indexed, listingWarnings) = input;
+  final nodes = <LibraryGraphNode>[
+    for (final note in notes)
+      LibraryGraphNode('note:${note.id}', note.title, note: note),
+  ];
+  final tags = <String, String>{};
+  final edges = <LibraryGraphEdge>{};
+  final paths = <String, List<Notebook>>{};
+  final titles = <String, List<Notebook>>{};
+  for (final note in notes) {
+    (paths[note.documentPath] ??= []).add(note);
+    (titles[note.title.toLowerCase()] ??= []).add(note);
+  }
+  for (final note in notes) {
+    final sourceId = 'note:${note.id}';
+    for (final raw in note.tags) {
+      final tag = raw.trim();
+      if (tag.isEmpty) continue;
+      final id = 'tag:${tag.toLowerCase()}';
+      tags.putIfAbsent(id, () => tag);
+      edges.add((from: sourceId, to: id));
+    }
+    for (final href in indexed.links[note.id] ?? const <String>[]) {
+      final uri = Uri.tryParse(href);
+      final Notebook? target;
+      if (uri?.scheme == 'noter-wiki') {
+        final title = uri!.pathSegments.join('/');
+        if (title.isEmpty) continue;
+        target = {
+          ...?titles[title.toLowerCase()],
+          ...?paths[title],
+        }.singleOrNull;
+      } else {
+        target =
+            paths[resolveMarkdownPath(note.documentPath, href)]?.singleOrNull;
+      }
+      if (target != null && target.id != note.id) {
+        edges.add((from: sourceId, to: 'note:${target.id}'));
       }
     }
-    nodes.addAll(
-      tags.entries.map(
-        (entry) => LibraryGraphNode(entry.key, '#${entry.value}'),
-      ),
-    );
-    return LibraryGraph(
-      List.unmodifiable(nodes),
-      Set.unmodifiable(edges),
-      List.unmodifiable(warnings),
-    );
   }
+  nodes.addAll(
+    tags.entries.map((entry) => LibraryGraphNode(entry.key, '#${entry.value}')),
+  );
+  return LibraryGraph(
+    List.unmodifiable(nodes),
+    Set.unmodifiable(edges),
+    List.unmodifiable([...listingWarnings, ...indexed.warnings]),
+  );
 }

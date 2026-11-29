@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import '../data/library_graph.dart';
 import '../data/notebook.dart';
@@ -32,10 +33,11 @@ class _LibraryGraphPageState extends State<LibraryGraphPage> {
   late String? _focusId = widget.focusNoteId == null
       ? null
       : 'note:${widget.focusNoteId}';
-  String _query = '', _layoutKey = '';
+  String _query = '';
+  _LayoutRequest? _layoutRequest;
+  Future<_GraphLayout>? _layout;
   String? _tag;
   Size? _viewport;
-  Map<String, Offset> _positions = {};
   @override
   void dispose() {
     _transform.dispose();
@@ -231,292 +233,325 @@ class _LibraryGraphPageState extends State<LibraryGraphPage> {
               child: Text('Create notes and link them to see their graph.'),
             );
           }
-          final localIds = <String>{
-            ?_focusId,
-            for (final edge in graph.edges)
-              if (edge.from == _focusId) edge.to,
-            for (final edge in graph.edges)
-              if (edge.to == _focusId) edge.from,
-          };
-          final tagged = <String>{
-            ?_tag,
-            for (final edge in graph.edges)
-              if (edge.to == _tag) edge.from,
-          };
-          final nodes = graph.nodes
-              .where(
-                (node) =>
-                    (!_local || localIds.contains(node.id)) &&
-                    (_showTags || !node.isTag) &&
-                    (_tag == null || tagged.contains(node.id)),
-              )
-              .toList();
           final labelSize = MediaQuery.textScalerOf(context).scale(12);
-          final nodeWidth = math.max(130.0, labelSize * 6 + 40),
-              nodeHeight = math.max(64.0, labelSize * 3 + 16);
-          final nodeScale = math.max(nodeWidth / 130, nodeHeight / 64);
-          final extent =
-              math.max(400.0, math.sqrt(nodes.length) * 150) * nodeScale;
-          final key =
-              '${identityHashCode(graph)}:$nodeScale:${nodes.map((node) => node.id).join('|')}';
-          if (_layoutKey != key) {
-            _positions = _layout(nodes, graph.edges, extent, nodeScale);
-            _layoutKey = key;
+          final nodeWidth = math.max(130.0, labelSize * 6 + 40);
+          final nodeHeight = math.max(64.0, labelSize * 3 + 16);
+          final request = (
+            graph: graph,
+            nodeScale: math.max(nodeWidth / 130, nodeHeight / 64),
+            focusId: _local ? _focusId : null,
+            tag: _tag,
+            showTags: _showTags,
+          );
+          if (_layoutRequest != request) {
+            _layoutRequest = request;
+            _layout = compute(
+              _layoutGraph,
+              request,
+              debugLabel: 'noter:graph-layout',
+            );
             _fitPending = true;
           }
-          final ids = nodes.map((node) => node.id).toSet();
-          final edges = graph.edges
-              .where((edge) => ids.contains(edge.from) && ids.contains(edge.to))
-              .toList();
-          final focus = graph.nodes
-              .where((node) => node.id == _focusId)
-              .firstOrNull;
-          return Semantics(
-            key: const ValueKey('graph-counts'),
-            label:
-                '${nodes.where((node) => !node.isTag).length} files · ${edges.length} connections',
-            explicitChildNodes: true,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final viewport = Size(
-                  constraints.maxWidth,
-                  constraints.maxHeight,
+          return FutureBuilder<_GraphLayout>(
+            future: _layout,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Center(
+                  child: Text('Could not arrange graph: ${snapshot.error}'),
                 );
-                final previousViewport = _viewport;
-                _viewport = viewport;
-                if (_fitPending) {
-                  _fitPending = false;
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) _fit(viewport, extent);
-                  });
-                } else if (previousViewport != null &&
-                    previousViewport != viewport) {
-                  final shift =
-                      viewport.center(Offset.zero) -
-                      previousViewport.center(Offset.zero);
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (!mounted) return;
-                    // Preserve the scene point at the center when resizing.
-                    _transform.value = Matrix4.translationValues(
-                      shift.dx,
-                      shift.dy,
-                      0,
-                    )..multiply(_transform.value);
-                  });
-                }
-                return Stack(
-                  children: [
-                    Positioned.fill(
-                      child: ColoredBox(
-                        color: NoterTheme.workspace,
-                        child: InteractiveViewer(
-                          transformationController: _transform,
-                          constrained: false,
-                          minScale: _minScale,
-                          maxScale: 5,
-                          boundaryMargin: const EdgeInsets.all(double.infinity),
-                          child: SizedBox(
-                            width: extent,
-                            height: extent,
-                            child: Stack(
-                              children: [
-                                Positioned.fill(
-                                  child: CustomPaint(
-                                    painter: _EdgesPainter(_positions, edges),
-                                  ),
-                                ),
-                                for (final node in nodes)
-                                  Positioned(
-                                    left:
-                                        _positions[node.id]!.dx - nodeWidth / 2,
-                                    top:
-                                        _positions[node.id]!.dy -
-                                        nodeHeight / 2,
-                                    width: nodeWidth,
-                                    height: nodeHeight,
-                                    child: Opacity(
-                                      opacity:
-                                          _query.isEmpty ||
-                                              node.label.toLowerCase().contains(
-                                                _query,
-                                              )
-                                          ? 1
-                                          : .25,
-                                      child: Tooltip(
-                                        message: node.label,
-                                        child: Material(
-                                          color: node.isTag
-                                              ? const Color(0xFFFFE8C2)
-                                              : Colors.white,
-                                          elevation: 1,
-                                          borderRadius: BorderRadius.circular(
-                                            node.isTag ? 28 : 8,
-                                          ),
-                                          child: InkWell(
-                                            key: ValueKey(
-                                              'graph-node-${node.id}',
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              node.isTag ? 28 : 8,
-                                            ),
-                                            onTap: () {
-                                              if (node.isTag) {
-                                                setState(() {
-                                                  _tag = node.id;
-                                                  _fitPending = true;
-                                                });
-                                              } else {
-                                                Navigator.pop(
-                                                  context,
-                                                  node.note,
-                                                );
-                                              }
-                                            },
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(8),
-                                              child: Row(
-                                                children: [
-                                                  Icon(
-                                                    node.isTag
-                                                        ? Icons.tag
-                                                        : node.note!.isMedia
-                                                        ? Icons
-                                                              .perm_media_outlined
-                                                        : node.note!.isMarkdown
-                                                        ? Icons
-                                                              .description_outlined
-                                                        : Icons
-                                                              .picture_as_pdf_outlined,
-                                                    size: 18,
-                                                    color:
-                                                        NoterTheme.accentStrong,
-                                                  ),
-                                                  const SizedBox(width: 6),
-                                                  Expanded(
-                                                    child: Text(
-                                                      node.label,
-                                                      maxLines: 2,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (_showSearch ||
-                        (MediaQuery.viewInsetsOf(context).bottom == 0 &&
-                            (_tag != null || _local)))
-                      Positioned(
-                        top: 8,
-                        left: 8,
-                        right: 8,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (_showSearch)
-                              Material(
-                                elevation: 2,
-                                borderRadius: BorderRadius.circular(8),
-                                child: TextField(
-                                  controller: _search,
-                                  autofocus: true,
-                                  textInputAction: TextInputAction.search,
-                                  onSubmitted: (_) =>
-                                      FocusScope.of(context).unfocus(),
-                                  onChanged: (value) => setState(
-                                    () => _query = value.trim().toLowerCase(),
-                                  ),
-                                  decoration: const InputDecoration(
-                                    labelText: 'Find a file or tag',
-                                    prefixIcon: Icon(Icons.search),
-                                  ),
-                                ),
-                              ),
-                            if (MediaQuery.viewInsetsOf(context).bottom == 0)
-                              Wrap(
-                                spacing: 8,
-                                children: [
-                                  if (_tag != null)
-                                    InputChip(
-                                      label: Text(
-                                        '#${_tag!.substring(4)}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      onDeleted: () => setState(() {
-                                        _tag = null;
-                                        _fitPending = true;
-                                      }),
-                                    ),
-                                  if (_local && focus != null)
-                                    InputChip(
-                                      label: ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                          maxWidth: 200,
-                                        ),
-                                        child: Text(
-                                          focus.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      onPressed: _chooseFocus,
-                                      onDeleted: () => setState(() {
-                                        _local = false;
-                                        _fitPending = true;
-                                      }),
-                                    ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                    Positioned(
-                      right: 12,
-                      bottom: 12,
-                      child: IconButton.filledTonal(
-                        tooltip: 'Fit graph',
-                        onPressed: () => _fit(viewport, extent),
-                        icon: const Icon(Icons.fit_screen),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
+              }
+              if (snapshot.connectionState != ConnectionState.done ||
+                  snapshot.data == null) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              return _scene(snapshot.data!, graph, nodeWidth, nodeHeight);
+            },
           );
         },
       ),
     ),
   );
+
+  Widget _scene(
+    _GraphLayout layout,
+    LibraryGraph graph,
+    double nodeWidth,
+    double nodeHeight,
+  ) {
+    final (nodes: nodes, edges: edges, positions: positions, extent: extent) =
+        layout;
+    final focus = graph.nodes.where((node) => node.id == _focusId).firstOrNull;
+    return Semantics(
+      key: const ValueKey('graph-counts'),
+      label:
+          '${nodes.where((node) => !node.isTag).length} files · ${edges.length} connections',
+      explicitChildNodes: true,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final viewport = Size(constraints.maxWidth, constraints.maxHeight);
+          final previousViewport = _viewport;
+          _viewport = viewport;
+          if (_fitPending) {
+            _fitPending = false;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _fit(viewport, extent);
+            });
+          } else if (previousViewport != null && previousViewport != viewport) {
+            final shift =
+                viewport.center(Offset.zero) -
+                previousViewport.center(Offset.zero);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              // Preserve the scene point at the center when resizing.
+              _transform.value = Matrix4.translationValues(
+                shift.dx,
+                shift.dy,
+                0,
+              )..multiply(_transform.value);
+            });
+          }
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: ColoredBox(
+                  color: NoterTheme.workspace,
+                  child: InteractiveViewer(
+                    transformationController: _transform,
+                    constrained: false,
+                    minScale: _minScale,
+                    maxScale: 5,
+                    boundaryMargin: const EdgeInsets.all(double.infinity),
+                    child: SizedBox(
+                      width: extent,
+                      height: extent,
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _EdgesPainter(positions, edges),
+                              ),
+                            ),
+                          ),
+                          for (final node in nodes)
+                            Positioned(
+                              left: positions[node.id]!.dx - nodeWidth / 2,
+                              top: positions[node.id]!.dy - nodeHeight / 2,
+                              width: nodeWidth,
+                              height: nodeHeight,
+                              child: _nodeTile(node),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (_showSearch ||
+                  (MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                      (_tag != null || _local)))
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  right: 8,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_showSearch)
+                        Material(
+                          elevation: 2,
+                          borderRadius: BorderRadius.circular(8),
+                          child: TextField(
+                            controller: _search,
+                            autofocus: true,
+                            textInputAction: TextInputAction.search,
+                            onSubmitted: (_) =>
+                                FocusScope.of(context).unfocus(),
+                            onChanged: (value) => setState(
+                              () => _query = value.trim().toLowerCase(),
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'Find a file or tag',
+                              prefixIcon: Icon(Icons.search),
+                            ),
+                          ),
+                        ),
+                      if (MediaQuery.viewInsetsOf(context).bottom == 0)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            if (_tag != null)
+                              InputChip(
+                                label: Text(
+                                  '#${_tag!.substring(4)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onDeleted: () => setState(() {
+                                  _tag = null;
+                                  _fitPending = true;
+                                }),
+                              ),
+                            if (_local && focus != null)
+                              InputChip(
+                                label: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 200,
+                                  ),
+                                  child: Text(
+                                    focus.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                onPressed: _chooseFocus,
+                                onDeleted: () => setState(() {
+                                  _local = false;
+                                  _fitPending = true;
+                                }),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: IconButton.filledTonal(
+                  tooltip: 'Fit graph',
+                  onPressed: () => _fit(viewport, extent),
+                  icon: const Icon(Icons.fit_screen),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _nodeTile(LibraryGraphNode node) {
+    final faded =
+        _query.isNotEmpty && !node.label.toLowerCase().contains(_query);
+    Color tint(Color foreground) =>
+        faded ? Color.lerp(NoterTheme.workspace, foreground, .25)! : foreground;
+    final radius = BorderRadius.circular(node.isTag ? 28 : 8);
+    return Tooltip(
+      message: node.label,
+      child: Material(
+        color: tint(node.isTag ? const Color(0xFFFFE8C2) : Colors.white),
+        elevation: faded ? 0 : 1,
+        borderRadius: radius,
+        child: InkWell(
+          key: ValueKey('graph-node-${node.id}'),
+          borderRadius: radius,
+          onTap: () {
+            if (node.isTag) {
+              setState(() {
+                _tag = node.id;
+                _fitPending = true;
+              });
+            } else {
+              Navigator.pop(context, node.note);
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              children: [
+                Icon(
+                  node.isTag
+                      ? Icons.tag
+                      : node.note!.isMedia
+                      ? Icons.perm_media_outlined
+                      : node.note!.isMarkdown
+                      ? Icons.description_outlined
+                      : Icons.picture_as_pdf_outlined,
+                  size: 18,
+                  color: tint(NoterTheme.accentStrong),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    node.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: tint(Theme.of(context).colorScheme.onSurface),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+typedef _LayoutRequest = ({
+  LibraryGraph graph,
+  double nodeScale,
+  String? focusId,
+  String? tag,
+  bool showTags,
+});
+
+typedef _GraphLayout = ({
+  List<LibraryGraphNode> nodes,
+  List<LibraryGraphEdge> edges,
+  Map<String, Offset> positions,
+  double extent,
+});
+
+_GraphLayout _layoutGraph(_LayoutRequest request) {
+  final (
+    graph: graph,
+    nodeScale: nodeScale,
+    focusId: focusId,
+    tag: tag,
+    showTags: showTags,
+  ) = request;
+  final localIds = <String>{?focusId};
+  final tagged = <String>{?tag};
+  for (final edge in graph.edges) {
+    if (edge.from == focusId) localIds.add(edge.to);
+    if (edge.to == focusId) localIds.add(edge.from);
+    if (edge.to == tag) tagged.add(edge.from);
+  }
+  final nodes = graph.nodes
+      .where(
+        (node) =>
+            (focusId == null || localIds.contains(node.id)) &&
+            (showTags || !node.isTag) &&
+            (tag == null || tagged.contains(node.id)),
+      )
+      .toList();
+  final ids = {for (final node in nodes) node.id};
+  final edges = graph.edges
+      .where((edge) => ids.contains(edge.from) && ids.contains(edge.to))
+      .toList();
+  final extent = math.max(400.0, math.sqrt(nodes.length) * 150) * nodeScale;
+  final positions = _layOutNodes(nodes, edges, extent, nodeScale);
+  return (nodes: nodes, edges: edges, positions: positions, extent: extent);
 }
 
 /// A deterministic force layout for small libraries; bounded grid placement for
 /// large libraries avoids quadratic work when opening a sizeable collection.
-Map<String, Offset> _layout(
+Map<String, Offset> _layOutNodes(
   List<LibraryGraphNode> nodes,
-  Set<LibraryGraphEdge> edges,
+  List<LibraryGraphEdge> edges,
   double extent,
   double nodeScale,
 ) {
   final positions = <String, Offset>{};
   final count = nodes.length;
   if (count == 0) return positions;
+  if (count == 1) return {nodes.single.id: Offset(extent / 2, extent / 2)};
   if (count > 180) {
     final columns = math.sqrt(count).ceil();
     for (var i = 0; i < count; i++) {

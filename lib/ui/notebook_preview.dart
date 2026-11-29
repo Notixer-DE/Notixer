@@ -23,18 +23,24 @@ class _PreviewRequest<T> {
   bool get wanted => waiters.any((check) => check());
 }
 
-/// Queue preview work and retain a limited number of results by file revision.
+class _PreviewQueue<T> {
+  _PreviewQueue(this.capacity);
+  final int capacity;
+  final entries = <String, _PreviewRequest<T>>{};
+  Future<void> tail = Future.value();
+}
+
+/// Each preview type has bounded work and an independent cache by revision.
 class NotebookPreviewCache {
   NotebookPreviewCache(this.repository);
   final NotebookRepository repository;
-  final _pdf = <String, _PreviewRequest<PdfDocument>>{};
-  final _markdown = <String, _PreviewRequest<(String, int, int)>>{};
-  Future<void> _queue = Future.value();
+  final _pdf = _PreviewQueue<PdfDocument>(24);
+  final _markdown = _PreviewQueue<(String, int, int)>(64);
   bool _disposed = false;
 
   Future<PdfDocument?> load(Notebook note, bool Function() wanted) {
     if (!note.isPdf) return Future.value(null);
-    return _load(note, wanted, _pdf, 8, (wanted) async {
+    return _load(note, wanted, _pdf, (wanted) async {
       final bytes = repository is LocalNotebookRepository
           ? await (repository as LocalNotebookRepository).loadPdf(note.id)
           : await repository.load(note.id);
@@ -47,7 +53,7 @@ class NotebookPreviewCache {
   Future<(String, int, int)?> loadMarkdown(
     Notebook note,
     bool Function() wanted,
-  ) => _load(note, wanted, _markdown, 64, (wanted) async {
+  ) => _load(note, wanted, _markdown, (wanted) async {
     final bytes = await repository.load(note.id);
     if (!wanted()) return null;
     return _summarizeMarkdown(bytes);
@@ -56,11 +62,11 @@ class NotebookPreviewCache {
   Future<T?> _load<T>(
     Notebook note,
     bool Function() wanted,
-    Map<String, _PreviewRequest<T>> entries,
-    int capacity,
+    _PreviewQueue<T> queue,
     Future<T?> Function(bool Function()) read,
   ) {
     if (_disposed) return Future.value(null);
+    final entries = queue.entries;
     final key = '${note.id}:${note.modified.microsecondsSinceEpoch}';
     final existing = entries.remove(key);
     if (existing != null) {
@@ -70,25 +76,30 @@ class NotebookPreviewCache {
     }
     final request = _PreviewRequest<T>(wanted);
     bool stillWanted() => !_disposed && request.wanted;
-    final result = _queue.then((_) async {
+    final result = queue.tail.then((_) async {
+      var failed = false;
       try {
         if (!stillWanted()) return null;
         return await read(stillWanted);
       } catch (_) {
-        // A failed preview must not prevent opening/exporting a notebook.
+        // A failed read can be retried when the preview is next requested.
+        failed = true;
         return null;
       } finally {
         request.complete = true;
-        if (!stillWanted() && identical(entries[key], request)) {
+        if ((failed || !stillWanted()) && identical(entries[key], request)) {
           entries.remove(key);
         }
         request.waiters.clear();
       }
     });
     request.future = result;
-    _queue = result.then<void>((_) {});
+    queue.tail = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
     entries[key] = request;
-    while (entries.length > capacity) {
+    while (entries.length > queue.capacity) {
       entries.remove(entries.keys.first);
     }
     return result;
@@ -96,8 +107,8 @@ class NotebookPreviewCache {
 
   void dispose() {
     _disposed = true;
-    _pdf.clear();
-    _markdown.clear();
+    _pdf.entries.clear();
+    _markdown.entries.clear();
   }
 }
 

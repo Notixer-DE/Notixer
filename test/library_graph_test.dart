@@ -8,6 +8,7 @@ import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/ui/library_graph_page.dart';
 import 'package:noter/ui/noter_theme.dart';
+import 'widget_test.dart' show settleFileIo;
 
 void main() {
   late Directory directory;
@@ -68,6 +69,48 @@ void main() {
       );
     },
   );
+
+  test('graph hides sync and settings conflict notes', () async {
+    final created = DateTime.now();
+    for (final id in ['conflict_abcd', 'settings_extra_conflict_${'a' * 40}']) {
+      await repository.save(
+        Notebook(
+          id: id,
+          title: 'Conflict',
+          created: created,
+          modified: created,
+          paper: 'markdown',
+        ),
+        MarkdownDocument('[[Alpha]]').encode(),
+      );
+    }
+    final graph = await LibraryGraph.load(repository);
+    expect(
+      graph.nodes.where((node) => !node.isTag).map((node) => node.note!.id),
+      unorderedEquals([a.id, b.id, pdf.id]),
+    );
+    expect(graph.edges, hasLength(5));
+  });
+
+  testWidgets('an isolated graph node is placed at the viewport center', (
+    tester,
+  ) async {
+    final single = (await tester.runAsync(() async {
+      final repo = LocalNotebookRepository(
+        Directory('${directory.path}/single'),
+      );
+      final note = await MarkdownLibrary(repo).create('Only note');
+      return (repo, note);
+    }))!;
+    final (repo, note) = single;
+    await tester.pumpWidget(
+      MaterialApp(home: LibraryGraphPage(repository: repo)),
+    );
+    final node = find.byKey(ValueKey('graph-node-note:${note.id}'));
+    await settleFileIo(tester, () => node.evaluate().isNotEmpty);
+    final center = tester.getCenter(find.byType(InteractiveViewer));
+    expect((tester.getCenter(node) - center).distance, lessThan(.001));
+  });
 
   test(
     'PDF page fragments are positive, one-based, and bounded by integer parsing',
@@ -186,7 +229,11 @@ void main() {
         await tester.tap(
           find.widgetWithText(CheckedPopupMenuItem<String>, 'Show tags'),
         );
-        await tester.pumpAndSettle();
+        await settleFileIo(
+          tester,
+          () =>
+              find.byKey(const ValueKey('graph-counts')).evaluate().isNotEmpty,
+        );
         expect(
           find.byKey(const ValueKey('graph-node-tag:study')),
           findsNothing,
@@ -203,9 +250,16 @@ void main() {
         await tester.tap(
           find.widgetWithText(CheckedPopupMenuItem<String>, 'Show tags'),
         );
-        await tester.pumpAndSettle();
+        await settleFileIo(
+          tester,
+          () =>
+              find.byKey(const ValueKey('graph-counts')).evaluate().isNotEmpty,
+        );
         await tester.tap(find.byKey(const ValueKey('graph-node-tag:study')));
-        await tester.pumpAndSettle();
+        await settleFileIo(
+          tester,
+          () => find.byType(InputChip).evaluate().isNotEmpty,
+        );
         expect(find.byKey(ValueKey('graph-node-note:${pdf.id}')), findsNothing);
         await tester.tap(find.byKey(ValueKey('graph-node-note:${b.id}')));
         await tester.pumpAndSettle();
