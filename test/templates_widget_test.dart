@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/document_session.dart';
 import 'package:noter/data/learning.dart';
+import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/main.dart';
 import 'package:noter/ui/editor.dart';
@@ -118,6 +119,75 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('Markdown templates create files in the active folder and tag', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1250, 950);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final folder = (await tester.runAsync(() async {
+      final folder = await repository.catalog.ensureFolder('Projects');
+      await repository.create(
+        'Existing document',
+        MarkdownDocument('# Existing').encode(),
+        paper: 'markdown',
+        placement: NotebookPlacement(
+          overrideFolder: true,
+          folder: folder,
+          tag: 'Planning',
+        ),
+      );
+      return folder;
+    }))!;
+    await tester.pumpWidget(NoterApp(repository: repository));
+    await openWorkspaceFiles(tester);
+    await settleFileIo(
+      tester,
+      () => find.text('Projects').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Projects').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('#Planning').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Create'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New file'));
+    await tester.pumpAndSettle();
+    final title = find.widgetWithText(TextField, 'Title');
+    expect(tester.widget<TextField>(title).controller!.text, isEmpty);
+    await tester.enterText(title, 'Plan for today');
+    await tester.tap(find.byKey(const ValueKey('new-file-type')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Markdown').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('new-file-paper')), findsNothing);
+    await tester.tap(find.text('Choose template'));
+    await settleFileIo(
+      tester,
+      () => find.text('Daily journal').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Daily journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await settleFileIo(
+      tester,
+      () => find.byKey(const ValueKey('markdown-source')).evaluate().isNotEmpty,
+    );
+    final saved = (await tester.runAsync(
+      repository.list,
+    ))!.singleWhere((note) => note.title == 'Plan for today');
+    expect(saved.folderId, folder.id);
+    expect(saved.tags, ['Planning']);
+    final source = MarkdownDocument.decode(
+      (await tester.runAsync(() => repository.load(saved.id)))!,
+    ).source;
+    expect(source, contains('## Reflection'));
+    expect(source, isNot(contains('{{date}}')));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('new note dialog selects and creates a complete template copy', (
     tester,

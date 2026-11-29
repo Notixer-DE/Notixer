@@ -74,7 +74,11 @@ class MarkdownLibrary {
     return result;
   }
 
-  Future<Notebook> importText(String filename, Uint8List bytes) async {
+  Future<Notebook> importText(
+    String filename,
+    Uint8List bytes, {
+    NotebookPlacement placement = const NotebookPlacement(),
+  }) async {
     if (bytes.length > MarkdownDocument.maxTextBytes) {
       throw const FormatException('Markdown is too large (maximum 4 MB).');
     }
@@ -94,13 +98,15 @@ class MarkdownLibrary {
     }
     final now = DateTime.now();
     return repository.save(
-      Notebook(
-        id: id,
-        title: _title(source, stem),
-        created: now,
-        modified: now,
-        paper: 'markdown',
-        linkPath: path,
+      placement.apply(
+        Notebook(
+          id: id,
+          title: _title(source, stem),
+          created: now,
+          modified: now,
+          paper: 'markdown',
+          linkPath: path,
+        ),
       ),
       MarkdownDocument(source).encode(),
     );
@@ -108,7 +114,10 @@ class MarkdownLibrary {
 
   /// No ZIP entry is extracted to the host filesystem. Validate everything
   /// before the first save, including paths, duplicate entries and size bounds.
-  Future<List<Notebook>> importBundle(Uint8List bytes) async {
+  Future<List<Notebook>> importBundle(
+    Uint8List bytes, {
+    NotebookPlacement placement = const NotebookPlacement(),
+  }) async {
     final documents = await Isolate.run(() => _readBundle(bytes));
     final namespace = LocalNotebookRepository.newId();
     if (documents.any(
@@ -127,7 +136,7 @@ class MarkdownLibrary {
         paper: document.paper,
         linkPath: '$namespace/${document.path}',
       );
-      result.add(await repository.save(note, document.bytes));
+      result.add(await repository.save(placement.apply(note), document.bytes));
     }
     return result;
   }
