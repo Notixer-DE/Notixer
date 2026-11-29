@@ -63,7 +63,9 @@ class LibraryPage extends StatefulWidget {
     this.onWorkspaceSection,
     this.beforeStudy,
     this.workspaceSessions,
+    this.active = true,
   });
+  final bool active;
   final void Function(String)? onWorkspaceSection;
   final Future<bool> Function()? beforeStudy;
   final WorkspacePdfSessions? workspaceSessions;
@@ -360,6 +362,11 @@ class _LibraryPageState extends State<LibraryPage> {
           : const <String>[];
       if (mounted) {
         _updateConflicts(notes);
+        final availableCaptures =
+            widget.workspaceController?.hasRecoverableMedia;
+        if (availableCaptures != null) {
+          availableCaptures.value = captures.isNotEmpty;
+        }
         setState(() {
           _notes = notes;
           final available = {for (final note in notes) note.id};
@@ -425,25 +432,27 @@ class _LibraryPageState extends State<LibraryPage> {
         content: SizedBox(
           width: 400,
           height: 280,
-          child: ListView(
-            children: [
-              for (final path in _recoverableCaptures)
-                ListTile(
-                  leading: const Icon(Icons.perm_media_outlined),
-                  title: Text(p.basename(path)),
-                  onTap: () => Navigator.pop(context, path),
-                  trailing: IconButton(
-                    tooltip: 'Discard captured file',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () async {
-                      await MediaGateway.discardCapture(path);
-                      if (context.mounted) Navigator.pop(context);
-                      await _refresh();
-                    },
-                  ),
+          child: _recoverableCaptures.isEmpty
+              ? const Center(child: Text('No unfinished media imports.'))
+              : ListView(
+                  children: [
+                    for (final path in _recoverableCaptures)
+                      ListTile(
+                        leading: const Icon(Icons.perm_media_outlined),
+                        title: Text(p.basename(path)),
+                        onTap: () => Navigator.pop(context, path),
+                        trailing: IconButton(
+                          tooltip: 'Discard captured file',
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () async {
+                            await MediaGateway.discardCapture(path);
+                            if (context.mounted) Navigator.pop(context);
+                            await _refresh();
+                          },
+                        ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
         ),
         actions: [
           TextButton(
@@ -1253,7 +1262,7 @@ class _LibraryPageState extends State<LibraryPage> {
         final preview = _canPreview && !_selecting
             ? visible.where((note) => note.id == _previewId).firstOrNull
             : null;
-        return Scaffold(
+        final content = Scaffold(
           key: _scaffold,
           drawer: wide
               ? null
@@ -1636,6 +1645,15 @@ class _LibraryPageState extends State<LibraryPage> {
               ],
             ),
           ),
+        );
+        return PopScope(
+          canPop: !widget.active || !_selecting,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && widget.active && _selecting && !_busy) {
+              _closeSelection();
+            }
+          },
+          child: content,
         );
       },
     );

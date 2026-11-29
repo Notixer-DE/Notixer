@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../data/document_task.dart';
@@ -54,6 +55,7 @@ class KnowledgePage extends StatefulWidget {
     this.onUseSavedView,
     this.onNotebookTemplates,
     this.onRecoverMedia,
+    this.hasRecoverableMedia,
     this.onOpenViews,
     this.onOpenGraph,
     this.addJournalEntry = false,
@@ -80,6 +82,7 @@ class KnowledgePage extends StatefulWidget {
   final KnowledgeView? savedView;
   final ValueChanged<KnowledgeView>? onUseSavedView;
   final VoidCallback? onNotebookTemplates, onRecoverMedia;
+  final ValueListenable<bool>? hasRecoverableMedia;
   final VoidCallback? onOpenViews, onOpenGraph, onManageTemplates;
   @override
   State<KnowledgePage> createState() => KnowledgePageState();
@@ -1719,11 +1722,16 @@ class KnowledgePageState extends State<KnowledgePage> {
           title: const Text('Version history'),
           onTap: open,
         ),
-      if (widget.onRecoverMedia case final recover?)
-        ListTile(
-          leading: const Icon(Icons.perm_media_outlined),
-          title: const Text('Recover media capture'),
-          onTap: recover,
+      if (widget.hasRecoverableMedia case final available?)
+        ValueListenableBuilder<bool>(
+          valueListenable: available,
+          child: ListTile(
+            leading: const Icon(Icons.perm_media_outlined),
+            title: const Text('Recover media capture'),
+            onTap: widget.onRecoverMedia,
+          ),
+          builder: (_, hasCaptures, child) =>
+              hasCaptures ? child! : const SizedBox.shrink(),
         ),
       if (_backupStatus != null)
         Padding(

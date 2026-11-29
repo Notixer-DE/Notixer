@@ -25,11 +25,12 @@ class MediaPage extends StatefulWidget {
     this.onLibrary,
     this.onDeleted,
     this.fullResolutionImage = false,
+    this.embedded = false,
   });
   final String name;
   final Uint8List bytes;
   final MediaFormat format;
-  final bool fullResolutionImage;
+  final bool fullResolutionImage, embedded;
   final Notebook? note;
   final LocalNotebookRepository? repository;
   final DocumentTabController? tabController;
@@ -311,7 +312,10 @@ class _MediaPageState extends State<MediaPage> {
   });
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      widget.embedded ? _content() : _page(context);
+
+  Widget _page(BuildContext context) => Scaffold(
     appBar: AppBar(
       leadingWidth: DocumentTabsChrome.leadingWidth(context),
       leading: DocumentNavigation(
@@ -366,82 +370,77 @@ class _MediaPageState extends State<MediaPage> {
         ],
       ],
     ),
-    body: SafeArea(
-      child: Column(
-        children: [
-          BusyProgress(busy: _busy),
-          if (_error != null)
-            Padding(padding: const EdgeInsets.all(16), child: Text(_error!)),
-          Expanded(
-            child: widget.format.kind == 'image'
-                ? InteractiveViewer(
-                    minScale: .5,
-                    maxScale: 8,
-                    child: Center(
-                      child: Image.memory(
-                        widget.bytes,
-                        cacheWidth: widget.fullResolutionImage ? null : 2048,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) =>
-                            const Text('This image cannot be displayed.'),
-                      ),
-                    ),
-                  )
-                : Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 500),
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              widget.format.kind == 'audio'
-                                  ? Icons.audio_file_outlined
-                                  : Icons.video_file_outlined,
-                              size: 64,
-                            ),
-                            const SizedBox(height: 16),
-                            Text(_name, textAlign: TextAlign.center),
-                            const SizedBox(height: 16),
-                            if (_loaded && _duration > 0) ...[
-                              Slider(
-                                value: _position.clamp(0, _duration).toDouble(),
-                                max: _duration.toDouble(),
-                                label: _time(_position),
-                                onChanged: (value) => _action(
-                                  () => MediaGateway.channel.invokeMethod<void>(
-                                    'seek',
-                                    {
-                                      'position': value.round(),
-                                      'owner': _owner,
-                                    },
-                                  ),
-                                ),
-                              ),
-                              Text('${_time(_position)} / ${_time(_duration)}'),
-                            ],
-                            FilledButton.icon(
-                              onPressed: _busy ? null : _play,
-                              icon: Icon(
-                                _playing ? Icons.pause : Icons.play_arrow,
-                              ),
-                              label: Text(
-                                _playing
-                                    ? 'Pause'
-                                    : Platform.isAndroid
-                                    ? 'Play'
-                                    : 'Open in media player',
-                              ),
-                            ),
-                          ],
+    body: SafeArea(child: _content()),
+  );
+
+  Widget _content() => Column(
+    children: [
+      BusyProgress(busy: _busy),
+      if (_error != null)
+        Padding(padding: const EdgeInsets.all(16), child: Text(_error!)),
+      Expanded(
+        child: widget.format.kind == 'image'
+            ? InteractiveViewer(
+                minScale: .5,
+                maxScale: 8,
+                child: Center(
+                  child: Image.memory(
+                    widget.bytes,
+                    cacheWidth: widget.fullResolutionImage ? null : 2048,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) =>
+                        const Text('This image cannot be displayed.'),
+                  ),
+                ),
+              )
+            : Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 500),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          widget.format.kind == 'audio'
+                              ? Icons.audio_file_outlined
+                              : Icons.video_file_outlined,
+                          size: 64,
                         ),
-                      ),
+                        const SizedBox(height: 16),
+                        Text(_name, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        if (_loaded && _duration > 0) ...[
+                          Slider(
+                            value: _position.clamp(0, _duration).toDouble(),
+                            max: _duration.toDouble(),
+                            label: _time(_position),
+                            onChanged: (value) => _action(
+                              () => MediaGateway.channel.invokeMethod<void>(
+                                'seek',
+                                {'position': value.round(), 'owner': _owner},
+                              ),
+                            ),
+                          ),
+                          Text('${_time(_position)} / ${_time(_duration)}'),
+                        ],
+                        FilledButton.icon(
+                          onPressed: _busy ? null : _play,
+                          icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
+                          label: Text(
+                            _playing
+                                ? 'Pause'
+                                : Platform.isAndroid
+                                ? 'Play'
+                                : 'Open in media player',
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-          ),
-        ],
+                ),
+              ),
       ),
-    ),
+    ],
   );
 }

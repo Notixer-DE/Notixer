@@ -339,6 +339,7 @@ class _RecoveryPreviewState extends State<_RecoveryPreview> {
               Expanded(
                 child: widget.entry.note.isMedia
                     ? MediaPage(
+                        embedded: true,
                         name: widget.entry.note.title,
                         bytes: snapshot.data! as Uint8List,
                         format: widget.entry.note.mediaFormat!,

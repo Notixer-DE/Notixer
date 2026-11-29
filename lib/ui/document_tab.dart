@@ -104,6 +104,7 @@ enum LibraryWorkspaceAction {
 
 class LibraryWorkspaceController {
   final conflicts = ValueNotifier(0);
+  final hasRecoverableMedia = ValueNotifier(false);
   Map<LibraryWorkspaceAction, ShortcutAction> actions = const {};
   VoidCallback? onLegacyTasksMigrated;
   Future<bool> Function()? addQuickTodo;
