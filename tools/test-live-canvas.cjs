@@ -153,6 +153,31 @@ async function main() {
   assert.equal(await socketFor(path, 'account-viewer', desktopToken).next(), null);
   assert.deepEqual(await (await request('GET', '/api/v1/live', desktopToken)).json(), []);
   console.log('PASS: private app broadcasts, isolation, relay, reconnect and termination');
+
+  const desktopId = process.env.NOTIXER_LIVE_DESKTOP_ID;
+  const adminSession = process.env.NOTIXER_LIVE_ADMIN_SESSION;
+  if (desktopId && adminSession) {
+    const created = await request('POST', '/api/v1/live', hostToken);
+    assert.equal(created.status, 200);
+    const secondPath = '/api/v1/live/' + (await created.json()).id;
+    const activeHost = socketFor(secondPath, 'host', hostToken);
+    assert.deepEqual(JSON.parse(await activeHost.next()), {viewers: 0});
+    const activeViewer = socketFor(secondPath, 'account-viewer', desktopToken);
+    assert.equal(await activeViewer.next(), 'joined');
+    assert.deepEqual(JSON.parse(await activeHost.next()), {viewers: 1});
+    const revoke = await fetch(origin + '/admin/api/devices/' + desktopId + '/revoke', {
+      method: 'POST',
+      headers: {Cookie: `noter_admin_session=${adminSession}`},
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(revoke.status, 200);
+    assert.equal(await activeViewer.next(), 'ended');
+    assert.deepEqual(JSON.parse(await activeHost.next()), {viewers: 0});
+    assert.equal((await request('GET', '/api/v1/live', desktopToken)).status, 401);
+    assert.equal((await request('DELETE', secondPath, hostToken)).status, 204);
+    assert.equal(await activeHost.next(), 'ended');
+    console.log('PASS: revoking a viewer disconnects it without ending its host’s broadcast');
+  }
 }
 
 main().catch(error => {
