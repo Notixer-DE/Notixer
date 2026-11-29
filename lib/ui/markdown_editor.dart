@@ -33,6 +33,7 @@ import '../data/document_task.dart';
 import '../data/linked_tasks.dart';
 import 'knowledge_page.dart';
 import 'wiki_link_suggestions.dart';
+import 'busy_progress.dart';
 
 class MarkdownEditorPage extends StatefulWidget {
   const MarkdownEditorPage({
@@ -2263,8 +2264,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                         Expanded(
                           child: Column(
                             children: [
-                              if (_busy || _loadingNotes)
-                                const LinearProgressIndicator(),
+                              BusyProgress(busy: _busy || _loadingNotes),
                               if (_showChrome)
                                 WorkspaceToolbar(
                                   child: Padding(

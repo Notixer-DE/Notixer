@@ -1,5 +1,6 @@
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
+import 'drawing_color_swatch.dart';
 import '../data/catalog.dart';
 import '../data/document_session.dart';
 import '../data/drawing_preferences.dart';
@@ -276,7 +277,11 @@ class EditorToolbar extends StatelessWidget {
                     onPressed: session.toolsReady
                         ? () => _applyColor(editing, Color(c))
                         : null,
-                    icon: Icon(Icons.circle, color: Color(c), size: 20),
+                    isSelected: editing.color.toARGB32() == c,
+                    icon: DrawingColorSwatch(
+                      Color(c),
+                      selected: editing.color.toARGB32() == c,
+                    ),
                   ),
               IconButton(
                 tooltip: 'Tool settings',
@@ -431,7 +436,11 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
                       .toUpperCase();
                   _error = null;
                 }),
-                icon: Icon(Icons.circle, color: Color(c)),
+                isSelected: widget.editing.color.toARGB32() == c,
+                icon: DrawingColorSwatch(
+                  Color(c),
+                  selected: widget.editing.color.toARGB32() == c,
+                ),
               ),
           ],
         ),

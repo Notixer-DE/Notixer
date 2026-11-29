@@ -44,6 +44,7 @@ import '../data/markdown_document.dart';
 import '../editor/operations.dart' show exportPdfBytesAsync;
 import '../sync/library_extras_sync.dart';
 import '../sync/notebook_sync.dart' show SettingsConflictNote;
+import 'busy_progress.dart';
 
 class LibraryPage extends StatefulWidget {
   const LibraryPage({
@@ -156,6 +157,7 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   void _syncChanged() {
+    if (!_sync.busy) _resumeAutoSync();
     // The banner handles progress without rebuilding the file list.
     if (!mounted ||
         (_syncBusy == _sync.busy && _settingsSync == _sync.settingsSync)) {
@@ -184,16 +186,23 @@ class _LibraryPageState extends State<LibraryPage> {
   Future<void> _autoSync(Map<String, String> before) async {
     if (_sync.enabled && _sync.automatic) {
       final after = await _noteStates();
-      for (final id in {...before.keys, ...after.keys}) {
-        if (before[id] != after[id] &&
-            !(widget.isNotebookOpen?.call(id) ?? false)) {
-          await _sync.synchronize(noteId: id, onlyIfChanged: true);
-          // Preserve the first failure rather than clearing it on the next ID.
-          if (_sync.error != null) break;
-        }
-      }
-      if (_sync.error == null) await _sync.synchronizePreferences();
-      await _refresh();
+      final changed = {
+        for (final id in {...before.keys, ...after.keys})
+          if (before[id] != after[id]) id,
+      };
+      unawaited(
+        _enqueueAutoSync(() async {
+          for (final id in changed) {
+            if (!mounted) return;
+            if (!(widget.isNotebookOpen?.call(id) ?? false)) {
+              await _sync.synchronize(noteId: id, onlyIfChanged: true);
+              // Preserve the first failure instead of clearing it on the next ID.
+              if (_sync.error != null) return;
+            }
+          }
+          if (mounted) await _sync.synchronizePreferences();
+        }),
+      );
     }
   }
 
@@ -214,25 +223,43 @@ class _LibraryPageState extends State<LibraryPage> {
     };
   }
 
-  Future<void> _quickTodoSync = Future.value();
+  Future<void> _backgroundSync = Future.value();
+  Completer<void>? _waitingForSync;
 
-  Future<void> _syncQuickTodos() {
-    final pending = _quickTodoSync.then((_) => _syncChangedNote(null));
-    _quickTodoSync = pending.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    return pending;
+  void _resumeAutoSync() {
+    final waiting = _waitingForSync;
+    _waitingForSync = null;
+    waiting?.complete();
   }
 
-  Future<void> _syncChangedNote(Notebook? note) async {
-    if (!mounted || _busy || !_sync.enabled || !_sync.automatic) return;
+  Future<void> _syncQuickTodos() => _syncChangedNote(null);
+
+  Future<void> _enqueueAutoSync(Future<void> Function() action) {
+    if (!mounted || !_sync.enabled || !_sync.automatic) return Future.value();
+    return _backgroundSync = _backgroundSync
+        .then((_) async {
+          while (mounted && _sync.busy) {
+            final waiting = _waitingForSync = Completer<void>();
+            await waiting.future;
+          }
+          if (!mounted || !_sync.enabled || !_sync.automatic) return;
+          await action();
+          if (mounted) await _refresh();
+        })
+        .catchError((Object error) {
+          if (mounted) {
+            setState(() => _error = 'Could not sync changes: $error');
+          }
+        });
+  }
+
+  Future<void> _syncChangedNote(Notebook? note) => _enqueueAutoSync(() async {
     if (note == null) {
       await _sync.synchronizePreferences();
     } else if (!_isOpen(note)) {
       await _sync.synchronize(noteId: note.id, onlyIfChanged: true);
     }
-  }
+  });
 
   Future<void> _syncSettings() async {
     await _perform(() async {
@@ -273,6 +300,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   @override
   void dispose() {
+    _resumeAutoSync();
     widget.workspaceController?.refresh = null;
     widget.workspaceController?.syncQuickTodos = null;
     widget.workspaceController?.syncJournal = null;
@@ -366,7 +394,7 @@ class _LibraryPageState extends State<LibraryPage> {
     Future<void> Function() action, {
     bool autoSync = true,
   }) async {
-    if (!mounted || _busy) return;
+    if (!mounted || _actionBusy) return;
     setState(() => _actionBusy = true);
     try {
       final before = autoSync && _sync.enabled && _sync.automatic
@@ -1473,7 +1501,7 @@ class _LibraryPageState extends State<LibraryPage> {
                                           )
                                         : const SizedBox.shrink(),
                                   ),
-                                  if (_busy) const LinearProgressIndicator(),
+                                  BusyProgress(busy: _busy),
                                   if (_error != null)
                                     Padding(
                                       padding: const EdgeInsets.only(top: 12),
@@ -1855,7 +1883,10 @@ class _LibraryPageState extends State<LibraryPage> {
       ? null
       : _selecting
       ? (_isOpen(note) ? null : () => _toggleSelection(note))
-      : () => _perform(() => _open(note));
+      : () => _perform(
+          () => _open(note),
+          autoSync: widget.onOpenNotebook == null,
+        );
 
   Widget _noteRow(Notebook note, {required bool compact}) {
     final date = note.modified.toLocal();

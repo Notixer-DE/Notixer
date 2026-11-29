@@ -6,6 +6,7 @@ import '../data/notebook.dart';
 import '../data/tapes.dart';
 import 'editor.dart';
 import 'document_tab.dart';
+import 'busy_progress.dart';
 
 class StudyTask {
   const StudyTask(this.note, this.target, this.schedule);
@@ -206,7 +207,7 @@ class _StudyPageState extends State<StudyPage> {
     body: SafeArea(
       child: Column(
         children: [
-          if (_loading || _opening) const LinearProgressIndicator(),
+          BusyProgress(busy: _loading || _opening),
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(

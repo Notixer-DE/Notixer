@@ -56,7 +56,7 @@ void main() {
   test(
     'shared palette and typography distinguish chrome from document content',
     () {
-      expect(NoterTheme.accent, const Color(0xFF238B7E));
+      expect(NoterTheme.accent, const Color(0xFF1D766B));
       expect(NoterTheme.workspace, const Color(0xFFF5F7F7));
       expect(NoterTheme.ink, const Color(0xFF293139));
       expect(NoterTheme.border, const Color(0xFFE7EBE9));

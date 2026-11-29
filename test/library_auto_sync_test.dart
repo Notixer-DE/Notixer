@@ -193,8 +193,66 @@ void main() {
       '# Changed content',
     );
     await close();
+    await markdownIo(tester, () => sync.calls.contains(a!.id));
     expect(sync.calls, [a!.id]);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('a rename is saved and queued during an existing sync', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final root = Directory.systemTemp.createTempSync('noter-queued-sync-');
+    final repository = LocalNotebookRepository(root);
+    final sync = _RecordingSync(repository);
+    addTearDown(() async {
+      sync.dispose();
+      await root.delete(recursive: true);
+    });
+    final note = (await tester.runAsync(
+      () => MarkdownLibrary(repository).create('Original title'),
+    ))!;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NoterTheme.light,
+        home: LibraryPage(repository: repository, syncController: sync),
+      ),
+    );
+    await markdownIo(tester, () => sync.calls.isNotEmpty);
+    sync.calls.clear();
+    await tester.tap(find.byTooltip('Note actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    await tester.enterText(
+      find.descendant(of: dialog, matching: find.byType(TextField)),
+      'Renamed during sync',
+    );
+    sync.report('Existing sync', working: true);
+    await tester.pump();
+    await tester.tap(find.descendant(of: dialog, matching: find.text('Save')));
+    final renamed = find.text('Renamed during sync');
+    bool savedIsVisible() =>
+        dialog.evaluate().isEmpty && renamed.evaluate().isNotEmpty;
+    for (var i = 0; i < 150 && !savedIsVisible(); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(renamed, findsOneWidget);
+    expect(sync.calls, isEmpty);
+    final saved = (await tester.runAsync(repository.list))!;
+    expect(saved.single.title, 'Renamed during sync');
+
+    sync.report('Existing sync finished', working: false);
+    await markdownIo(tester, () => sync.calls.contains(note.id));
+    expect(sync.calls, [note.id]);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

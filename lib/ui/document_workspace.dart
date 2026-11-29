@@ -630,7 +630,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                     showToday: true,
                     addEntry: addEntry,
                   ),
-                  onChangeTask: () => _action(_library.syncQuickTodos),
+                  onChangeTask: (note) async =>
+                      _library.syncJournal?.call(note),
+                  changeDocumentTask: _changeKnowledgeTask,
                 ),
                 WorkspaceArea.more ||
                 WorkspaceArea.settings => _workspacePanel(area),
@@ -744,9 +746,6 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       if (!await tab.controller.save() || !mounted) return false;
       await widget.repository.flush();
       tab.controller.deactivate();
-      if (_sync.enabled && _sync.automatic && !_sync.busy) {
-        await _sync.synchronize(noteId: id, onlyIfChanged: true);
-      }
       if (!mounted) return false;
       setState(() {
         _tabs.removeAt(index);
@@ -756,9 +755,10 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
           _selected--;
         }
       });
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => tab.controller.dispose(),
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        tab.controller.dispose();
+        if (mounted) unawaited(_library.syncJournal?.call(tab.note));
+      });
       await _library.refresh?.call();
       return true;
     } catch (error) {
@@ -983,7 +983,6 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
             ),
           if (Platform.isLinux || Platform.isWindows)
             DesktopLiveBroadcasts(sync: _sync),
-          if (_busy) const LinearProgressIndicator(minHeight: 2),
           Expanded(
             child: Stack(
               fit: StackFit.expand,
@@ -1091,6 +1090,13 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                     ),
                   ),
                 ),
+                if (_busy)
+                  const Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: LinearProgressIndicator(minHeight: 2),
+                  ),
               ],
             ),
           ),

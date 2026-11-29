@@ -12,6 +12,7 @@ import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/sync/notebook_sync.dart';
 
+import 'media_test.dart' show samplePng;
 import 'sync_scenarios.dart' show MemoryRemote;
 
 Uint8List textBytes(String text) => Uint8List.fromList(utf8.encode(text));
@@ -217,7 +218,7 @@ void main() {
   test(
     'cyclic bundle with PDFs and local images reimports without link rewrites',
     () async {
-      final image = Uint8List.fromList([137, 80, 78, 71]);
+      final image = samplePng;
       final notes = await library.importBundle(
         zipFiles({
           'kurs/a.md': textBytes(
@@ -275,6 +276,66 @@ void main() {
         throwsFormatException,
       );
       expect((await repo.list()).length, 1);
+    },
+  );
+
+  test(
+    'ZIP import accepts OS metadata and BOM but validates linked media',
+    () async {
+      final plain = await library.importText(
+        'raw.md',
+        textBytes('\uFEFF# Plain'),
+      );
+      expect(plain.title, 'Plain');
+      final imported = await library.importBundle(
+        zipFiles({
+          'folder/main.md': textBytes(
+            '\uFEFF# Report\n\n![Image](assets/a.png)',
+          ),
+          'folder/assets/a.png': samplePng,
+          'folder/.DS_Store': textBytes('macOS metadata'),
+          'folder/Thumbs.db': textBytes('Windows metadata'),
+          '__MACOSX/folder/._main.md': textBytes('resource fork'),
+        }),
+      );
+      expect(imported.single.title, 'Report');
+      expect(
+        MarkdownDocument.decode(await repo.load(imported.single.id)).assets,
+        {'assets/a.png': samplePng},
+      );
+      await expectLater(
+        library.importBundle(
+          zipFiles({
+            'broken.md': textBytes('![Broken](assets/a.png)'),
+            'assets/a.png': textBytes('not an image'),
+          }),
+        ),
+        throwsFormatException,
+      );
+      expect((await repo.list()).length, 2);
+    },
+  );
+
+  test(
+    'removed attachments leave saved notes and can be restored by undo',
+    () async {
+      const source = '![Image](assets/a.png)';
+      final document = MarkdownDocument(source, {'assets/a.png': samplePng});
+      final note = await repo.create(
+        'Diagram',
+        document.encode(),
+        paper: 'markdown',
+      );
+      final session = MarkdownSession(note, document, repo);
+      addTearDown(session.dispose);
+      session.update(document.copy(source: 'Removed image'));
+      expect(await session.save(), isTrue);
+      expect(MarkdownDocument.decode(await repo.load(note.id)).assets, isEmpty);
+      session.update(session.document.copy(source: source));
+      expect(await session.save(), isTrue);
+      expect(MarkdownDocument.decode(await repo.load(note.id)).assets, {
+        'assets/a.png': samplePng,
+      });
     },
   );
 

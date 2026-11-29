@@ -22,11 +22,16 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 static PASSWORD_WORK: Semaphore = Semaphore::const_new(2);
+static LOGIN_WORK: Semaphore = Semaphore::const_new(2);
+// Same cost and structure as hashes made by Argon2::default(). This value is
+// never accepted as a login credential, even if verification were to match.
+const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 async fn password_work<T: Send + 'static>(
+    lane: &'static Semaphore,
     action: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, StatusCode> {
-    let permit = PASSWORD_WORK
+    let permit = lane
         .try_acquire()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     tokio::task::spawn_blocking(move || {
@@ -209,15 +214,20 @@ async fn login(
             vec![payload.username.clone().into()],
         ))
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-
-    let hash: String = row
-        .try_get("", "password_hash")
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    let found = row.is_some();
+    let hash: String = row
+        .map(|row| row.try_get("", "password_hash"))
+        .transpose()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .unwrap_or_else(|| DUMMY_HASH.to_owned());
     let verify_hash = hash.clone();
-    if !password_work(move || verify_password(&payload.password, &verify_hash)).await? {
+    let verified = password_work(&LOGIN_WORK, move || {
+        verify_password(&payload.password, &verify_hash)
+    })
+    .await?;
+    if !found || !verified {
         return Err(StatusCode::UNAUTHORIZED);
     }
 
@@ -342,7 +352,7 @@ async fn change_password(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let verify_hash = current_hash.clone();
-    let new_hash = password_work(move || {
+    let new_hash = password_work(&PASSWORD_WORK, move || {
         if !verify_password(&payload.current_password, &verify_hash) {
             return Err(StatusCode::UNAUTHORIZED);
         }

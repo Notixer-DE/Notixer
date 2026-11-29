@@ -11,6 +11,7 @@ import '../data/notebook.dart';
 import 'document_tab.dart';
 import 'organize_dialog.dart';
 import 'workspace_chrome.dart';
+import 'busy_progress.dart';
 
 class MediaPage extends StatefulWidget {
   const MediaPage({
@@ -368,7 +369,7 @@ class _MediaPageState extends State<MediaPage> {
     body: SafeArea(
       child: Column(
         children: [
-          if (_busy) const LinearProgressIndicator(),
+          BusyProgress(busy: _busy),
           if (_error != null)
             Padding(padding: const EdgeInsets.all(16), child: Text(_error!)),
           Expanded(
