@@ -746,9 +746,6 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       if (!await tab.controller.save() || !mounted) return false;
       await widget.repository.flush();
       tab.controller.deactivate();
-      if (_sync.enabled && _sync.automatic && !_sync.busy) {
-        await _sync.synchronize(noteId: id, onlyIfChanged: true);
-      }
       if (!mounted) return false;
       setState(() {
         _tabs.removeAt(index);
@@ -758,9 +755,10 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
           _selected--;
         }
       });
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => tab.controller.dispose(),
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        tab.controller.dispose();
+        if (mounted) unawaited(_library.syncJournal?.call(tab.note));
+      });
       await _library.refresh?.call();
       return true;
     } catch (error) {
