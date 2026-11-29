@@ -518,6 +518,22 @@ class LocalNotebookRepository
 
   File _inkJournal(String id) => _inkJournalFor(_file(id).path);
 
+  /// A backup fingerprint must include ink that has reached the journal but
+  /// has not yet been checkpointed into the notebook archive.
+  Future<Map<String, DateTime>> pendingInkTimes() => _serialize(() async {
+    final journals = Directory(p.join(directory.path, '.ink'));
+    final result = <String, DateTime>{};
+    if (!await journals.exists()) return result;
+    await for (final entry in journals.list(followLinks: false)) {
+      if (entry is! File || p.extension(entry.path) != '.jsonl') continue;
+      if (await entry.length() > 0) {
+        result[p.basenameWithoutExtension(entry.path)] = await entry
+            .lastModified();
+      }
+    }
+    return result;
+  });
+
   Future<(InkDocument, String, int)> openInk(String id) => _serialize(() {
     final path = _file(id).path, journal = _inkJournal(id).path;
     return _loadInkNotebook(path, journal);

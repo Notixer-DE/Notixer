@@ -71,6 +71,7 @@ class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
             return KeyEventResult.handled;
           },
           child: AlertDialog(
+            scrollable: true,
             title: Text(action.label),
             content: Column(
               mainAxisSize: MainAxisSize.min,

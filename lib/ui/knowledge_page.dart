@@ -344,6 +344,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     final value = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: TextField(
           autofocus: true,
@@ -1395,6 +1396,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text('Delete $kind?'),
           content: Text('“$name” will be removed.'),
           actions: [

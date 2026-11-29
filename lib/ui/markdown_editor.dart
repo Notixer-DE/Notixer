@@ -397,7 +397,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
 
   Future<bool> _saveBeforeClose() async {
     final noteId = _session.note.id;
-    final offset = _scroll.hasClients ? _scroll.offset : null;
+    final offset = !_source && _scroll.hasClients ? _scroll.offset : null;
     final saved = await _saveDocument();
     await _linkedSyncQueue;
     if (offset != null) {
@@ -431,8 +431,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
   @override
   void initState() {
     super.initState();
-    _session = MarkdownSession(widget.note, widget.document, widget.repository)
-      ..addListener(_changed);
+    _session = MarkdownSession(
+      widget.note,
+      widget.document,
+      widget.repository,
+      beforeAutosave: _propagateEditedLinkedTasks,
+    )..addListener(_changed);
     _text = TextEditingController(text: _session.document.source)
       ..addListener(_edited);
     _lastLinkedTaskStates = _linkedTaskStates(_text.text);
@@ -514,14 +518,14 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
         final current = notes.where((n) => n.id == _session.note.id);
         if (current.isNotEmpty) {
           final note = current.first;
-          if (note.modified != _session.note.modified &&
-              !_session.dirty &&
-              !_session.saving) {
+          if (_session.dirty || _session.saving) return;
+          final previous = _session.note;
+          if (note.modified != previous.modified) {
             final document = await decodeMarkdownAsync(
               await widget.repository.load(note.id),
             );
             if (!mounted ||
-                _session.note.id != note.id ||
+                !identical(_session.note, previous) ||
                 _session.dirty ||
                 _session.saving) {
               return;
@@ -748,8 +752,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     if (!mounted) return;
     _session.removeListener(_changed);
     _session.dispose();
-    _session = MarkdownSession(note, document, widget.repository)
-      ..addListener(_changed);
+    _session = MarkdownSession(
+      note,
+      document,
+      widget.repository,
+      beforeAutosave: _propagateEditedLinkedTasks,
+    )..addListener(_changed);
     final oldUndo = _undo, oldTitleUndo = _titleUndo;
     oldUndo.removeListener(_changed);
     oldTitleUndo.removeListener(_changed);
@@ -1129,6 +1137,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       return await showDialog<(String, String)>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text('Link to PDF page: ${note.title}'),
           content: Form(
             key: form,
@@ -1425,6 +1434,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('New Markdown note'),
         content: TextField(
           controller: title,

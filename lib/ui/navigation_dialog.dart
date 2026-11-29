@@ -28,6 +28,7 @@ class NavigationDialog extends StatelessWidget {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
+          scrollable: true,
           title: Text(path == null ? 'Add bookmark' : 'Rename'),
           content: TextFormField(
             initialValue: text,
@@ -73,6 +74,7 @@ class NavigationDialog extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Delete bookmark?'),
         content: Text(
           '“${item.title}” will be deleted.'
