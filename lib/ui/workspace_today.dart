@@ -245,7 +245,9 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                 when note.isPdf || (note.isMarkdown && !note.isTodoList))
               note,
         ];
-        final hasJournal = notes.any((note) => journalEntryDate(note) == today);
+        final journal = notes
+            .where((note) => journalEntryDate(note) == today)
+            .firstOrNull;
         return Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1100),
@@ -421,16 +423,15 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                                 'Journal',
                                 Icons.calendar_today_outlined,
                                 [
-                                  if (hasJournal)
+                                  if (journal != null)
                                     ListTile(
                                       title: const Text('Open today’s journal'),
                                       trailing: const Icon(Icons.chevron_right),
-                                      onTap: () =>
-                                          widget.onJournal(addEntry: false),
+                                      onTap: () => widget.onOpen(journal),
                                     ),
                                   ListTile(
                                     title: Text(
-                                      hasJournal
+                                      journal != null
                                           ? 'Add another entry'
                                           : 'Add an entry for today',
                                     ),

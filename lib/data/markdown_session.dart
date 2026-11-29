@@ -8,10 +8,16 @@ import 'notebook.dart';
 /// The editor keeps the latest source even when a write fails. A close/navigation
 /// waits for *all* edits, including edits made during an in-flight save.
 class MarkdownSession extends ChangeNotifier {
-  MarkdownSession(this.note, this.document, this.repository);
+  MarkdownSession(
+    this.note,
+    this.document,
+    this.repository, {
+    this.beforeAutosave,
+  });
   Notebook note;
   MarkdownDocument document;
   final NotebookRepository repository;
+  final VoidCallback? beforeAutosave;
   Timer? _timer;
   Future<bool>? _saving;
   int _revision = 0, _saved = 0;
@@ -50,20 +56,27 @@ class MarkdownSession extends ChangeNotifier {
   void _changed() {
     _revision++;
     _timer?.cancel();
-    _timer = Timer(const Duration(milliseconds: 600), save);
+    _timer = Timer(const Duration(milliseconds: 600), () {
+      beforeAutosave?.call();
+      unawaited(save());
+    });
     notifyListeners();
   }
 
-  Future<bool> save() {
+  Future<bool> save() async {
     _timer?.cancel();
-    if (_saving != null) return _saving!;
-    final result = _write();
-    _saving = result;
-    if (!_disposed) notifyListeners();
-    return result.whenComplete(() {
-      _saving = null;
+    var pending = _saving;
+    if (pending == null) {
+      pending = _write().whenComplete(() {
+        _saving = null;
+        if (!_disposed) notifyListeners();
+      });
+      _saving = pending;
       if (!_disposed) notifyListeners();
-    });
+    }
+    if (!await pending) return false;
+    // A listener may have edited the note as this save was announced complete.
+    return dirty ? save() : true;
   }
 
   Future<bool> _write() async {

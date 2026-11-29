@@ -471,6 +471,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
       final leave = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: const Text('Close Live Canvas?'),
           content: const Text(
             'Save your drawing to the library before leaving if you want to keep it.',
@@ -511,6 +512,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
               ? Color(0xff000000 | int.parse(hex, radix: 16))
               : null;
           return AlertDialog(
+            scrollable: true,
             title: const Text('Custom color'),
             content: TextFormField(
               initialValue: hex,
@@ -693,6 +695,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
       context: context,
       builder: (_) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
+          scrollable: true,
           title: const Text('Eraser diameter'),
           content: Column(
             mainAxisSize: MainAxisSize.min,

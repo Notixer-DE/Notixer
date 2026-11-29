@@ -15,12 +15,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use tokio::{
     sync::{Mutex, Semaphore, broadcast, watch},
-    time::{interval, timeout},
+    time::{Interval, interval, timeout},
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -30,11 +30,16 @@ const SESSION_AGE: Duration = Duration::from_secs(2 * 60 * 60);
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_MESSAGE: usize = 2 * 1024 * 1024;
 const MAX_SPECTATORS: usize = 12;
+const MAX_ROOMS_PER_ACCOUNT: usize = 8;
+const HEARTBEAT: Duration = Duration::from_secs(20);
+
+type DeviceSignal = watch::Sender<bool>;
 
 #[derive(Clone)]
 pub(crate) struct LiveRooms {
     rooms: Arc<Mutex<HashMap<String, Arc<Room>>>>,
     sockets: Arc<Semaphore>,
+    devices: Arc<Mutex<HashMap<String, Weak<DeviceSignal>>>>,
 }
 
 impl Default for LiveRooms {
@@ -42,6 +47,7 @@ impl Default for LiveRooms {
         Self {
             rooms: Default::default(),
             sockets: Arc::new(Semaphore::new(128)),
+            devices: Default::default(),
         }
     }
 }
@@ -63,7 +69,27 @@ impl LiveRooms {
     }
 
     pub(crate) async fn end_device(&self, device: &str) {
+        if let Some(signal) = self
+            .devices
+            .lock()
+            .await
+            .remove(device)
+            .and_then(|s| s.upgrade())
+        {
+            signal.send_replace(true);
+        }
         self.end_where(|room| room.owner == device).await;
+    }
+
+    async fn device_signal(&self, device: String) -> Arc<DeviceSignal> {
+        let mut devices = self.devices.lock().await;
+        devices.retain(|_, signal| signal.strong_count() != 0);
+        if let Some(signal) = devices.get(&device).and_then(Weak::upgrade) {
+            return signal;
+        }
+        let signal = Arc::new(watch::channel(false).0);
+        devices.insert(device, Arc::downgrade(&signal));
+        signal
     }
 }
 
@@ -153,7 +179,13 @@ pub(crate) async fn create(
     let owner = who.device;
     let store = store(&ctx)?;
     let mut rooms = store.rooms.lock().await;
-    if rooms.len() >= 32 || rooms.values().filter(|room| room.owner == owner).count() >= 2 {
+    if rooms
+        .values()
+        .filter(|room| room.account == who.account)
+        .count()
+        >= MAX_ROOMS_PER_ACCOUNT
+        || rooms.values().filter(|room| room.owner == owner).count() >= 2
+    {
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS));
     }
     let id = random_id();
@@ -167,8 +199,12 @@ pub(crate) async fn create(
         frames: broadcast::channel(8).0,
     });
     rooms.insert(id.clone(), Arc::clone(&room));
+    // Publish while the database account lock still excludes revocation, but
+    // let other accounts use the registry during the commit.
+    drop(rooms);
     if let Err(error) = account_lock.commit().await {
-        rooms.remove(&id);
+        store.rooms.lock().await.remove(&id);
+        room.ended.send_replace(true);
         return Err(error.into());
     }
     let registry = Arc::clone(&store.rooms);
@@ -247,8 +283,7 @@ pub(crate) async fn connect(
         return Err(ApiError(StatusCode::FORBIDDEN));
     }
     let store = store(&ctx)?;
-    let permit = store
-        .sockets
+    let permit = Arc::clone(&store.sockets)
         .try_acquire_owned()
         .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE))?;
     let room = store
@@ -264,7 +299,7 @@ pub(crate) async fn connect(
         .max_frame_size(MAX_MESSAGE)
         .on_upgrade(move |socket| async move {
             let _permit = permit;
-            serve(socket, ctx, room).await;
+            serve(socket, ctx, store, room).await;
         }))
 }
 
@@ -278,7 +313,7 @@ async fn send(socket: &mut WebSocket, message: Message) -> bool {
     matches!(timeout(IO_TIMEOUT, socket.send(message)).await, Ok(Ok(())))
 }
 
-async fn serve(mut socket: WebSocket, ctx: AppContext, room: Arc<Room>) {
+async fn serve(mut socket: WebSocket, ctx: AppContext, store: LiveRooms, room: Arc<Room>) {
     let Ok(Some(Ok(Message::Text(first)))) = timeout(IO_TIMEOUT, socket.recv()).await else {
         return;
     };
@@ -289,31 +324,31 @@ async fn serve(mut socket: WebSocket, ctx: AppContext, room: Arc<Room>) {
         send(&mut socket, Message::Text("denied".into())).await;
         return;
     }
-    let authorized = match join.role.as_str() {
-        "host" | "account-viewer" => {
-            let mut headers = HeaderMap::new();
-            if let Ok(token) = HeaderValue::from_str(&format!("Bearer {}", join.token)) {
-                headers.insert(header::AUTHORIZATION, token);
-            }
-            timeout(IO_TIMEOUT, authenticate(&ctx.db, &headers))
-                .await
-                .is_ok_and(|result| {
-                    result.is_ok_and(|who| {
-                        if join.role == "host" {
-                            who.device == room.owner
-                        } else {
-                            room.account == who.account && who.device != room.owner
-                        }
-                    })
-                })
+    let mut headers = HeaderMap::new();
+    if let Ok(token) = HeaderValue::from_str(&format!("Bearer {}", join.token)) {
+        headers.insert(header::AUTHORIZATION, token);
+    }
+    let authorized = timeout(IO_TIMEOUT, authenticate(&ctx.db, &headers))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .filter(|who| match join.role.as_str() {
+            "host" => who.device == room.owner,
+            "account-viewer" => room.account == who.account && who.device != room.owner,
+            _ => false,
+        });
+    if let Some(who) = authorized.filter(|_| active(&room)) {
+        let signal = store.device_signal(who.device).await;
+        let mut presence = Presence::new(&ctx, &headers, signal.subscribe());
+        // A revoke can land between the first authorization and registration.
+        if !presence.authorized().await || *presence.revoked.borrow() {
+            send(&mut socket, Message::Text("denied".into())).await;
+            return;
         }
-        _ => false,
-    };
-    if authorized && active(&room) {
         if join.role == "host" {
             let owner = Uuid::new_v4();
             room.publisher.send_replace(Some(owner));
-            host(&mut socket, &room, owner).await;
+            host(&mut socket, &room, owner, &mut presence).await;
             room.publisher.send_if_modified(|current| {
                 if *current != Some(owner) {
                     return false;
@@ -332,7 +367,7 @@ async fn serve(mut socket: WebSocket, ctx: AppContext, room: Arc<Room>) {
             *count += 1;
             true
         }) {
-            viewer(&mut socket, &room, events).await;
+            viewer(&mut socket, &room, events, &mut presence).await;
             room.viewers.send_modify(|count| *count -= 1);
             return;
         }
@@ -340,16 +375,58 @@ async fn serve(mut socket: WebSocket, ctx: AppContext, room: Arc<Room>) {
     send(&mut socket, Message::Text("denied".into())).await;
 }
 
-async fn host(socket: &mut WebSocket, room: &Room, owner: Uuid) {
+struct Presence<'a> {
+    ctx: &'a AppContext,
+    headers: &'a HeaderMap,
+    revoked: watch::Receiver<bool>,
+    interval: Interval,
+    awaiting: Option<Bytes>,
+}
+
+impl<'a> Presence<'a> {
+    fn new(ctx: &'a AppContext, headers: &'a HeaderMap, revoked: watch::Receiver<bool>) -> Self {
+        Self {
+            ctx,
+            headers,
+            revoked,
+            interval: interval(HEARTBEAT),
+            awaiting: None,
+        }
+    }
+
+    async fn authorized(&self) -> bool {
+        timeout(IO_TIMEOUT, authenticate(&self.ctx.db, self.headers))
+            .await
+            .is_ok_and(|result| result.is_ok())
+    }
+
+    async fn ping(&mut self, socket: &mut WebSocket) -> bool {
+        // Recheck the database so revocations from the administration CLI
+        // are also observed by the running relay.
+        if self.awaiting.is_some() || !self.authorized().await {
+            return false;
+        }
+        let payload = Bytes::copy_from_slice(Uuid::new_v4().as_bytes());
+        self.awaiting = Some(payload.clone());
+        send(socket, Message::Ping(payload)).await
+    }
+
+    fn pong(&mut self, payload: Bytes) {
+        if self.awaiting.as_ref() == Some(&payload) {
+            self.awaiting = None;
+        }
+    }
+}
+
+async fn host(socket: &mut WebSocket, room: &Room, owner: Uuid, presence: &mut Presence<'_>) {
     let mut publisher = room.publisher.subscribe();
     let mut ended = room.ended.subscribe();
     let mut viewers = room.viewers.subscribe();
-    let mut heartbeat = interval(Duration::from_secs(20));
     loop {
         if *publisher.borrow_and_update() != Some(owner) {
             return;
         }
-        if *ended.borrow() {
+        if *ended.borrow() || *presence.revoked.borrow() {
             send(socket, Message::Text("ended".into())).await;
             return;
         }
@@ -365,17 +442,19 @@ async fn host(socket: &mut WebSocket, room: &Room, owner: Uuid) {
         loop {
             tokio::select! {
                 _ = ended.changed() => break,
+                _ = presence.revoked.changed() => break,
                 _ = viewers.changed() => break,
                 _ = publisher.changed() => break,
-                _ = heartbeat.tick() => {
-                    if !send(socket, Message::Ping(Bytes::new())).await { return; }
+                _ = presence.interval.tick() => {
+                    if !presence.ping(socket).await { return; }
                 }
                 input = socket.recv() => match input {
                     Some(Ok(Message::Binary(frame)))
                         if !frame.is_empty() && *publisher.borrow() == Some(owner) => {
                         let _ = room.frames.send(frame);
                     }
-                    Some(Ok(Message::Pong(_) | Message::Ping(_))) => {}
+                    Some(Ok(Message::Pong(payload))) => presence.pong(payload),
+                    Some(Ok(Message::Ping(_))) => {}
                     _ => return,
                 },
             }
@@ -383,20 +462,25 @@ async fn host(socket: &mut WebSocket, room: &Room, owner: Uuid) {
     }
 }
 
-async fn viewer(socket: &mut WebSocket, room: &Room, mut events: broadcast::Receiver<Bytes>) {
+async fn viewer(
+    socket: &mut WebSocket,
+    room: &Room,
+    mut events: broadcast::Receiver<Bytes>,
+    presence: &mut Presence<'_>,
+) {
     let mut ended = room.ended.subscribe();
     let mut publisher = room.publisher.subscribe();
-    let mut heartbeat = interval(Duration::from_secs(20));
     if !send(socket, Message::Text("joined".into())).await {
         return;
     }
     loop {
-        if *ended.borrow() {
+        if *ended.borrow() || *presence.revoked.borrow() {
             send(socket, Message::Text("ended".into())).await;
             return;
         }
         tokio::select! {
             _ = ended.changed() => {},
+            _ = presence.revoked.changed() => {},
             _ = publisher.changed() => {
                 let offline = publisher.borrow_and_update().is_none();
                 // Once the room has ended, dropping the publisher also wakes
@@ -407,8 +491,8 @@ async fn viewer(socket: &mut WebSocket, room: &Room, mut events: broadcast::Rece
                     return;
                 }
             }
-            _ = heartbeat.tick() => {
-                if !send(socket, Message::Ping(Bytes::new())).await { return; }
+            _ = presence.interval.tick() => {
+                if !presence.ping(socket).await { return; }
             }
             event = events.recv() => {
                 match event {
@@ -422,9 +506,34 @@ async fn viewer(socket: &mut WebSocket, room: &Room, mut events: broadcast::Rece
                 }
             }
             input = socket.recv() => match input {
-                Some(Ok(Message::Pong(_) | Message::Ping(_))) => {}
+                Some(Ok(Message::Pong(payload))) => presence.pong(payload),
+                Some(Ok(Message::Ping(_))) => {}
                 _ => return,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn revocation_notifies_all_connections_of_the_device() {
+        let rooms = LiveRooms::default();
+        let first = rooms.device_signal("device-a".into()).await;
+        let second = rooms.device_signal("device-a".into()).await;
+        let other = rooms.device_signal("device-b".into()).await;
+        let mut first_socket = first.subscribe();
+        let mut second_socket = second.subscribe();
+        let other_socket = other.subscribe();
+
+        rooms.end_device("device-a").await;
+
+        assert!(*first_socket.borrow_and_update());
+        assert!(*second_socket.borrow_and_update());
+        assert!(!*other_socket.borrow());
+        let reauthorized = rooms.device_signal("device-a".into()).await;
+        assert!(!*reauthorized.borrow());
     }
 }

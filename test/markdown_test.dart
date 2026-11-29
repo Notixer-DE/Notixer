@@ -389,6 +389,28 @@ void main() {
       'Edited during flush',
     );
   });
+
+  test('close drains an edit made by a save-completion listener', () async {
+    final note = await library.create('Save');
+    final session = MarkdownSession(note, MarkdownDocument(''), repo);
+    addTearDown(session.dispose);
+    session.update(MarkdownDocument('Initial edit'));
+    Future<bool>? close;
+    var edited = false;
+    session.addListener(() {
+      if (session.saving || edited) return;
+      edited = true;
+      session.update(MarkdownDocument('Final edit'));
+      close = session.save();
+    });
+    final saving = session.save();
+    expect(await saving, isTrue);
+    expect(await close, isTrue);
+    expect(
+      MarkdownDocument.decode(await repo.load(note.id)).source,
+      'Final edit',
+    );
+  });
 }
 
 class _DelayedRepository implements NotebookRepository {

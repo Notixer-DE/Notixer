@@ -161,6 +161,7 @@ class _VoiceRecorderState extends State<_VoiceRecorder>
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: AlertDialog(
+      scrollable: true,
       title: const Text('Voice message'),
       content: Column(
         mainAxisSize: MainAxisSize.min,

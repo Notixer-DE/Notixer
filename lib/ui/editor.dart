@@ -32,6 +32,7 @@ class EditorPage extends StatefulWidget {
     this.initialPage,
     this.initialQuery = '',
     this.initialTapeId,
+    this.startDrawing = false,
     this.tabController,
     this.shortcuts,
     this.workspaceSessions,
@@ -46,6 +47,7 @@ class EditorPage extends StatefulWidget {
   final int? initialPage;
   final String initialQuery;
   final String? initialTapeId;
+  final bool startDrawing;
   final DocumentTabController? tabController;
   final KeyboardShortcuts? shortcuts;
   final WorkspacePdfSessions? workspaceSessions;
@@ -72,7 +74,9 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   bool _allowPop = false, _leaving = false, _busy = false;
   bool _showChrome = !Platform.isAndroid;
   bool get _workspaceModes => widget.tabController != null;
-  _PdfWorkspaceMode _pdfMode = _PdfWorkspaceMode.read;
+  late _PdfWorkspaceMode _pdfMode = widget.startDrawing
+      ? _PdfWorkspaceMode.draw
+      : _PdfWorkspaceMode.read;
   PdfEditTool? _drawingTool;
   PdfEditTool get _preferredDrawingTool =>
       _drawingTool ?? session.baseTool ?? PdfEditTool.ink;
@@ -94,7 +98,11 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    if (_workspaceModes || widget.initialTapeId != null) _showChrome = true;
+    if (_workspaceModes ||
+        widget.initialTapeId != null ||
+        widget.startDrawing) {
+      _showChrome = true;
+    }
     WidgetsBinding.instance.addObserver(this);
     final initial = _create(widget.note, widget.bytes);
     _panes.add(_Pane(initial));
@@ -382,6 +390,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       final result = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: const Text('Export PDF'),
           content: const Text('Should study covers be visible in the PDF?'),
           actions: [
@@ -778,6 +787,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
         showChrome: _showChrome,
         reviewProgress: widget.reviewProgress,
         readOnlyMode: _workspaceModes && _pdfMode != _PdfWorkspaceMode.draw,
+        startDrawing: index == 0 && widget.startDrawing,
         initialPage: index == 0 ? widget.initialPage : null,
         initialQuery: index == 0 ? widget.initialQuery : '',
         initialTapeId: index == 0 ? widget.initialTapeId : null,
@@ -1206,6 +1216,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                                 final proceed = await showDialog<bool>(
                                   context: context,
                                   builder: (context) => AlertDialog(
+                                    scrollable: true,
                                     title: const Text(
                                       'Recover PDF without handwriting?',
                                     ),
