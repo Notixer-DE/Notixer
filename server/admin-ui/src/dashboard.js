@@ -13,6 +13,7 @@ export function setupDashboard() {
   const searchQuery = ref('');
 
   const createdDevice = ref(null);
+  const addingDevice = ref(false);
   const pairingAccount = ref(null);
 
   function openPairing(account) {
@@ -24,12 +25,37 @@ export function setupDashboard() {
     loadAccounts();
   }
 
+  function closeCreatedDevice() {
+    if (confirm('Have you saved the access token? It will not be shown again.')) {
+      createdDevice.value = null;
+    }
+  }
+
   const showPasswordModal = ref(false);
   const pwdForm = ref({ current: '', new: '', repeat: '' });
   const pwdError = ref('');
   const savingPwd = ref(false);
 
   const toasts = ref([]);
+
+  function expireSession() {
+    authenticated.value = false;
+    accounts.value = [];
+    pairingAccount.value = null;
+    showPasswordModal.value = false;
+    pwdForm.value = { current: '', new: '', repeat: '' };
+    pwdError.value = '';
+    loginError.value = 'Your session expired. Sign in again.';
+  }
+
+  async function sessionFetch(path, options) {
+    const res = await fetch(path, options);
+    if (res.status === 401) {
+      expireSession();
+      return null;
+    }
+    return res;
+  }
 
   function showToast(message, type = 'success') {
     const id = Date.now() + Math.random();
@@ -56,6 +82,7 @@ export function setupDashboard() {
   }
 
   async function login() {
+    if (loggingIn.value) return;
     loginError.value = '';
     loggingIn.value = true;
     try {
@@ -101,11 +128,8 @@ export function setupDashboard() {
   async function loadAccounts() {
     loading.value = true;
     try {
-      const res = await fetch('/admin/api/accounts');
-      if (res.status === 401) {
-        authenticated.value = false;
-        return;
-      }
+      const res = await sessionFetch('/admin/api/accounts');
+      if (!res) return;
       if (!res.ok) throw new Error('Could not load accounts');
       accounts.value = await res.json();
     } catch (e) {
@@ -116,9 +140,11 @@ export function setupDashboard() {
   }
 
   async function createAccount() {
+    if (creatingAccount.value) return;
     creatingAccount.value = true;
     try {
-      const res = await fetch('/admin/api/accounts', { method: 'POST' });
+      const res = await sessionFetch('/admin/api/accounts', { method: 'POST' });
+      if (!res) return;
       if (res.ok) {
         const data = await res.json();
         showToast(`New account ${data.id.substring(0, 8)}... created`);
@@ -138,7 +164,8 @@ export function setupDashboard() {
       return;
     }
     try {
-      const res = await fetch(`/admin/api/accounts/${accountId}`, { method: 'DELETE' });
+      const res = await sessionFetch(`/admin/api/accounts/${accountId}`, { method: 'DELETE' });
+      if (!res) return;
       if (res.ok) {
         showToast('Account deleted');
         await loadAccounts();
@@ -151,8 +178,11 @@ export function setupDashboard() {
   }
 
   async function addDevice(accountId) {
+    if (addingDevice.value || createdDevice.value) return;
+    addingDevice.value = true;
     try {
-      const res = await fetch(`/admin/api/accounts/${accountId}/devices`, { method: 'POST' });
+      const res = await sessionFetch(`/admin/api/accounts/${accountId}/devices`, { method: 'POST' });
+      if (!res) return;
       if (res.ok) {
         const data = await res.json();
         createdDevice.value = data;
@@ -163,6 +193,8 @@ export function setupDashboard() {
       }
     } catch (e) {
       showToast('Network error', 'danger');
+    } finally {
+      addingDevice.value = false;
     }
   }
 
@@ -171,7 +203,8 @@ export function setupDashboard() {
       return;
     }
     try {
-      const res = await fetch(`/admin/api/devices/${deviceId}/revoke`, { method: 'POST' });
+      const res = await sessionFetch(`/admin/api/devices/${deviceId}/revoke`, { method: 'POST' });
+      if (!res) return;
       if (res.ok) {
         showToast('Device revoked');
         await loadAccounts();
@@ -185,7 +218,8 @@ export function setupDashboard() {
 
   async function unrevokeDevice(deviceId) {
     try {
-      const res = await fetch(`/admin/api/devices/${deviceId}/unrevoke`, { method: 'POST' });
+      const res = await sessionFetch(`/admin/api/devices/${deviceId}/unrevoke`, { method: 'POST' });
+      if (!res) return;
       if (res.ok) {
         showToast('Device reactivated');
         await loadAccounts();
@@ -198,6 +232,7 @@ export function setupDashboard() {
   }
 
   async function changePassword() {
+    if (savingPwd.value) return;
     pwdError.value = '';
     if (pwdForm.value.new !== pwdForm.value.repeat) {
       pwdError.value = 'The new passwords do not match.';
@@ -217,10 +252,17 @@ export function setupDashboard() {
         showToast('Password changed successfully');
         showPasswordModal.value = false;
         pwdForm.value = { current: '', new: '', repeat: '' };
+      } else if (res.status === 401) {
+        const current = await fetch('/admin/api/me');
+        if (current.status === 401 || (current.ok && !(await current.json()).authenticated)) {
+          expireSession();
+        } else {
+          pwdError.value = current.ok
+            ? 'The current password is incorrect.'
+            : 'Could not verify the session. Please try again.';
+        }
       } else {
-        pwdError.value = res.status === 401
-          ? 'The current password is incorrect.'
-          : 'Could not change the password. Please try again.';
+        pwdError.value = 'Could not change the password. Please try again.';
       }
     } catch (e) {
       pwdError.value = 'Could not change the password.';
@@ -319,6 +361,9 @@ export function setupDashboard() {
     creatingAccount,
     searchQuery,
     createdDevice,
+    addingDevice,
+    closeCreatedDevice,
+    expireSession,
     showPasswordModal,
     pwdForm,
     pwdError,

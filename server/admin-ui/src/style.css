@@ -108,6 +108,14 @@ header {
   transition: all 0.15s ease-in-out;
   text-decoration: none;
 }
+.btn:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+:is(button, input, [tabindex]):focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 3px;
+}
 .btn-primary {
   background-color: var(--primary);
   color: #fff;
@@ -303,6 +311,9 @@ header {
 }
 
 /* Device table */
+.device-table-scroll {
+  overflow-x: auto;
+}
 .device-table {
   width: 100%;
   border-collapse: collapse;
