@@ -23,6 +23,13 @@ class MarkdownDocument {
   MarkdownDocument copy({String? source, Map<String, Uint8List>? assets}) =>
       MarkdownDocument(source ?? this.source, assets ?? this.assets);
 
+  Set<String> get referencedAssets => markdownLinks(source)
+      .map((link) => Uri.tryParse(link.href))
+      .whereType<Uri>()
+      .map(markdownAssetPath)
+      .whereType<String>()
+      .toSet();
+
   static bool safePath(String name) =>
       name.isNotEmpty &&
       name.length <= 1024 &&
@@ -109,10 +116,7 @@ class MarkdownDocument {
     format.validate(bytes);
     final name = 'assets/${sha256.convert(bytes)}.${format.extension}';
     final result = copy(assets: {...assets, name: bytes});
-    if (bytes.length > maxAssetBytes ||
-        utf8.encode(source).length +
-                result.assets.values.fold<int>(0, (sum, b) => sum + b.length) >
-            maxTotalBytes) {
+    if (bytes.length > maxAssetBytes || result._exceedsStorageLimit(name)) {
       throw const FormatException(
         'The attachment or Markdown bundle is too large (32 MB per attachment, 64 MB total).',
       );
@@ -127,18 +131,45 @@ class MarkdownDocument {
     }
     final name = 'assets/${sha256.convert(bytes)}.${extension.toLowerCase()}';
     final result = copy(assets: {...assets, name: bytes});
-    if (bytes.length > maxAssetBytes ||
-        utf8.encode(source).length +
-                result.assets.values.fold<int>(0, (sum, b) => sum + b.length) >
-            maxTotalBytes) {
+    if (bytes.length > maxAssetBytes || result._exceedsStorageLimit(name)) {
       throw const FormatException('The image or Markdown bundle is too large.');
     }
     return (result, name);
   }
+
+  bool _exceedsStorageLimit(String newAsset) {
+    final textLength = utf8.encode(source).length;
+    if (textLength + assets.values.fold(0, (sum, b) => sum + b.length) <=
+        maxTotalBytes) {
+      return false;
+    }
+    // Unreferenced bytes can still be available to Undo in the active editor.
+    final retained = referencedAssets..add(newAsset);
+    var total = textLength;
+    for (final asset in retained) {
+      total += assets[asset]?.length ?? 0;
+    }
+    return total > maxTotalBytes;
+  }
 }
 
-Future<Uint8List> encodeMarkdownAsync(MarkdownDocument document) =>
-    Isolate.run(() => document.encode(), debugName: 'noter:encode-markdown');
+Future<Uint8List> encodeMarkdownAsync(
+  MarkdownDocument document, {
+  bool removeOrphanedAssets = false,
+}) => Isolate.run(() {
+  if (!removeOrphanedAssets || document.assets.isEmpty) {
+    return document.encode();
+  }
+  final referenced = document.referencedAssets;
+  return document
+      .copy(
+        assets: {
+          for (final item in document.assets.entries)
+            if (referenced.contains(item.key)) item.key: item.value,
+        },
+      )
+      .encode();
+}, debugName: 'noter:encode-markdown');
 
 Future<MarkdownDocument> decodeMarkdownAsync(Uint8List bytes) => Isolate.run(
   () => MarkdownDocument.decode(bytes),
