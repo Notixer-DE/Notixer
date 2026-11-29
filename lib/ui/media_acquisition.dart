@@ -123,10 +123,21 @@ class _VoiceRecorderState extends State<_VoiceRecorder>
         limit: widget.limit,
       );
       if (mounted) {
+        final now = DateTime.now();
+        final locale = MaterialLocalizations.of(context);
+        final date = locale
+            .formatMediumDate(now)
+            .replaceAll(RegExp(r'[/\\]'), '-');
+        final time = locale
+            .formatTimeOfDay(
+              TimeOfDay.fromDateTime(now),
+              alwaysUse24HourFormat: true,
+            )
+            .replaceAll(':', '-');
         Navigator.pop(
           context,
           ImportedMedia(
-            'Voice ${DateTime.now().toIso8601String().replaceAll(':', '-')}.m4a',
+            'Voice message · $date · $time.m4a',
             media.bytes,
             media.format,
             temporaryPath: media.temporaryPath,

@@ -22,6 +22,7 @@ class MediaPage extends StatefulWidget {
     this.repository,
     this.tabController,
     this.onLibrary,
+    this.onDeleted,
     this.fullResolutionImage = false,
   });
   final String name;
@@ -32,6 +33,7 @@ class MediaPage extends StatefulWidget {
   final LocalNotebookRepository? repository;
   final DocumentTabController? tabController;
   final Future<void> Function()? onLibrary;
+  final Future<void> Function(Notebook)? onDeleted;
   @override
   State<MediaPage> createState() => _MediaPageState();
 }
@@ -124,11 +126,16 @@ class _MediaPageState extends State<MediaPage> {
   }
 
   Future<void> _export() => _action(() async {
-    await FileGateway().save(
+    final saved = await FileGateway().save(
       FileGateway.exportName(_name, widget.format.extension),
       widget.bytes,
       widget.format.mime,
     );
+    if (saved && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Media file exported.')));
+    }
   });
 
   void _updateNote(Notebook note) {
@@ -226,6 +233,82 @@ class _MediaPageState extends State<MediaPage> {
     }
   });
 
+  Future<void> _rename() => _action(() async {
+    final form = GlobalKey<FormState>();
+    var title = _name;
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Rename media file'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: title,
+            autofocus: true,
+            maxLength: 120,
+            decoration: const InputDecoration(labelText: 'Title'),
+            onChanged: (value) => title = value,
+            validator: (value) =>
+                value == null || value.trim().isEmpty ? 'Enter a title.' : null,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(context, title.trim());
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (value != null && mounted && value != _name) {
+      final note = await widget.repository!.save(
+        _note!.copy(title: value),
+        widget.bytes,
+      );
+      if (mounted) _updateNote(note);
+    }
+  });
+
+  Future<void> _delete() => _action(() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Move media to Trash?'),
+        content: Text('“$_name” can be restored from Trash.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Move to Trash'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final note = _note!;
+    _pause();
+    await widget.repository!.delete(note.id);
+    if (!mounted) return;
+    if (widget.onDeleted case final deleted?) {
+      await deleted(note);
+    } else {
+      Navigator.pop(context);
+    }
+  });
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -244,18 +327,29 @@ class _MediaPageState extends State<MediaPage> {
       ),
       title: Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis),
       actions: [
-        if (widget.tabController != null)
+        if (widget.tabController != null ||
+            (_note != null && widget.repository != null))
           PopupMenuButton<String>(
             tooltip: 'File menu',
             enabled: !_busy,
-            onSelected: (action) =>
-                action == 'organize' ? _organize() : _export(),
+            onSelected: (action) => switch (action) {
+              'organize' => _organize(),
+              'rename' => _rename(),
+              'delete' => _delete(),
+              _ => _export(),
+            },
             itemBuilder: (_) => [
-              if (widget.note != null && widget.repository != null)
+              if (_note != null && widget.repository != null) ...[
+                const PopupMenuItem(value: 'rename', child: Text('Rename')),
                 const PopupMenuItem(
                   value: 'organize',
                   child: Text('Folders and tags'),
                 ),
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Text('Move to Trash'),
+                ),
+              ],
               const PopupMenuItem(
                 value: 'export',
                 child: Text('Export media file'),
@@ -263,12 +357,6 @@ class _MediaPageState extends State<MediaPage> {
             ],
           )
         else ...[
-          if (widget.note != null && widget.repository != null)
-            IconButton(
-              tooltip: 'Organize file',
-              onPressed: _busy ? null : _organize,
-              icon: const Icon(Icons.folder_outlined),
-            ),
           IconButton(
             tooltip: 'Export media',
             onPressed: _busy ? null : _export,
