@@ -6,7 +6,7 @@ import 'markdown_document.dart';
 import 'quick_todos.dart';
 
 const _taskMetadataPattern = r' <!-- notixer-task ([a-zA-Z0-9+/=]+) -->';
-final _taskMetadata = RegExp(_taskMetadataPattern + r'$');
+final _taskMetadata = RegExp(_taskMetadataPattern + r'[ \t]*$');
 final _taskLinkIdPattern = RegExp(r'^[a-zA-Z0-9_-]{1,100}$');
 
 bool validTaskLinkId(String value) => _taskLinkIdPattern.hasMatch(value);

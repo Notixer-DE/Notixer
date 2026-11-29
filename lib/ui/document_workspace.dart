@@ -580,7 +580,24 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       selected: _area,
       onSelect: _openArea,
       back: _destinations.contains(_area) ? null : _backArea,
-      actions: [_globalSearch(), _syncStatus(), _createMenu()],
+      actions: [
+        if (_area != WorkspaceArea.files)
+          Builder(
+            builder: (context) {
+              final restore = DocumentTabsChrome.action(context);
+              return restore == null
+                  ? const SizedBox.shrink()
+                  : IconButton(
+                      tooltip: 'Show document tabs',
+                      onPressed: restore,
+                      icon: const Icon(Icons.tab),
+                    );
+            },
+          ),
+        _globalSearch(),
+        _syncStatus(),
+        _createMenu(),
+      ],
       child: IndexedStack(
         index: areas.indexOf(_area),
         children: [
@@ -926,7 +943,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                         onPressed: () => setState(() => _showTabs = false),
                         icon: const Icon(Icons.tab_unselected),
                       ),
-                      _syncStatus(),
+                      if (_selected >= 0) _syncStatus(),
                       Expanded(
                         child: LayoutBuilder(
                           builder: (context, bounds) => ListView(

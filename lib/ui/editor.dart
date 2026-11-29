@@ -213,7 +213,10 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
           setState(() => _active = i);
           _panes[i].key.currentState?.activateTools();
         }
-        return _panes[i].session.eraser;
+        final pane = _panes[i];
+        return pane.key.currentState?.allowsStylusEraser == true
+            ? pane.session.eraser
+            : null;
       }
     }
     return null;
