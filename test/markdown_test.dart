@@ -72,6 +72,25 @@ void main() {
   );
 
   test(
+    'an unreadable Markdown payload does not blank other backlinks',
+    () async {
+      final target = await library.create('Target');
+      final origin = await library.create('Origin');
+      final broken = await library.create('Broken');
+      await repo.save(origin, MarkdownDocument('[[Target]]').encode());
+      await File('${repo.directory.path}/${broken.id}.noter').writeAsBytes(
+        zipFiles({
+          'manifest.json': textBytes(jsonEncode(broken.toJson())),
+          broken.payloadName: textBytes('invalid payload'),
+        }),
+      );
+      expect((await library.backlinks(target)).map((note) => note.id), [
+        origin.id,
+      ]);
+    },
+  );
+
+  test(
     'Markdown, unknown syntax and binary images round trip losslessly',
     () async {
       const source =

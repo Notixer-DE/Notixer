@@ -55,9 +55,15 @@ class MarkdownLibrary {
     for (final note in notes.where(
       (n) => n.isMarkdown && n.id != targetNote.id,
     )) {
-      final document = await decodeMarkdownAsync(
-        await repository.load(note.id),
-      );
+      final MarkdownDocument document;
+      try {
+        document = await decodeMarkdownAsync(await repository.load(note.id));
+      } on Exception {
+        // A damaged or removed document should not hide other backlinks.
+        continue;
+      } on TypeError {
+        continue;
+      }
       if (markdownLinks(document.source).any(
         (link) =>
             !link.image && target(notes, note, link.href)?.id == targetNote.id,

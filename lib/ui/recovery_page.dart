@@ -33,6 +33,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
   List<RecoveryEntry> _entries = [];
   bool _busy = false;
   String? _error;
+  int _unreadableEntries = 0;
 
   @override
   void initState() {
@@ -42,7 +43,11 @@ class _RecoveryPageState extends State<RecoveryPage> {
 
   Future<void> _refresh() async {
     final entries = await widget.repository.recovery(id: widget.note?.id);
-    if (mounted) setState(() => _entries = entries);
+    if (!mounted) return;
+    setState(() {
+      _entries = entries;
+      _unreadableEntries = widget.repository.recoveryReadErrors.length;
+    });
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -208,6 +213,14 @@ class _RecoveryPageState extends State<RecoveryPage> {
                   '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB',
                 ),
               BusyProgress(busy: _busy),
+              if (_unreadableEntries > 0)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'Could not read $_unreadableEntries recovery '
+                    '${_unreadableEntries == 1 ? 'file' : 'files'}.',
+                  ),
+                ),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.all(16),
@@ -219,7 +232,11 @@ class _RecoveryPageState extends State<RecoveryPage> {
                   ),
                 ),
               Expanded(
-                child: _entries.isEmpty && !_busy && _error == null
+                child:
+                    _entries.isEmpty &&
+                        _unreadableEntries == 0 &&
+                        !_busy &&
+                        _error == null
                     ? Center(
                         child: Text(
                           history

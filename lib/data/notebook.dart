@@ -21,6 +21,7 @@ import 'media.dart';
 // Keep the original 64 KB bound for titles/folders/tags; allow a bounded,
 // lossless assessment log instead of silently truncating learning history.
 const maxNotebookMetadataBytes = 8 * 1024 * 1024 + 65536;
+final _notebookId = RegExp(r'^[a-zA-Z0-9_-]{1,100}$');
 
 List<int> _metadataBytes(Notebook note) {
   final json = note.toJson();
@@ -129,6 +130,8 @@ class Notebook {
       );
     }
     if (![1, 2, 3, 4, 5].contains(json['version']) ||
+        (json.containsKey('learning') &&
+            json['learning'] is! Map<String, dynamic>) ||
         (json['version'] == 3 && json['learning'] is! Map<String, dynamic>) ||
         (json['version'] != 3 &&
             json['version'] != 4 &&
@@ -157,7 +160,9 @@ class Notebook {
                 json['lineColor'] < 0 ||
                 json['lineColor'] > 0xFFFFFF)) ||
         json['id'] is! String ||
-        !RegExp(r'^[a-zA-Z0-9_-]{1,100}$').hasMatch(json['id'] as String) ||
+        !_notebookId.hasMatch(json['id'] as String) ||
+        json['created'] is! String ||
+        json['modified'] is! String ||
         json['title'] is! String ||
         (json['title'] as String).trim().isEmpty ||
         ![
@@ -170,6 +175,14 @@ class Notebook {
             ...MediaFormat.formats.map((f) => 'media:${f.extension}'),
         ].contains(json['paper'])) {
       throw const FormatException('Invalid or unsupported note file.');
+    }
+    final LearningProgress learning;
+    try {
+      learning = json.containsKey('learning')
+          ? LearningProgress.fromJson(json['learning'] as Map<String, dynamic>)
+          : const LearningProgress.empty();
+    } on TypeError {
+      throw const FormatException('Invalid note learning progress.');
     }
     return Notebook(
       id: json['id'],
@@ -184,9 +197,7 @@ class Notebook {
         (json['tags'] as List? ?? const []).cast<String>(),
       ),
       linkPath: json['linkPath'],
-      learning: json.containsKey('learning')
-          ? LearningProgress.fromJson(json['learning'] as Map<String, dynamic>)
-          : const LearningProgress.empty(),
+      learning: learning,
     );
   }
 }
@@ -296,6 +307,7 @@ class LocalNotebookRepository
   Future<void> _queue = Future.value();
   Future<void> _writes = Future.value();
   final List<String> readErrors = [];
+  final List<String> recoveryReadErrors = [];
   final _loadedInk = <String, (InkDocument, String, int)>{};
   (InkDocument, String, int)? cachedInk(String id) => _loadedInk.remove(id);
   void _cacheInk(String id, (InkDocument, String, int) value) {
@@ -307,7 +319,7 @@ class LocalNotebookRepository
   }
 
   File _file(String id) {
-    if (!RegExp(r'^[a-zA-Z0-9_-]{1,100}$').hasMatch(id)) {
+    if (!_notebookId.hasMatch(id)) {
       throw const FormatException('Invalid document ID.');
     }
     return File(p.join(directory.path, '$id.noter'));
@@ -391,8 +403,7 @@ class LocalNotebookRepository
     await for (final entry in directory.list()) {
       if (entry is File && entry.path.endsWith('.noter')) {
         final id = p.basenameWithoutExtension(entry.path);
-        _file(id); // Validate filenames before planning synchronization.
-        ids.add(id);
+        if (_notebookId.hasMatch(id)) ids.add(id);
       }
     }
     return ids;
@@ -671,6 +682,7 @@ class LocalNotebookRepository
           0,
         ));
       }
+      _failedInkJournals.remove(note.id);
       return updated;
     });
   }
@@ -707,7 +719,11 @@ class LocalNotebookRepository
     final path = id == null
         ? p.join(directory.path, '.trash')
         : p.join(directory.path, '.history', id);
-    return _listRecovery(path, id);
+    final (entries, errors) = await _listRecovery(path, id);
+    recoveryReadErrors
+      ..clear()
+      ..addAll(errors);
+    return entries;
   });
 
   Future<Uint8List> recoveryPdf(RecoveryEntry entry) => _serialize(() async {
@@ -828,33 +844,40 @@ class LocalNotebookRepository
 Future<void> _trashNotebook(String path) =>
     Isolate.run(() => _moveToTrash(path), debugName: 'noter:trash');
 
-Future<List<RecoveryEntry>> _listRecovery(String path, String? id) =>
-    Isolate.run(() {
-      final dir = Directory(path);
-      if (!dir.existsSync()) return <RecoveryEntry>[];
-      final entries = <RecoveryEntry>[];
-      for (final file in dir.listSync().whereType<File>()) {
-        if (!file.path.endsWith('.noter')) continue;
-        final key = p.basenameWithoutExtension(file.path);
-        if (!RegExp(r'^[a-zA-Z0-9_-]{1,100}$').hasMatch(key)) {
-          throw const FormatException('Invalid recovery file.');
-        }
-        final note = _readNotebookMetadata(file).note;
-        if (note.id != (id ?? key)) {
-          throw const FormatException('Incorrect recovery ID.');
-        }
-        entries.add(
-          RecoveryEntry(
-            note,
-            file.lastModifiedSync(),
-            file.lengthSync(),
-            revision: id == null ? null : key,
-          ),
-        );
+Future<(List<RecoveryEntry>, List<String>)> _listRecovery(
+  String path,
+  String? id,
+) => Isolate.run(() {
+  final dir = Directory(path);
+  if (!dir.existsSync()) return (<RecoveryEntry>[], <String>[]);
+  final entries = <RecoveryEntry>[];
+  final errors = <String>[];
+  for (final file in dir.listSync().whereType<File>()) {
+    if (!file.path.endsWith('.noter')) continue;
+    try {
+      final key = p.basenameWithoutExtension(file.path);
+      if (!_notebookId.hasMatch(key)) {
+        throw const FormatException('Invalid recovery file.');
       }
-      entries.sort((a, b) => b.recorded.compareTo(a.recorded));
-      return entries;
-    }, debugName: 'noter:recovery-list');
+      final note = _readNotebookMetadata(file).note;
+      if (note.id != (id ?? key)) {
+        throw const FormatException('Incorrect recovery ID.');
+      }
+      entries.add(
+        RecoveryEntry(
+          note,
+          file.lastModifiedSync(),
+          file.lengthSync(),
+          revision: id == null ? null : key,
+        ),
+      );
+    } catch (_) {
+      errors.add(p.basename(file.path));
+    }
+  }
+  entries.sort((a, b) => b.recorded.compareTo(a.recorded));
+  return (entries, errors);
+}, debugName: 'noter:recovery-list');
 
 Future<({List<NotebookSearchEntry> entries, List<String> errors})>
 _listNotebooks(String directory) => Isolate.run(() {
@@ -1057,7 +1080,6 @@ void _pruneHistory(String path) {
 }
 
 void _moveToTrash(String path) {
-  _checkpointInkJournal(path);
   final source = File(path);
   final destination = File(p.join(p.dirname(path), '.trash', p.basename(path)));
   destination.parent.createSync(recursive: true);
@@ -1065,7 +1087,22 @@ void _moveToTrash(String path) {
   if (destination.existsSync()) {
     _checkpoint(path, DateTime.now(), force: true, previous: destination);
   }
-  source.renameSync(destination.path);
+  final journal = _inkJournalFor(path);
+  File? quarantinedJournal;
+  _checkpointInkJournal(
+    path,
+    onInvalidJournal: () {
+      quarantinedJournal = journal.renameSync(
+        '${journal.path}.invalid-${LocalNotebookRepository.newId()}',
+      );
+    },
+  );
+  try {
+    source.renameSync(destination.path);
+  } on FileSystemException {
+    quarantinedJournal?.renameSync(journal.path);
+    rethrow;
+  }
 }
 
 void _writeNotebook(
@@ -1101,23 +1138,28 @@ void _writeNotebook(
   }
   final file = File(path), temporary = File('$path.tmp');
   file.parent.createSync(recursive: true);
-  final output = OutputFileStream(temporary.path);
   try {
-    ZipEncoder().encodeStream(archive, output);
+    final output = OutputFileStream(temporary.path);
+    try {
+      ZipEncoder().encodeStream(archive, output);
+    } finally {
+      output.closeSync();
+    }
+    if (temporary.lengthSync() > 256 * 1024 * 1024) {
+      throw const FormatException(
+        'The note file is too large (maximum 256 MB).',
+      );
+    }
+    final handle = temporary.openSync(mode: FileMode.append);
+    try {
+      handle.flushSync();
+    } finally {
+      handle.closeSync();
+    }
+    temporary.renameSync(file.path);
   } finally {
-    output.closeSync();
+    if (temporary.existsSync()) temporary.deleteSync();
   }
-  if (temporary.lengthSync() > 256 * 1024 * 1024) {
-    temporary.deleteSync();
-    throw const FormatException('The note file is too large (maximum 256 MB).');
-  }
-  final handle = temporary.openSync(mode: FileMode.append);
-  try {
-    handle.flushSync();
-  } finally {
-    handle.closeSync();
-  }
-  temporary.renameSync(file.path);
 }
 
 Future<Uint8List> _exportNotebook(String path, Map<String, String> folders) =>
@@ -1257,9 +1299,13 @@ Future<(InkDocument, String, int)> _loadInkNotebook(
   final text = utf8.decode(complete);
   if (completeLength != bytes.length) {
     final temporary = File('${journal.path}.repair');
-    temporary.writeAsBytesSync(complete, flush: true);
-    temporary.setLastModifiedSync(journal.lastModifiedSync());
-    temporary.renameSync(journal.path);
+    try {
+      temporary.writeAsBytesSync(complete, flush: true);
+      temporary.setLastModifiedSync(journal.lastModifiedSync());
+      temporary.renameSync(journal.path);
+    } finally {
+      if (temporary.existsSync()) temporary.deleteSync();
+    }
   }
   final lines = text.split('\n')
     ..removeLast(); // Ignore an incomplete final write.
@@ -1320,15 +1366,26 @@ Future<void> _checkpointInkJournalAsync(String path) => Isolate.run(
   debugName: 'noter:save-ink-checkpoint',
 );
 
-void _checkpointInkJournal(String path) {
+void _checkpointInkJournal(String path, {void Function()? onInvalidJournal}) {
   final file = File(path);
   final journal = _inkJournalFor(path);
   if (!file.existsSync() || !journal.existsSync()) return;
-  final (ink, _, _) = _readInk(path, journal.path);
+  final content = LocalNotebookRepository.decodeWithInk(file.readAsBytesSync());
+  final InkDocument ink;
+  try {
+    (ink, _, _) = _readInk(path, journal.path, content: content);
+  } catch (error) {
+    if (onInvalidJournal == null ||
+        (error is! FormatException &&
+            error is! TypeError &&
+            error is! StateError)) {
+      rethrow;
+    }
+    onInvalidJournal();
+    return;
+  }
   if (!journal.existsSync()) return;
-  final (note, pdf, _) = LocalNotebookRepository.decodeWithInk(
-    file.readAsBytesSync(),
-  );
+  final (note, pdf, _) = content;
   _writeNotebook(
     path,
     note.copy(modified: journal.lastModifiedSync()),
