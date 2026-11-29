@@ -72,7 +72,10 @@ class MarkdownSession extends ChangeNotifier {
         while (dirty) {
           final revision = _revision;
           final snapshot = note;
-          final bytes = await encodeMarkdownAsync(document);
+          final bytes = await encodeMarkdownAsync(
+            document,
+            removeOrphanedAssets: true,
+          );
           final saved = await repository.save(snapshot, bytes);
           // Preserve a rename made while this snapshot was being written.
           note = note.copy(modified: saved.modified);

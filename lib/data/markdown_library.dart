@@ -158,12 +158,7 @@ class MarkdownLibrary {
       }
       final document = await decodeMarkdownAsync(bytes);
       add(note.documentPath, Uint8List.fromList(utf8.encode(document.source)));
-      final referencedAssets = markdownLinks(document.source)
-          .map((link) => Uri.tryParse(link.href))
-          .whereType<Uri>()
-          .map(markdownAssetPath)
-          .whereType<String>()
-          .toSet();
+      final referencedAssets = document.referencedAssets;
       for (final asset in document.assets.entries.where(
         (entry) => referencedAssets.contains(entry.key),
       )) {
@@ -234,10 +229,17 @@ List<_ImportedDocument> _readBundle(Uint8List bytes) {
         file.size > MarkdownDocument.maxTotalBytes) {
       throw const FormatException('Extracted content is too large.');
     }
+    final basename = p.posix.basename(path).toLowerCase();
+    if (basename == '.ds_store' ||
+        basename == 'thumbs.db' ||
+        path.split('/').contains('__MACOSX')) {
+      continue;
+    }
     files[path] = file.content;
   }
   final result = <_ImportedDocument>[];
   final consumed = <String>{};
+  final validatedAssets = <String>{};
   for (final entry in files.entries) {
     final extension = p.posix.extension(entry.key).toLowerCase();
     if (extension != '.md' && extension != '.pdf') continue;
@@ -267,7 +269,15 @@ List<_ImportedDocument> _readBundle(Uint8List bytes) {
           'Local attachments must be stored under assets/.',
         );
       }
-      assets[relative] = files[path]!;
+      final extension = p.posix.extension(relative).toLowerCase();
+      if (!link.image && (extension == '.md' || extension == '.pdf')) continue;
+      final format = MediaFormat.of(extension);
+      if (format == null || (link.image && format.kind != 'image')) {
+        throw const FormatException('Unsupported Markdown attachment.');
+      }
+      final bytes = files[path]!;
+      if (validatedAssets.add(path)) format.validate(bytes);
+      assets[relative] = bytes;
       consumed.add(path);
     }
     result.add((
