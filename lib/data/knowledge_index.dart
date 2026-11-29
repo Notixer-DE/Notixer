@@ -91,10 +91,34 @@ void _searchIndexedMarkdown(
 }) {
   final source = document.source;
   final matches = <KnowledgeHit>[];
-  if (query.isNotEmpty) {
-    final lines = const LineSplitter().convert(source);
-    for (var i = 0; i < lines.length && matches.length < 50; i++) {
-      final line = note.isTodoList ? todoItemText(lines[i]) : lines[i];
+  final preview = StringBuffer();
+  final showPreview = titleMatches && !tasksOnly;
+  if (query.isNotEmpty || showPreview) {
+    final offsets = document.offsets.iterator;
+    var hasTask = offsets.moveNext();
+    var startOfLine = 0;
+    var lineNumber = 0;
+    for (final raw in LineSplitter.split(source)) {
+      lineNumber++;
+      final end = startOfLine + raw.length;
+      final taskLine = hasTask && offsets.current < end;
+      if (taskLine) hasTask = offsets.moveNext();
+      startOfLine = end + (source.startsWith('\r\n', end) ? 2 : 1);
+      final visible = taskLine ? visibleTaskText(raw) : raw;
+      final line = note.isTodoList ? todoItemText(visible) : visible;
+      if (showPreview && preview.length < 180) {
+        if (lineNumber > 1) preview.write('\n');
+        if (preview.length < 180) {
+          preview.write(
+            line.substring(0, line.length.clamp(0, 180 - preview.length)),
+          );
+        }
+      }
+      if ((query.isEmpty || matches.length >= 50) &&
+          (!showPreview || preview.length >= 180)) {
+        break;
+      }
+      if (query.isEmpty || matches.length >= 50) continue;
       final offset = line.toLowerCase().indexOf(query);
       if (offset < 0) continue;
       final start = (offset - 60).clamp(0, line.length);
@@ -105,7 +129,7 @@ void _searchIndexedMarkdown(
             start,
             (offset + query.length + 120).clamp(start, line.length),
           ),
-          'line=${i + 1}',
+          'line=$lineNumber',
         ),
       );
     }
@@ -113,13 +137,7 @@ void _searchIndexedMarkdown(
   if (!titleMatches && matches.isEmpty) return;
   if (!tasksOnly) {
     if (titleMatches) {
-      hits.add(
-        KnowledgeHit(
-          note,
-          source.substring(0, source.length.clamp(0, 180)),
-          '',
-        ),
-      );
+      hits.add(KnowledgeHit(note, preview.toString(), ''));
     }
     hits.addAll(matches);
   }

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noter/data/document_task.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/library_backup.dart';
 import 'package:noter/data/markdown_document.dart';
@@ -947,6 +948,34 @@ void main() {
     const source = '- [ ] <!-- notixer-task eyJsaW5rSWQiOiJ0YXNrIn0= -->\r\n';
     expect(markdownOpenTasks(source).single.text, isEmpty);
   });
+
+  test(
+    'task metadata survives trailing whitespace and stays out of search',
+    () async {
+      const source =
+          'Ordinary text\r\n- [ ] Find this <!-- notixer-task eyJsaW5rSWQiOiJ0YXNrIn0= --> \t\r\n';
+      final offset = markdownTaskOffsets(source).single;
+      expect(documentTaskLinkId(source, offset), 'task');
+      expect(markdownOpenTasks(source).single.text, 'Find this');
+      final updated = planDocumentTask(source, offset, due: '2026-11-29');
+      expect('<!-- notixer-task '.allMatches(updated), hasLength(1));
+      expect(documentTaskLinkId(updated, offset), 'task');
+      await store.capture('Searchable task', source);
+      final result = await store.scan(
+        const KnowledgeView('Find', query: 'Find this'),
+      );
+      expect(result.hits.single.snippet, '- [ ] Find this');
+      expect(result.hits.single.anchor, 'line=2');
+      final hidden = await store.scan(
+        const KnowledgeView('Hidden', query: 'eyJsaW5r'),
+      );
+      expect(hidden.hits, isEmpty);
+      final title = await store.scan(
+        const KnowledgeView('Title', query: 'Searchable task'),
+      );
+      expect(title.hits.single.snippet, isNot(contains('notixer-task')));
+    },
+  );
 
   test(
     'automatic backup skips unchanged libraries, honors disable, and records errors',

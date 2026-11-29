@@ -52,7 +52,8 @@ class NoterBinding extends WidgetsFlutterBinding {
       return;
     }
     eventKind = event.kind;
-    if (isStylus(event)) {
+    final stylus = isStylus(event);
+    if (stylus) {
       if (event is PointerDownEvent ||
           event is PointerHoverEvent ||
           event is PointerAddedEvent ||
@@ -68,7 +69,7 @@ class NoterBinding extends WidgetsFlutterBinding {
     final resolved = event is PointerDownEvent || event is PointerHoverEvent
         ? resolveEraser?.call(event)
         : null;
-    if (event is PointerHoverEvent) {
+    if (stylus && event is PointerHoverEvent) {
       final previous = _owners[event.pointer];
       if (previous != null && !identical(previous, resolved)) {
         previous.reset();
@@ -76,7 +77,7 @@ class NoterBinding extends WidgetsFlutterBinding {
       }
       if (resolved != null) _owners[event.pointer] = resolved;
     }
-    final eraser = _owners[event.pointer] ?? resolved;
+    final eraser = stylus ? _owners[event.pointer] ?? resolved : null;
     if (event is PointerDownEvent && eraser != null) {
       _owners[event.pointer] = eraser;
     }
@@ -89,13 +90,14 @@ class NoterBinding extends WidgetsFlutterBinding {
         });
       }
     } finally {
-      if (event is PointerUpEvent ||
-          event is PointerCancelEvent ||
-          event is PointerRemovedEvent ||
-          event is PointerExitEvent) {
+      if (stylus &&
+          (event is PointerUpEvent ||
+              event is PointerCancelEvent ||
+              event is PointerRemovedEvent ||
+              event is PointerExitEvent)) {
         if (event is PointerExitEvent) eraser?.reset();
         _owners.remove(event.pointer);
-        if (isStylus(event)) _stylusContacts.remove(event.pointer);
+        _stylusContacts.remove(event.pointer);
       }
     }
   }

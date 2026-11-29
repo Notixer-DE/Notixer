@@ -530,8 +530,8 @@ void main() {
       );
       await repo.flush();
       final journal = File('${directory.path}/.ink/${session.note.id}.jsonl');
-      await journal.writeAsString(
-        '{"sequence":',
+      await journal.writeAsBytes(
+        [...'{"sequence":"'.codeUnits, 0xe2, 0x82],
         mode: FileMode.append,
         flush: true,
       );
@@ -542,6 +542,33 @@ void main() {
       );
       await repo.flush();
       expect((await repo.openInk(session.note.id)).$1.strokes, hasLength(4));
+    },
+  );
+
+  test(
+    'a remote update or deletion cannot discard newer journal-only ink',
+    () async {
+      final id = session.note.id;
+      final snapshot = (await repo.snapshotForSync(id))!;
+      final bytes = await repo.load(id);
+      final replacement = await LocalNotebookRepository.encodeAsync(
+        session.note.copy(title: 'Remote'),
+        bytes,
+      );
+      final page = inkPageId(session.editing.document, 0);
+      session.ink.apply(InkEdit(add: [stroke(page)]));
+      await repo.flush();
+      for (final incoming in [replacement, null]) {
+        await expectLater(
+          repo.applySync(id, snapshot.raw, incoming),
+          throwsStateError,
+        );
+        expect((await repo.list()).single.title, session.note.title);
+        expect((await repo.openInk(id)).$1.strokes.single.id, 'test');
+      }
+      final current = (await repo.snapshotForSync(id))!;
+      await repo.applySync(id, current.raw, replacement);
+      expect((await repo.list()).single.title, 'Remote');
     },
   );
 
