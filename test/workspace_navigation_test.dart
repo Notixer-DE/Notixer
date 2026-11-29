@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noter/data/document_task.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
@@ -89,6 +90,35 @@ void main() {
     expect(find.byTooltip('Open focus timer'), findsOneWidget);
     final reopened = (await tester.runAsync(store.quickTodos.read))![due.id]!;
     expect(reopened.timerStartedAt, started.timerStartedAt);
+    await _disposeWorkspace(tester, repository);
+  });
+
+  testWidgets('Today shows due document tasks and checks them off', (
+    tester,
+  ) async {
+    const source = '- [ ] Pay the bill\n';
+    final note = (await tester.runAsync(
+      () => KnowledgeStore(repository).capture(
+        'Monthly checklist',
+        planDocumentTask(
+          source,
+          markdownTaskOffsets(source).single,
+          due: journalDate(DateTime.now()),
+        ),
+      ),
+    ))!;
+    await launch(tester, const Size(390, 844));
+    final title = find.text('Pay the bill');
+    await settleFileIo(tester, () => title.evaluate().isNotEmpty);
+    final row = find.ancestor(of: title, matching: find.byType(ListTile));
+    await tester.tap(find.descendant(of: row, matching: find.byType(Checkbox)));
+    await settleFileIo(tester, () => title.evaluate().isEmpty);
+    final saved = (await tester.runAsync(() => repository.load(note.id)))!;
+    expect(
+      MarkdownDocument.decode(saved).source,
+      startsWith('- [x] Pay the bill'),
+    );
+    expect(find.text('Start studying'), findsNothing);
     await _disposeWorkspace(tester, repository);
   });
 

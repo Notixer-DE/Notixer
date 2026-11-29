@@ -44,6 +44,7 @@ import '../data/markdown_document.dart';
 import '../editor/operations.dart' show exportPdfBytesAsync;
 import '../sync/library_extras_sync.dart';
 import '../sync/notebook_sync.dart' show SettingsConflictNote;
+import 'busy_progress.dart';
 
 class LibraryPage extends StatefulWidget {
   const LibraryPage({
@@ -1464,7 +1465,7 @@ class _LibraryPageState extends State<LibraryPage> {
                                           )
                                         : const SizedBox.shrink(),
                                   ),
-                                  if (_busy) const LinearProgressIndicator(),
+                                  BusyProgress(busy: _busy),
                                   if (_error != null)
                                     Padding(
                                       padding: const EdgeInsets.only(top: 12),

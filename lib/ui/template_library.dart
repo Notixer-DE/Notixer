@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:pdf_document/pdf_document.dart';
 import '../data/templates.dart';
 import 'pdf_thumbnail.dart';
+import 'busy_progress.dart';
 
 Future<NoteTemplate?> pickTemplate(
   BuildContext context,
@@ -201,7 +202,7 @@ class _TemplateLibraryState extends State<TemplateLibrary> {
           constraints: const BoxConstraints(maxWidth: 900),
           child: Column(
             children: [
-              if (_busy) const LinearProgressIndicator(),
+              BusyProgress(busy: _busy),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.all(16),

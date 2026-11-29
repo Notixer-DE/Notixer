@@ -22,6 +22,7 @@ import 'workspace_chrome.dart';
 import 'todo_timer.dart';
 import 'task_row_actions.dart';
 import 'inbox_capture_dialog.dart';
+import 'busy_progress.dart';
 
 class KnowledgePage extends StatefulWidget {
   const KnowledgePage({
@@ -2010,7 +2011,7 @@ class KnowledgePageState extends State<KnowledgePage> {
 
   Widget _sectionBody() => Column(
     children: [
-      if (_busy) const LinearProgressIndicator(),
+      BusyProgress(busy: _busy),
       if (_searching)
         TextButton(
           onPressed: _cancelRequested

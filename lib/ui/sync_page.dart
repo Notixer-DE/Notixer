@@ -9,6 +9,7 @@ import '../data/notebook.dart';
 import '../sync/sync_controller.dart';
 import '../sync/sync_crypto.dart';
 import '../sync/server_remote.dart';
+import 'busy_progress.dart';
 
 class SyncPage extends StatefulWidget {
   const SyncPage({
@@ -321,8 +322,7 @@ class _SyncPageState extends State<SyncPage> {
                       liveRegion: true,
                       child: Text(sync.error ?? sync.status),
                     ),
-                    if (sync.busy || _validating)
-                      const LinearProgressIndicator(),
+                    BusyProgress(busy: sync.busy || _validating),
                     if (widget.hasOpenDocuments)
                       const ListTile(
                         contentPadding: EdgeInsets.zero,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/keyboard_shortcuts.dart';
+import 'busy_progress.dart';
 
 class KeyboardSettingsPage extends StatefulWidget {
   const KeyboardSettingsPage({super.key, required this.shortcuts});
@@ -137,7 +138,7 @@ class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
                     child: const Text('Restore defaults'),
                   ),
                 ),
-                if (_saving) const LinearProgressIndicator(),
+                BusyProgress(busy: _saving),
                 if (_error != null)
                   Text(
                     _error!,

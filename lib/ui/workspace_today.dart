@@ -1,13 +1,15 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import '../data/file_gateway.dart';
 import '../data/knowledge.dart';
 import '../data/notebook.dart';
-import '../data/quick_todos.dart';
 import 'study_page.dart';
 import 'plan_todo_dialog.dart';
 import 'todo_timer.dart';
+import 'busy_progress.dart';
 
 class WorkspaceToday extends StatefulWidget {
   const WorkspaceToday({
@@ -21,6 +23,7 @@ class WorkspaceToday extends StatefulWidget {
     required this.onStudy,
     required this.onJournal,
     required this.onChangeTask,
+    required this.changeDocumentTask,
   });
 
   final LocalNotebookRepository repository;
@@ -30,7 +33,9 @@ class WorkspaceToday extends StatefulWidget {
   final ValueChanged<Notebook> onOpen;
   final VoidCallback onTasks;
   final void Function({required bool addEntry}) onJournal;
-  final Future<void> Function() onStudy, onChangeTask;
+  final Future<void> Function() onStudy;
+  final Future<void> Function(Notebook? note) onChangeTask;
+  final Future<KnowledgeTask?> Function(KnowledgeTask) changeDocumentTask;
 
   @override
   State<WorkspaceToday> createState() => _WorkspaceTodayState();
@@ -38,9 +43,11 @@ class WorkspaceToday extends StatefulWidget {
 
 class _WorkspaceTodayState extends State<WorkspaceToday> {
   late final _store = KnowledgeStore(widget.repository);
-  late Future<(List<QuickTodo>, List<Notebook>)> _data;
+  late Future<(List<KnowledgeTask>, List<Notebook>)> _data;
   late Future<(List<StudyTask>, List<String>, int)> _study;
-  int _studyRequest = 0;
+  Future<(List<StudyTask>, List<String>, int)>? _cachedStudy;
+  List<(String, DateTime)>? _reviewVersions;
+  String? _reviewDay;
   final _pending = <String>{};
 
   @override
@@ -58,47 +65,75 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
     }
   }
 
-  Future<(List<QuickTodo>, List<Notebook>)> _load() async {
+  Future<(List<KnowledgeTask>, List<Notebook>)> _load() async {
     await widget.repository.catalog.load();
     await widget.repository.catalog.readingPositions.load();
+    final listing = await widget.repository.listForSearch();
+    final notes = [for (final entry in listing.entries) entry.note];
     final today = journalDate(DateTime.now());
+    final found = await _store.scan(
+      const KnowledgeView('Due tasks', openTasks: true),
+      listing: listing,
+      cancelled: () => !mounted,
+    );
     final tasks =
-        (await _store.quickTodos.read()).values
+        found.tasks
             .where(
-              (todo) =>
-                  !todo.done &&
-                  todo.due != null &&
-                  todo.due!.compareTo(today) <= 0,
+              (task) => task.due != null && task.due!.compareTo(today) <= 0,
             )
             .toList()
           ..sort((a, b) => a.due!.compareTo(b.due!));
-    return (tasks, await widget.repository.list());
+    return (tasks, notes);
   }
 
   void _reload() {
     _data = _load();
-    final request = ++_studyRequest;
-    _study = loadStudyQueue(
+    _study = _studyFor(_data.then((data) => data.$2));
+  }
+
+  Future<(List<StudyTask>, List<String>, int)> _studyFor(
+    Future<List<Notebook>> listing,
+  ) async {
+    final notes = (await listing).where((note) => note.isPdf).toList()
+      ..sort((a, b) => a.id.compareTo(b.id));
+    final versions = [for (final note in notes) (note.id, note.modified)];
+    final now = DateTime.now();
+    final today = journalDate(now);
+    if (_reviewDay == today && listEquals(_reviewVersions, versions)) {
+      return _cachedStudy!;
+    }
+    _reviewVersions = versions;
+    _reviewDay = today;
+    return _cachedStudy = loadStudyQueue(
       widget.repository,
-      DateTime.now(),
-      listing: _data.then((data) => data.$2),
-      cancelled: () => !mounted || !widget.current || _studyRequest != request,
+      now,
+      listing: Future.value(notes),
+      cancelled: () => !mounted || !identical(_reviewVersions, versions),
     );
   }
 
-  void _taskChanged() {
+  void _taskChanged(KnowledgeTask task, {bool refresh = true}) {
     if (!mounted) return;
-    setState(() {
-      _data = _load();
-    });
-    unawaited(widget.onChangeTask());
+    if (refresh) {
+      setState(() {
+        _data = _load();
+      });
+    }
+    unawaited(widget.onChangeTask(task.quickTodo == null ? task.note : null));
   }
 
-  Future<void> _change(QuickTodo todo, bool? done) async {
-    if (done == null || !_pending.add(todo.id)) return;
+  String _key(KnowledgeTask task) => '${task.note.id}:${task.anchor}';
+
+  Future<void> _change(KnowledgeTask task, bool? done) async {
+    final key = _key(task);
+    if (done == null || done == task.done || !_pending.add(key)) return;
     try {
-      await _store.changeTaskStatus(todo, done);
-      _taskChanged();
+      if (task.quickTodo case final quick?) {
+        await _store.changeTaskStatus(quick, done);
+      } else {
+        await widget.changeDocumentTask(task);
+      }
+      _taskChanged(task, refresh: task.quickTodo != null);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -109,14 +144,14 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
         });
       }
     } finally {
-      _pending.remove(todo.id);
+      _pending.remove(key);
     }
   }
 
-  Future<void> _plan(QuickTodo todo) async {
-    if (!_pending.add(todo.id)) return;
+  Future<void> _plan(KnowledgeTask task) async {
+    final key = _key(task);
+    if (!_pending.add(key)) return;
     try {
-      final task = KnowledgeTask.fromQuickTodo(todo);
       final plan = await showDialog<TodoPlan>(
         context: context,
         builder: (_) => PlanTodoDialog(
@@ -125,6 +160,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
         ),
       );
       if (!mounted || plan == null) return;
+      if (task.quickTodo == null && !await FileGateway.prepareClose()) return;
       await _store.planQuickTodo(
         task,
         projectId: plan.projectId,
@@ -132,7 +168,10 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
         due: plan.due,
         text: plan.text,
       );
-      _taskChanged();
+      if (task.quickTodo == null) {
+        await FileGateway.refreshOpenDocuments?.call();
+      }
+      _taskChanged(task);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -140,8 +179,40 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
         );
       }
     } finally {
-      _pending.remove(todo.id);
+      _pending.remove(key);
     }
+  }
+
+  Widget? _timer(KnowledgeTask task) {
+    final todo = task.todo;
+    if (todo == null) return null;
+    var current = task;
+    return TodoTimer(
+      todo: todo,
+      directStart: true,
+      onChanged: ({timer, workTime, countdown}) async {
+        final updated = switch (current.quickTodo) {
+          final quick? => current.afterQuickTodoTimerEdit(
+            await _store.changeQuickTodoTimer(
+              quick.id,
+              timer: timer,
+              workTime: workTime,
+              countdown: countdown,
+            ),
+          ),
+          null => await widget.changeDocumentTask(
+            current.withTimer(
+              timer: timer,
+              workTime: workTime,
+              countdown: countdown,
+            ),
+          ),
+        };
+        if (updated != null) current = updated;
+        _taskChanged(task);
+        return updated?.todo;
+      },
+    );
   }
 
   Widget _section(String title, IconData icon, List<Widget> children) => Card(
@@ -163,7 +234,8 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
     body: FutureBuilder(
       future: _data,
       builder: (context, snapshot) {
-        final (tasks, notes) = snapshot.data ?? (<QuickTodo>[], <Notebook>[]);
+        final (tasks, notes) =
+            snapshot.data ?? (<KnowledgeTask>[], <Notebook>[]);
         final now = DateTime.now();
         final today = journalDate(now);
         final byId = {for (final note in notes) note.id: note};
@@ -190,8 +262,9 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 16),
-                if (snapshot.connectionState != ConnectionState.done)
-                  const LinearProgressIndicator(),
+                BusyProgress(
+                  busy: snapshot.connectionState != ConnectionState.done,
+                ),
                 if (snapshot.hasError)
                   ListTile(
                     title: const Text('Could not load Today'),
@@ -226,43 +299,30 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                                   const ListTile(
                                     title: Text('Nothing due today.'),
                                   ),
-                                for (final todo in tasks.take(4))
+                                for (final task in tasks.take(4))
                                   ListTile(
-                                    key: ValueKey(todo.id),
+                                    key: ValueKey(_key(task)),
                                     leading: Checkbox(
-                                      value: todo.done,
-                                      semanticLabel: todo.text,
-                                      onChanged: (done) => _change(todo, done),
+                                      value: task.done,
+                                      semanticLabel: task.text,
+                                      onChanged: (done) => _change(task, done),
                                     ),
-                                    title: Text(todo.text),
-                                    onTap: () => _plan(todo),
+                                    title: Text(task.text),
+                                    onTap: () => _plan(task),
                                     subtitle: Text(
                                       [
-                                        if (todo.due!.compareTo(today) < 0)
+                                        if (task.due!.compareTo(today) < 0)
                                           'Overdue'
                                         else
                                           'Today',
                                         ?widget.repository.catalog.folderName(
-                                          todo.project,
+                                          task.projectFolderId,
                                         ),
+                                        if (task.quickTodo == null)
+                                          task.note.title,
                                       ].join(' · '),
                                     ),
-                                    trailing: TodoTimer(
-                                      todo: todo,
-                                      directStart: true,
-                                      onChanged:
-                                          ({timer, workTime, countdown}) async {
-                                            final updated = await _store
-                                                .changeQuickTodoTimer(
-                                                  todo.id,
-                                                  timer: timer,
-                                                  workTime: workTime,
-                                                  countdown: countdown,
-                                                );
-                                            _taskChanged();
-                                            return updated;
-                                          },
-                                    ),
+                                    trailing: _timer(task),
                                   ),
                                 ListTile(
                                   title: const Text('All tasks due today'),
@@ -272,9 +332,22 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                               ]),
                               _section('Study', Icons.school_outlined, [
                                 FutureBuilder(
-                                  key: ValueKey(_studyRequest),
                                   future: _study,
                                   builder: (context, snapshot) {
+                                    if (snapshot.hasError) {
+                                      return ListTile(
+                                        title: const Text(
+                                          'Could not check reviews',
+                                        ),
+                                        trailing: TextButton(
+                                          onPressed: () => setState(() {
+                                            _reviewDay = null;
+                                            _reload();
+                                          }),
+                                          child: const Text('Retry'),
+                                        ),
+                                      );
+                                    }
                                     final queue = snapshot.data;
                                     return Column(
                                       crossAxisAlignment:
@@ -294,19 +367,21 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                                                 )
                                               : null,
                                         ),
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
+                                        if (queue?.$1.isNotEmpty == true)
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                            ),
+                                            child: TextButton.icon(
+                                              onPressed: widget.onStudy,
+                                              icon: const Icon(
+                                                Icons.play_arrow,
+                                              ),
+                                              label: const Text(
+                                                'Start studying',
+                                              ),
+                                            ),
                                           ),
-                                          child: TextButton.icon(
-                                            onPressed:
-                                                queue?.$1.isNotEmpty == true
-                                                ? widget.onStudy
-                                                : null,
-                                            icon: const Icon(Icons.play_arrow),
-                                            label: const Text('Start studying'),
-                                          ),
-                                        ),
                                       ],
                                     );
                                   },

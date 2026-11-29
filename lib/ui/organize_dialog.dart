@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../data/catalog.dart';
 import '../data/file_gateway.dart';
 import '../data/notebook.dart';
+import 'busy_progress.dart';
 
 class OrganizeDialog extends StatefulWidget {
   const OrganizeDialog({
@@ -289,7 +290,7 @@ class _FolderManagerState extends State<FolderManager> {
                 ],
               ),
             ),
-            if (busy) const LinearProgressIndicator(),
+            BusyProgress(busy: busy),
             if (error != null)
               Padding(
                 padding: const EdgeInsets.all(12),

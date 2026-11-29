@@ -9,6 +9,7 @@ import '../data/ink_pdf_controller.dart';
 import '../editor/operations.dart';
 import 'template_library.dart';
 import 'ink_layer.dart';
+import 'busy_progress.dart';
 
 class PageManager extends StatefulWidget {
   const PageManager({
@@ -302,7 +303,7 @@ class _PageManagerState extends State<PageManager> {
               ],
             ),
           ),
-          if (busy) const LinearProgressIndicator(),
+          BusyProgress(busy: busy),
           Expanded(
             child: ReorderableListView.builder(
               itemCount: editing.document.pageCount,

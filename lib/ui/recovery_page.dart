@@ -8,6 +8,7 @@ import '../data/markdown_document.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'markdown_style.dart';
 import 'noter_theme.dart';
+import 'busy_progress.dart';
 
 String _date(BuildContext context, DateTime value) {
   final local = value.toLocal();
@@ -206,7 +207,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
                   '${_entries.length} ${_entries.length == 1 ? 'entry' : 'entries'} · '
                   '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB',
                 ),
-              if (_busy) const LinearProgressIndicator(),
+              BusyProgress(busy: _busy),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.all(16),
