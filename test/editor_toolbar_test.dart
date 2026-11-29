@@ -6,9 +6,11 @@ import 'package:noter/data/catalog.dart';
 import 'package:noter/data/document_session.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
+import 'package:noter/ui/document_tab.dart';
 import 'package:noter/ui/editor.dart';
 import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/editor_toolbar.dart';
+import 'widget_test.dart' show settleFileIo;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -180,6 +182,86 @@ void main() {
       apply(first);
       await mount(tester, preferred: repository.catalog.presets[1]);
       expect(presets(tester), [1]);
+      await finish(tester);
+    },
+  );
+
+  testWidgets(
+    'both split panes follow Read and Draw and retain the last preset',
+    (tester) async {
+      PdfViewer.debugAutoRenderWorkerEnabled = false;
+      addTearDown(() => PdfViewer.debugAutoRenderWorkerEnabled = true);
+      await tester.binding.setSurfaceSize(const Size(1600, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final tab = DocumentTabController(session.note.title);
+      addTearDown(tab.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: EditorPage(
+            note: session.note,
+            bytes: session.editing.bytes,
+            repository: repository,
+            tabController: tab,
+          ),
+        ),
+      );
+      EditorPaneState pane(int index) =>
+          tester.state<EditorPaneState>(find.byType(EditorPane).at(index));
+      await settleFileIo(tester, () => pane(0).widget.session.toolsReady);
+      expect(pane(0).widget.session.editing.tool, isNull);
+      await tester.tap(find.byTooltip('File menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open second view'));
+      final sameNote = find.text('Open the same note again');
+      for (var i = 0; i < 200 && sameNote.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(sameNote, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(sameNote);
+      await settleFileIo(
+        tester,
+        () => find.byType(EditorPane).evaluate().length == 2,
+      );
+
+      pane(0).widget.onActivate();
+      await tester.pump();
+      final draw = find.byKey(const ValueKey('pdf-mode-draw'));
+      final read = find.byKey(const ValueKey('pdf-mode-read'));
+      await tester.tap(draw);
+      await tester.pumpAndSettle();
+      expect(pane(0).widget.session.editing.tool, PdfEditTool.ink);
+      pane(1).widget.onActivate();
+      await tester.pumpAndSettle();
+      expect(pane(1).widget.session.editing.tool, PdfEditTool.ink);
+
+      await tester.tap(find.byKey(const ValueKey('pen-preset-2')));
+      await settleFileIo(
+        tester,
+        () => pane(1).widget.session.editing.tool == PdfEditTool.highlight,
+      );
+      pane(1).toggleLasso();
+      await tester.pumpAndSettle();
+      expect(pane(1).lassoActive, isTrue);
+      await tester.tap(read);
+      await tester.pumpAndSettle();
+      expect(repository.catalog.drawingPreferences.lastTool?.tool, 'highlight');
+      await tester.tap(draw);
+      await tester.pumpAndSettle();
+      expect(pane(1).widget.session.editing.tool, PdfEditTool.highlight);
+
+      pane(1).toggleLasso();
+      await tester.pumpAndSettle();
+      pane(0).widget.onActivate();
+      await tester.pumpAndSettle();
+      await tester.tap(read);
+      await tester.pumpAndSettle();
+      expect(pane(1).lassoActive, isFalse);
+      expect(pane(0).widget.session.editing.tool, isNull);
+      expect(tester.takeException(), isNull);
       await finish(tester);
     },
   );

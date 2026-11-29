@@ -573,24 +573,27 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _preset(PenPreset preset) => _perform(() async {
-    final targetPane = active;
-    final targetSession = targetPane.session;
-    await widget.repository.catalog.drawingPreferences.setPressureSensitive(
-      preset.tool,
-      preset.pressureSensitive,
-    );
-    if (!mounted || !_panes.contains(targetPane)) return;
-    targetPane.key.currentState?.normalTool();
+  Future<void> _preset(PenPreset preset) async {
+    if (_busy || _leaving || !session.toolsReady) return;
+    final targetSession = session;
+    _preferredPresets[targetSession.note.id] = preset;
     targetSession.editing.finishInk();
-    targetSession.eraser.setBaseTool(
+    _selectPdfTool(
       preset.tool == 'highlight' ? PdfEditTool.highlight : PdfEditTool.ink,
     );
     targetSession.preferences
       ..color = Color(preset.color)
       ..strokeWidth = preset.width
       ..opacity = preset.opacity;
-  });
+    try {
+      await widget.repository.catalog.drawingPreferences.setPressureSensitive(
+        preset.tool,
+        preset.pressureSensitive,
+      );
+    } catch (error) {
+      if (mounted) _message('Could not save the pen preference: $error');
+    }
+  }
 
   Future<void> _editPreset([int? index]) async {
     final catalog = widget.repository.catalog;
@@ -626,8 +629,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
         });
       }
     }
-    active.key.currentState?.normalTool();
-    session.eraser.setBaseTool(tool);
+    active.key.currentState?.selectTool(tool);
   }
 
   ShortcutAction? _commandFor(AppShortcut action) {
@@ -659,11 +661,12 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       AppShortcut.pdfPen => () => _selectPdfTool(PdfEditTool.ink),
       AppShortcut.pdfHighlighter => () => _selectPdfTool(PdfEditTool.highlight),
       AppShortcut.pdfEraser => () => _selectPdfTool(PdfEditTool.eraser),
-      AppShortcut.pdfLasso when session.toolsReady => () {
+      AppShortcut.pdfLasso when session.toolsReady => () async {
         if (_workspaceModes && _pdfMode != _PdfWorkspaceMode.draw) {
           _selectPdfTool(_preferredDrawingTool);
+          await WidgetsBinding.instance.endOfFrame;
         }
-        pane.toggleLasso();
+        if (pane.mounted) pane.toggleLasso();
       },
       AppShortcut.pdfSelect => () => _selectPdfTool(PdfEditTool.select),
       AppShortcut.pdfSelectText when session.toolsReady => () {
@@ -1164,10 +1167,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                     onLasso: () => active.key.currentState?.toggleLasso(),
                     onTape: () => active.key.currentState?.toggleTape(),
                     onImage: _image,
-                    onPreset: (preset) {
-                      _preferredPresets[session.note.id] = preset;
-                      _preset(preset);
-                    },
+                    onPreset: _preset,
                     onEditPreset: _editPreset,
                   ),
                 Expanded(
