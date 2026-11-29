@@ -125,11 +125,13 @@ class LibraryCatalog extends ChangeNotifier {
     // Optional library metadata must not prevent opening intact documents.
     // Preserve the source before replacing the in-memory catalog defaults.
     final backup = File('${file.path}.invalid');
-    final backupPath = await backup.exists()
-        ? '${backup.path}-${DateTime.now().microsecondsSinceEpoch}'
-        : backup.path;
     await _restoreMarker.writeAsString('', flush: true);
-    await file.rename(backupPath);
+    if (await backup.exists()) {
+      await backup.rename(
+        '${backup.path}-${DateTime.now().microsecondsSinceEpoch}',
+      );
+    }
+    await file.rename(backup.path);
     await _recoverReferencedFolders();
     loadWarning = 'Could not read the library catalog: $error';
   }

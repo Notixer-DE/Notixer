@@ -46,6 +46,15 @@ void main() {
         await reopened.catalog.ensureFolder('Neu');
         expect(await reopened.load(note.id), bytes);
       }
+      final earlier = await directory
+          .list()
+          .where(
+            (entry) =>
+                entry is File &&
+                entry.path.startsWith('${repo.catalog.file.path}.invalid-'),
+          )
+          .single;
+      expect(await (earlier as File).readAsString(), '{');
     },
   );
 
