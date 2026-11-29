@@ -265,6 +265,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Delete task?'),
         content: Text(item.text),
         actions: [

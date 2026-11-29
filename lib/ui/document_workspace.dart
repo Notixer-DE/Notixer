@@ -31,11 +31,17 @@ import 'workspace_navigation.dart';
 import 'workspace_today.dart';
 
 class _OpenDocument {
-  _OpenDocument(this.note, this.bytes, this.anchor, KeyboardShortcuts shortcuts)
-    : controller = DocumentTabController(note.title, shortcuts: shortcuts);
+  _OpenDocument(
+    this.note,
+    this.bytes,
+    this.anchor,
+    KeyboardShortcuts shortcuts, {
+    required this.startDrawing,
+  }) : controller = DocumentTabController(note.title, shortcuts: shortcuts);
   final Notebook note;
   final Uint8List bytes;
   final String? anchor;
+  final bool startDrawing;
   int? get initialPdfPage {
     final page = markdownPdfPage(anchor ?? '');
     return page == null ? null : page - 1;
@@ -658,7 +664,11 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     }
   }
 
-  Future<void> openNotebook(Notebook note, {String? anchor}) async {
+  Future<void> openNotebook(
+    Notebook note, {
+    String? anchor,
+    bool newlyCreated = false,
+  }) async {
     if (!mounted || _busy) return;
     final existing = _tabs.indexWhere((tab) => tab.note.id == note.id);
     if (existing >= 0) {
@@ -677,7 +687,17 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       _workspaceFocus.requestFocus();
       setState(() {
         _remember(note);
-        _tabs.add(_OpenDocument(note, bytes, anchor, _shortcuts));
+        _tabs.add(
+          _OpenDocument(
+            note,
+            bytes,
+            newlyCreated && note.isMarkdown && !note.isTodoList
+                ? 'edit:end'
+                : anchor,
+            _shortcuts,
+            startDrawing: newlyCreated && note.isPdf && note.paper != 'pdf',
+          ),
+        );
         _selected = _tabs.length - 1;
       });
     } catch (error) {
@@ -996,7 +1016,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                                 isNotebookOpen: (id) =>
                                     _pdfSessions.contains(id) ||
                                     _tabs.any((tab) => tab.note.id == id),
-                                onOpenNotebook: (note) => openNotebook(note),
+                                onOpenNotebook: openNotebook,
                                 onOpenDestination: openNotebook,
                                 onChangeTask: _changeKnowledgeTask,
                                 onRefreshDocuments: _refreshOpenDocuments,
@@ -1051,6 +1071,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                                           note: _tabs[i].note,
                                           bytes: _tabs[i].bytes,
                                           repository: widget.repository,
+                                          startDrawing: _tabs[i].startDrawing,
                                           tabController: _tabs[i].controller,
                                           initialPage: _tabs[i].initialPdfPage,
                                           initialQuery: markdownPdfQuote(

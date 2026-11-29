@@ -334,9 +334,10 @@ class LibraryBackup {
 
 /// Runs only while the app is alive; no unsupported background-service promise.
 class AutomaticBackupScheduler {
-  AutomaticBackupScheduler(this.repository, {required this.prepare});
+  AutomaticBackupScheduler(this.repository, {this.prepare, this.isForeground});
   final LocalNotebookRepository repository;
-  final Future<bool> Function() prepare;
+  final Future<bool> Function()? prepare;
+  final bool Function()? isForeground;
   Timer? _initial, _periodic;
   bool _running = false, _disposed = false;
   String? _fingerprint;
@@ -346,19 +347,22 @@ class AutomaticBackupScheduler {
   }
 
   Future<void> check() async {
-    if (_disposed || _running) return;
+    if (_disposed || _running || isForeground?.call() == false) return;
     _running = true;
     final backup = LibraryBackup(repository);
     try {
       final store = KnowledgeStore(repository);
       await store.load();
       if (!store.automaticBackups || _disposed) return;
-      if (!await prepare() || _disposed) {
+      if (await prepare?.call() == false) {
         throw const FormatException(
           'Could not save open documents for backup.',
         );
       }
-      final notes = await repository.list();
+      await repository.flush();
+      final inkTimes = await repository.pendingInkTimes();
+      final notes = (await repository.list())
+        ..sort((a, b) => a.id.compareTo(b.id));
       if (repository.readErrors.isNotEmpty) {
         throw const FormatException(
           'Some library files could not be read; automatic backup was not replaced.',
@@ -387,7 +391,12 @@ class AutomaticBackupScheduler {
             utf8.encode(
               jsonEncode([
                 for (final note in notes)
-                  [note.id, note.modified.toIso8601String()],
+                  [
+                    note.id,
+                    (inkTimes[note.id] ?? note.modified)
+                        .toUtc()
+                        .toIso8601String(),
+                  ],
                 settings,
                 catalog,
                 templates,
@@ -412,7 +421,7 @@ class AutomaticBackupScheduler {
         }
         return;
       }
-      if (_disposed) return;
+      if (_disposed || isForeground?.call() == false) return;
       final file = await backup.create();
       _fingerprint = fingerprint;
       await _writeStatus(backup.directory, {

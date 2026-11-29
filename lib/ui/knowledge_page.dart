@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../data/document_task.dart';
 import '../data/file_gateway.dart';
 import '../data/knowledge.dart';
@@ -12,9 +12,11 @@ import '../data/library_backup.dart';
 import '../data/notebook.dart';
 import '../data/quick_todos.dart';
 import '../data/markdown_document.dart';
+import '../data/markdown_library.dart';
 import 'journal_calendar.dart';
 import 'journal_template_dialog.dart';
 import 'markdown_editor.dart';
+import 'markdown_preview.dart';
 import 'noter_theme.dart';
 import 'plan_todo_dialog.dart';
 import 'quick_todo_dialog.dart';
@@ -109,6 +111,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       .firstOrNull;
   Future<MarkdownDocument>? _journalPreview;
   (String, DateTime)? _journalPreviewKey;
+  final _journalPreviewScroll = ScrollController();
   String _projectFilter = '';
   final _query = TextEditingController();
   final _searchFocus = FocusNode();
@@ -202,6 +205,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     _query.dispose();
     _searchFocus.dispose();
     _hubFocus.dispose();
+    _journalPreviewScroll.dispose();
     super.dispose();
   }
 
@@ -344,6 +348,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     final value = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: TextField(
           autofocus: true,
@@ -1320,6 +1325,8 @@ class KnowledgePageState extends State<KnowledgePage> {
                       ),
                     ],
                   ),
+                  if (widget.embedded && selectedNote != null)
+                    _journalDetail(selectedNote),
                 ],
               ),
             );
@@ -1335,22 +1342,78 @@ class KnowledgePageState extends State<KnowledgePage> {
               children: [
                 Expanded(child: calendar),
                 const SizedBox(width: 32),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      details,
-                      if (widget.embedded && selectedNote != null)
-                        _journalDetail(selectedNote),
-                    ],
-                  ),
-                ),
+                Expanded(child: details),
               ],
             );
           },
         ),
       ],
     );
+  }
+
+  Future<void> _toggleJournalTask(
+    Notebook note,
+    String source,
+    int offset,
+    bool checked,
+  ) async {
+    if (!widget.active || (source[offset] != ' ') == checked) return;
+    await _work(() async {
+      try {
+        if (!await FileGateway.prepareClose()) {
+          throw const FormatException(
+            'Save open documents before changing a task.',
+          );
+        }
+        if (!mounted) return;
+        final end = source.indexOf('\n', offset);
+        final text = visibleTaskText(
+          source
+              .substring(offset + 2, end < 0 ? source.length : end)
+              .trimRight(),
+        ).trim();
+        final task = KnowledgeTask(
+          note,
+          offset,
+          source.substring(0, offset).split('\n').length,
+          text,
+          markdownRevision(source),
+          documentTodo: documentTask(
+            source,
+            offset,
+            text,
+            fallback: note.modified,
+          ),
+        );
+        await (widget.onChangeTask ?? _store.changeTask)(task);
+      } finally {
+        if (mounted) setState(() => _journalPreviewKey = null);
+      }
+      if (mounted) await widget.onJournalChanged?.call(note);
+    });
+  }
+
+  Future<void> _followJournalLink(Notebook journal, String href) async {
+    final uri = Uri.tryParse(href);
+    if (uri == null) return;
+    if (uri.scheme == 'http' || uri.scheme == 'https') {
+      await _work(() async {
+        if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          throw const FormatException('Could not open the link.');
+        }
+      });
+      return;
+    }
+    final note = MarkdownLibrary.target(
+      _notes.where(widget.includeNote ?? (_) => true).toList(),
+      journal,
+      href,
+    );
+    if (note != null) {
+      await _showJournalNote(note, anchor: uri.fragment);
+    } else if (mounted) {
+      setState(() => _error = 'Could not find the linked file.');
+    }
   }
 
   Widget _journalDetail(Notebook note) {
@@ -1362,6 +1425,7 @@ class KnowledgePageState extends State<KnowledgePage> {
           .then(decodeMarkdownAsync);
     }
     return FutureBuilder<MarkdownDocument>(
+      key: ValueKey(note.id),
       future: _journalPreview,
       builder: (context, snapshot) {
         if (snapshot.hasError) return const Text('Could not load the entry.');
@@ -1375,15 +1439,32 @@ class KnowledgePageState extends State<KnowledgePage> {
         final excerpt = source.length <= limit
             ? source
             : cutoff > 0
-            ? '${source.substring(0, cutoff)}…'
+            ? '${source.substring(0, cutoff)}\n\n…'
             : '${visibleTaskText(source.split('\n').first).characters.take(limit)}…';
+        // Preserve source offsets for the checklist while suppressing the
+        // empty bullet inserted by the default journal template.
+        final preview = excerpt.replaceAll('## Notes\n- \n', '## Notes\n  \n');
         return Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
-            child: MarkdownBody(
-              inlineSyntaxes: [TaskMetadataSyntax()],
-              data: excerpt,
-              imageBuilder: (_, _, alt) => Text(alt ?? 'Attachment'),
+            child: IgnorePointer(
+              ignoring:
+                  _busy || snapshot.connectionState != ConnectionState.done,
+              child: CustomScrollView(
+                controller: _journalPreviewScroll,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                slivers: [
+                  MarkdownPreview(
+                    document: MarkdownDocument(preview),
+                    showImages: false,
+                    scrollController: _journalPreviewScroll,
+                    onToggle: (offset, checked) =>
+                        _toggleJournalTask(note, source, offset, checked),
+                    onFollow: (href) => _followJournalLink(note, href),
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -1395,6 +1476,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text('Delete $kind?'),
           content: Text('“$name” will be removed.'),
           actions: [

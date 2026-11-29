@@ -123,6 +123,7 @@ class JournalCalendar extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(locale.formatDecimal(day.day)),
+              const SizedBox(height: 3),
               Icon(
                 Icons.circle,
                 size: 5,

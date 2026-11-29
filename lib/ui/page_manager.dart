@@ -106,6 +106,7 @@ class _PageManagerState extends State<PageManager> {
     final answer = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Delete pages?'),
         content: Text(
           '${selected.length} selected ${selected.length == 1 ? 'page' : 'pages'} will be removed. You can undo this in the editor.',
