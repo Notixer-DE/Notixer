@@ -7,6 +7,7 @@ import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/ui/document_workspace.dart';
+import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/journal_calendar.dart';
 import 'package:noter/ui/markdown_editor.dart';
 import 'package:noter/ui/noter_theme.dart';
@@ -51,6 +52,41 @@ void main() {
       () => find.text('Due tasks').evaluate().isNotEmpty,
     );
   }
+
+  testWidgets('new notebooks open for drawing and Markdown opens for typing', (
+    tester,
+  ) async {
+    await launch(tester, const Size(1200, 900));
+    Future<void> create(String title, {bool markdown = false}) async {
+      await tester.tap(find.byTooltip('Create'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New file'));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      await tester.enterText(
+        find.descendant(of: dialog, matching: find.byType(TextField)),
+        title,
+      );
+      if (markdown) {
+        await tester.tap(find.text('Blank'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Markdown').last);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    }
+
+    await create('Draw here');
+    final pane = find.byType(EditorPane);
+    await settleFileIo(tester, () => pane.evaluate().isNotEmpty);
+    expect(tester.widget<EditorPane>(pane).readOnlyMode, isFalse);
+    expect(find.byKey(const ValueKey('pdf-mode-draw')), findsOneWidget);
+    await create('Type here', markdown: true);
+    final source = find.byKey(const ValueKey('markdown-source'));
+    await settleFileIo(tester, () => source.evaluate().isNotEmpty);
+    expect(source, findsOneWidget);
+    await _disposeWorkspace(tester, repository);
+  });
 
   testWidgets('Today opens the timer and keeps it running in Tasks', (
     tester,

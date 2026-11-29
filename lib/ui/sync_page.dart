@@ -425,6 +425,7 @@ class _SyncPageState extends State<SyncPage> {
                                 await showDialog<void>(
                                   context: context,
                                   builder: (context) => AlertDialog(
+                                    scrollable: true,
                                     title: const Text(
                                       'Keep your recovery key safe',
                                     ),
@@ -450,6 +451,7 @@ class _SyncPageState extends State<SyncPage> {
                                 final confirmed = await showDialog<bool>(
                                   context: context,
                                   builder: (context) => AlertDialog(
+                                    scrollable: true,
                                     title: const Text('Remove device key?'),
                                     content: const Text(
                                       'Credentials and the recovery key will be removed from this device\'s keychain. '
@@ -579,6 +581,7 @@ class _SyncPageState extends State<SyncPage> {
                                 final confirmed = await showDialog<bool>(
                                   context: context,
                                   builder: (context) => AlertDialog(
+                                    scrollable: true,
                                     title: const Text(
                                       'Recovery key backed up?',
                                     ),

@@ -5,6 +5,23 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 abstract final class NoterTheme {
   static const accent = Color(0xFF238B7E);
   static const accentStrong = Color(0xFF176B61);
+
+  static ButtonStyle selectableIconStyle(ButtonStyle base, Color unselected) =>
+      base.copyWith(
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) return null;
+          return states.contains(WidgetState.selected)
+              ? accentStrong
+              : unselected;
+        }),
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) &&
+                  !states.contains(WidgetState.disabled)
+              ? active
+              : null,
+        ),
+      );
   static const ink = Color(0xFF293139);
   static const secondary = Color(0xFF869197);
   // Small, informative text needs more contrast than decorative muted icons.
@@ -193,11 +210,13 @@ abstract final class NoterTheme {
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: IconButton.styleFrom(
-          foregroundColor: ink,
-          highlightColor: active,
-          iconSize: 20,
-          shape: rounded,
+        style: selectableIconStyle(
+          IconButton.styleFrom(
+            highlightColor: active,
+            iconSize: 20,
+            shape: rounded,
+          ),
+          ink,
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(

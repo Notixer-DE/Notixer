@@ -7,6 +7,7 @@ import 'package:dart_pdf_editor/dart_pdf_editor.dart'
     show PdfMemoryPreferencesStore;
 import 'package:noter/data/ink.dart';
 import 'package:noter/data/document_session.dart';
+import 'package:noter/data/library_backup.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/editor/ink_gestures.dart';
@@ -542,6 +543,44 @@ void main() {
       );
       await repo.flush();
       expect((await repo.openInk(session.note.id)).$1.strokes, hasLength(4));
+    },
+  );
+
+  test(
+    'automatic backups include journaled ink without starting in background',
+    () async {
+      var foreground = true;
+      final scheduler = AutomaticBackupScheduler(
+        repo,
+        isForeground: () => foreground,
+      );
+      addTearDown(scheduler.dispose);
+      final backups = LibraryBackup(repo);
+      await scheduler.check();
+      expect(await backups.list(), hasLength(1));
+      final page = inkPageId(session.editing.document, 0);
+      session.ink.apply(InkEdit(add: [stroke(page)]));
+      await repo.flush();
+      foreground = false;
+      await scheduler.check();
+      expect(await backups.list(), hasLength(1));
+      expect(session.dirty, isTrue);
+      foreground = true;
+      await scheduler.check();
+      final snapshots = await backups.list();
+      expect(snapshots, hasLength(2));
+      final restored = LocalNotebookRepository(
+        Directory('${directory.path}/restored'),
+      );
+      final copies = await LibraryBackup(
+        restored,
+      ).restore(await snapshots.first.readAsBytes());
+      expect(
+        (await restored.openInk(copies.single.id)).$1.strokes,
+        hasLength(1),
+      );
+      await scheduler.check();
+      expect(await backups.list(), hasLength(2));
     },
   );
 

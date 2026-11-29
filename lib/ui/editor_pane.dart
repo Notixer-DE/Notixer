@@ -42,6 +42,7 @@ class EditorPane extends StatefulWidget {
     this.onModeChanged,
     this.showChrome = true,
     this.readOnlyMode = false,
+    this.startDrawing = false,
     this.initialPage,
     this.initialQuery = '',
     this.onSaveAll,
@@ -55,6 +56,7 @@ class EditorPane extends StatefulWidget {
   final DocumentSession session;
   final KeyboardShortcuts? shortcuts;
   final bool active, split, showChrome, useDefaultSaveShortcut, readOnlyMode;
+  final bool startDrawing;
   final int? initialPage;
   final String initialQuery;
   final String? initialTapeId;
@@ -227,7 +229,10 @@ class EditorPaneState extends State<EditorPane> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await widget.session.toolReady;
       if (!mounted) return;
-      _normalTool = widget.readOnlyMode ? null : widget.session.baseTool;
+      _normalTool = widget.readOnlyMode
+          ? null
+          : widget.session.baseTool ??
+                (widget.startDrawing ? PdfEditTool.ink : null);
       if (mounted && widget.active) activateTools();
       if (!mounted) return;
       final positions = widget.session.repository.catalog.readingPositions;
@@ -420,6 +425,7 @@ class EditorPaneState extends State<EditorPane> {
     final page = await showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Go to page'),
         content: TextFormField(
           initialValue: text,
@@ -1042,6 +1048,7 @@ class EditorPaneState extends State<EditorPane> {
               degrees != null &&
               degrees.isFinite;
           return AlertDialog(
+            scrollable: true,
             title: const Text('Transform selection'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
