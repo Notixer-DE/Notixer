@@ -67,7 +67,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Rename'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.enterText(find.byType(TextFormField), 'Renamed diagram');
     await tester.tap(find.text('Save'));
     await settleFileIo(
@@ -83,7 +83,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Move to Trash'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.widgetWithText(FilledButton, 'Move to Trash'));
     await settleFileIo(tester, () => media.evaluate().isEmpty);
     expect(workspace.currentState!.openNotebookIds, isEmpty);
