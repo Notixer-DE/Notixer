@@ -68,6 +68,99 @@ void main() {
   );
 
   test(
+    'task project filters follow assignments after a folder rename',
+    () async {
+      final project = await repository.catalog.ensureFolder('Existing project');
+      final otherFolder = await repository.catalog.ensureFolder('Documents');
+      final legacy = await store.capture(
+        'Old note',
+        '- [ ] Legacy assignment\n',
+      );
+      final legacySource = planDocumentTask(
+        '- [ ] Legacy assignment\n',
+        3,
+        project: project.name,
+      );
+      await repository.save(legacy, MarkdownDocument(legacySource).encode());
+      final list = await createTodoList(repository, 'Task list');
+      await repository.save(
+        list.copy(folderId: otherFolder.id, folderName: otherFolder.name),
+        MarkdownDocument(appendTodoItem('', 'New assignment')).encode(),
+      );
+      const tasksView = KnowledgeView('', openTasks: true);
+      final task = (await store.scan(
+        tasksView,
+      )).tasks.singleWhere((task) => task.note.id == list.id);
+      await store.planQuickTodo(
+        task,
+        projectId: project.id,
+        due: DateTime(2026, 12, 1),
+      );
+      final wrongFolderNote = await store.capture(
+        'Other note',
+        '- [ ] Unassigned task\n',
+      );
+      await repository.save(
+        wrongFolderNote.copy(folderId: project.id, folderName: project.name),
+        await repository.load(wrongFolderNote.id),
+      );
+      await repository.catalog.renameFolder(project.id, 'Renamed project');
+      await repository.flush();
+      final reopened = LocalNotebookRepository(directory);
+      final reopenedStore = KnowledgeStore(reopened);
+      final scan = await reopenedStore.scan(
+        KnowledgeView('', folder: project.id, openTasks: true),
+      );
+      expect(
+        scan.hits.map((hit) => hit.snippet),
+        unorderedEquals(['Legacy assignment', 'New assignment']),
+      );
+      expect(
+        scan.tasks.map((task) => task.projectFolder(reopened.catalog)?.name),
+        everyElement('Renamed project'),
+      );
+      final edited = scan.tasks.singleWhere((task) => task.note.id == list.id);
+      expect(edited.documentTodo?.documentProjectId, project.id);
+      await reopenedStore.changeTask(edited);
+      final complete = await reopenedStore.scan(
+        KnowledgeView('', folder: project.id, completedTasks: true),
+      );
+      expect(complete.tasks.single.documentTodo?.documentProjectId, project.id);
+      expect(complete.tasks.single.due, '2026-12-01');
+      final fileSearch = await reopenedStore.scan(
+        KnowledgeView('', folder: project.id),
+      );
+      expect(fileSearch.hits.map((hit) => hit.note.id), [wrongFolderNote.id]);
+    },
+  );
+
+  test(
+    'document projects resolve by name across different folder IDs',
+    () async {
+      final project = await repository.catalog.ensureFolder('Portable project');
+      final note = await store.capture('Portable', '- [ ] Bring along\n');
+      final task = (await store.scan(
+        const KnowledgeView('', openTasks: true),
+      )).tasks.single;
+      await store.planQuickTodo(task, projectId: project.id, due: null);
+      final other = LocalNotebookRepository(
+        Directory('${directory.path}/second'),
+      );
+      final otherProject = await other.catalog.ensureFolder(project.name);
+      expect(otherProject.id, isNot(project.id));
+      await other.importArchive(await repository.exportArchive(note));
+      final scan = await KnowledgeStore(
+        other,
+      ).scan(KnowledgeView('', folder: otherProject.id, openTasks: true));
+      expect(scan.tasks.single.text, 'Bring along');
+      expect(
+        scan.tasks.single.projectFolder(other.catalog)?.id,
+        otherProject.id,
+      );
+    },
+  );
+
+  test(
     'to-do list identity and literal tasks survive sync, archive import, and backup',
     () async {
       final todo = await createTodoList(repository, 'Supplies');

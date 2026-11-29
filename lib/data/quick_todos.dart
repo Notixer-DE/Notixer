@@ -19,6 +19,7 @@ class QuickTodo {
     this.done = false,
     this.deleted = false,
     this.project,
+    this.documentProjectId,
     this.due,
     this.completedAt,
     this.timerStartedAt,
@@ -31,8 +32,9 @@ class QuickTodo {
   final String id, text;
   final DateTime created, modified;
   final bool done, deleted;
-  // The collection stores a local folder ID. Sync serializes the folder name.
-  final String? project, due;
+  // Quick to-dos store the local folder ID in project. Document tasks keep a
+  // portable project name alongside their preferred folder ID.
+  final String? project, documentProjectId, due;
 
   final DateTime? completedAt, timerStartedAt;
   final int workMilliseconds;
@@ -67,6 +69,7 @@ class QuickTodo {
     done: done,
     deleted: deleted,
     project: project,
+    documentProjectId: documentProjectId,
     due: due,
     completedAt: completedAt,
     timerStartedAt: timerStartedAt,
@@ -133,6 +136,7 @@ class QuickTodo {
       modified: _nextModified(now),
       done: checked,
       project: project,
+      documentProjectId: documentProjectId,
       due: due,
       completedAt: checked ? completionTime ?? now : null,
       timerStartedAt: settle
@@ -159,6 +163,7 @@ class QuickTodo {
     'done': done,
     if (deleted) 'deleted': true,
     'project': project,
+    'projectId': ?documentProjectId,
     'due': due,
     if (completedAt != null)
       'completedAt': completedAt!.toUtc().toIso8601String(),
@@ -180,6 +185,7 @@ class QuickTodo {
     final done = value['done'];
     final deleted = value['deleted'] ?? false;
     final project = value['project'];
+    final projectId = value['projectId'];
     final due = value['due'];
     final completed = DateTime.tryParse(value['completedAt']?.toString() ?? '');
     final started = DateTime.tryParse(
@@ -228,6 +234,12 @@ class QuickTodo {
       done: done,
       deleted: deleted,
       project: project as String?,
+      documentProjectId:
+          projectId is String &&
+              projectId.isNotEmpty &&
+              projectId.length <= 1024
+          ? projectId
+          : null,
       due: due as String?,
       completedAt: completed,
       timerStartedAt: started,

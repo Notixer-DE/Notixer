@@ -232,14 +232,13 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     if (!mounted || source != _source) return;
     final plan = await showDialog<TodoPlan>(
       context: context,
-      builder: (_) =>
-          PlanTodoDialog(task: task, folders: repository.catalog.folders),
+      builder: (_) => PlanTodoDialog(task: task, catalog: repository.catalog),
     );
     if (!mounted || plan == null || source != _source) return;
     try {
       final project = plan.newProject == null
-          ? repository.catalog.folderName(plan.projectId)
-          : (await repository.catalog.ensureFolder(plan.newProject!)).name;
+          ? repository.catalog.projectFolder(plan.projectId, null)
+          : await repository.catalog.ensureFolder(plan.newProject!);
       if (!mounted || source != _source) return;
       if (plan.projectId != null && project == null) {
         throw const FormatException('The project was removed.');
@@ -248,7 +247,8 @@ class _TodoListEditorState extends State<_TodoListEditor> {
         planDocumentTask(
           source,
           item.offset,
-          project: project,
+          project: project?.name,
+          projectId: project?.id,
           due: plan.due == null ? null : journalDate(plan.due!),
         ),
       );

@@ -74,6 +74,7 @@ class LibraryCatalog extends ChangeNotifier {
   final DisplayPreferences displayPreferences;
   final DrawingPreferences drawingPreferences;
   List<NoteFolder> _folders = [];
+  Map<String, String> _formerFolderNames = {};
   List<PenPreset> _presets = const [
     PenPreset('Writing', 'ink', 0xFF202020, 2, 1),
     PenPreset('Correction', 'ink', 0xFFBC2424, 2, 1),
@@ -138,6 +139,7 @@ class LibraryCatalog extends ChangeNotifier {
 
   Future<void> _recoverReferencedFolders() async {
     _folders = [];
+    _formerFolderNames = {};
     // Keep IDs still referenced by documents, so notes stay in their folders
     // and folders restored by sync (matched by name) reuse the same identity.
     final source = recoverFolders;
@@ -184,9 +186,31 @@ class LibraryCatalog extends ChangeNotifier {
     final presets = (json['presets'] as List)
         .map((v) => PenPreset.fromJson(Map<String, dynamic>.from(v)))
         .toList();
+    final formerNames = json['formerFolderNames'];
+    _formerFolderNames = {
+      if (formerNames is Map)
+        for (final MapEntry(:key, :value) in formerNames.entries)
+          if (key is String && value is String) key: value,
+    };
     _folders = folders;
     _presets = presets;
     notifyListeners();
+  }
+
+  NoteFolder? projectFolder(String? id, String? savedName) {
+    final byId = _folders.where((folder) => folder.id == id).firstOrNull;
+    if (byId != null || savedName == null) return byId;
+    final name = savedName.toLowerCase();
+    final formerId = _formerFolderNames[name];
+    final former = _folders
+        .where((folder) => folder.id == formerId)
+        .firstOrNull;
+    final current = _folders
+        .where((folder) => folder.name.toLowerCase() == name)
+        .firstOrNull;
+    // Legacy tasks use the prior name. An unknown, explicit ID may belong to
+    // another device, where the current portable name is the best match.
+    return id == null ? former ?? current : current ?? former;
   }
 
   String? folderName(String? id) {
@@ -207,12 +231,15 @@ class LibraryCatalog extends ChangeNotifier {
 
   Future<void> _persist(
     List<NoteFolder> folders,
-    List<PenPreset> presets,
-  ) async {
+    List<PenPreset> presets, {
+    Map<String, String>? formerFolderNames,
+  }) async {
+    final formerNames = formerFolderNames ?? _formerFolderNames;
     final snapshot = jsonEncode({
       'version': 1,
       'folders': folders.map((f) => f.toJson()).toList(),
       'presets': presets.map((p) => p.toJson()).toList(),
+      if (formerNames.isNotEmpty) 'formerFolderNames': formerNames,
     });
     await file.parent.create(recursive: true);
     if (await file.exists() && await file.readAsString() == snapshot) return;
@@ -225,6 +252,7 @@ class LibraryCatalog extends ChangeNotifier {
     }
     _folders = folders;
     _presets = presets;
+    _formerFolderNames = formerNames;
     notifyListeners();
   }
 
@@ -255,12 +283,23 @@ class LibraryCatalog extends ChangeNotifier {
         'The folder name is empty or already in use.',
       );
     }
-    await _persist([
-      for (final f in _folders) f.id == id ? NoteFolder(id, name) : f,
-    ], _presets);
+    final current = folderName(id);
+    if (current == null || current == name) return;
+    final formerNames = Map<String, String>.of(_formerFolderNames);
+    formerNames.putIfAbsent(current.toLowerCase(), () => id);
+    await _persist(
+      [for (final f in _folders) f.id == id ? NoteFolder(id, name) : f],
+      _presets,
+      formerFolderNames: formerNames,
+    );
   });
   Future<void> removeFolder(String id) => _change(() async {
-    await _persist(_folders.where((f) => f.id != id).toList(), _presets);
+    await _persist(
+      _folders.where((f) => f.id != id).toList(),
+      _presets,
+      formerFolderNames: Map.of(_formerFolderNames)
+        ..removeWhere((_, folderId) => folderId == id),
+    );
   });
   Future<void> setPreset(int index, PenPreset preset) => _change(() async {
     // Reuse the parser's validation for values entered by the app, too.
