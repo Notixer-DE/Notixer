@@ -54,6 +54,59 @@ void main() {
     );
   }
 
+  testWidgets('Ctrl+F finds Markdown in its tab and replaces only in Edit', (
+    tester,
+  ) async {
+    const source = '## Searchable\n\n**Needle**\n\nAnother needle here.\n';
+    final note = await tester.runAsync(
+      () => KnowledgeStore(repository).capture('Searchable note', source),
+    );
+    await launch(tester, const Size(1024, 900));
+    final workspace = tester.state<DocumentWorkspaceState>(
+      find.byType(DocumentWorkspace),
+    );
+    await tester.runAsync(() => workspace.openNotebook(note!));
+    await settleFileIo(
+      tester,
+      () => find.text('Searchable').evaluate().isNotEmpty,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    final query = find.widgetWithText(TextField, 'Find in note');
+    expect(query, findsOneWidget);
+    await tester.enterText(query, 'NEEDLE');
+    await tester.pump(const Duration(milliseconds: 180));
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 2'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Replace with'), findsNothing);
+    await tester.tap(find.byTooltip('Next match'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 of 2'), findsOneWidget);
+    await tester.tap(find.text('Edit').last);
+    await tester.pump(const Duration(milliseconds: 180));
+    await tester.pumpAndSettle();
+    final sourceField = find.byKey(const ValueKey('markdown-source'));
+    final replacement = find.widgetWithText(TextField, 'Replace with');
+    expect(replacement, findsOneWidget);
+    final controller = tester.widget<TextField>(sourceField).controller!;
+    expect(controller.selection.textInside(controller.text), 'Needle');
+    await tester.enterText(replacement, 'thread');
+    await tester.tap(find.text('Replace all'));
+    await tester.pump(const Duration(milliseconds: 180));
+    await tester.pumpAndSettle();
+    expect(
+      controller.text,
+      source.replaceAll(RegExp('needle', caseSensitive: false), 'thread'),
+    );
+    expect(find.text('No matches'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(query, findsNothing);
+    await _disposeWorkspace(tester, repository);
+  });
+
   testWidgets('new notebooks open for drawing and Markdown opens for typing', (
     tester,
   ) async {

@@ -839,6 +839,12 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
         await saveAll();
       },
       AppShortcut.searchLibrary
+          when tab?.note.isMarkdown == true &&
+              !tab!.note.isTodoList &&
+              _shortcuts[AppShortcut.searchLibrary]?.keys ==
+                  AppShortcut.searchLibrary.defaultBinding.keys =>
+        tab.controller.commandFor?.call(AppShortcut.searchLibrary),
+      AppShortcut.searchLibrary
           when tab?.note.isPdf == true &&
               _shortcuts[AppShortcut.searchLibrary]?.keys ==
                   AppShortcut.searchLibrary.defaultBinding.keys &&

@@ -88,6 +88,19 @@ List<_PreviewBlock> _parsePreview(String source) {
   ];
 }
 
+List<int> _matchingBlocks((String, List<_PreviewBlock>) search) {
+  final (query, blocks) = search;
+  final pattern = RegExp(
+    RegExp.escape(query),
+    caseSensitive: false,
+    unicode: true,
+  );
+  return [
+    for (var index = 0; index < blocks.length; index++)
+      if (pattern.hasMatch(blocks[index].node.textContent)) index,
+  ];
+}
+
 Future<List<_PreviewBlock>> _parseOffThread(String source) =>
     compute(_parsePreview, source, debugLabel: 'noter:markdown-preview');
 
@@ -119,6 +132,7 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
   final _anchors = <String, GlobalKey>{};
   final _sourceLineKey = GlobalKey();
   String? _sourceLineBlock;
+  String? _highlightedBlock;
   final _widgets = <String, Widget>{};
   List<_PreviewBlock>? _blocks;
   SliverChildBuilderDelegate? _delegate;
@@ -246,12 +260,18 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
         while (_widgets.length > 256) {
           _widgets.remove(_widgets.keys.first);
         }
+        final content = block.key == _highlightedBlock
+            ? ColoredBox(
+                color: Theme.of(context).colorScheme.tertiaryContainer,
+                child: child,
+              )
+            : child;
         return block.key == _sourceLineBlock
             ? KeyedSubtree(
                 key: ValueKey(block.key),
-                child: KeyedSubtree(key: _sourceLineKey, child: child),
+                child: KeyedSubtree(key: _sourceLineKey, child: content),
               )
-            : child;
+            : content;
       },
       childCount: blocks.length,
       addAutomaticKeepAlives: false,
@@ -266,6 +286,31 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
     final key = _anchors[slug];
     if (key == null) return false;
     return _scrollToTarget(key);
+  }
+
+  Future<List<int>> findText(String query) async {
+    await ready;
+    final blocks = _blocks;
+    if (!mounted || blocks == null) return [];
+    final search = (query, blocks);
+    return widget.document.source.length < 16384
+        ? _matchingBlocks(search)
+        : compute(_matchingBlocks, search, debugLabel: 'noter:find-preview');
+  }
+
+  Future<void> revealSearchMatch(int index) async {
+    final blocks = _blocks;
+    if (blocks == null || index < 0 || index >= blocks.length) return;
+    await _revealBlock(blocks[index], highlight: true);
+  }
+
+  void clearSearchHighlight() {
+    if (_highlightedBlock == null) return;
+    _navigation++;
+    setState(() {
+      _highlightedBlock = null;
+      _makeDelegate();
+    });
   }
 
   Future<bool> scrollToSourceLine(int line) async {
@@ -307,11 +352,21 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
           .firstOrNull;
     }
     if (target == null) return false;
+    return _revealBlock(target);
+  }
+
+  Future<bool> _revealBlock(
+    _PreviewBlock block, {
+    bool highlight = false,
+  }) async {
+    final navigation = ++_navigation;
     setState(() {
-      _sourceLineBlock = target!.key;
+      _sourceLineBlock = block.key;
+      _highlightedBlock = highlight ? block.key : null;
       _makeDelegate();
     });
     await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || navigation != _navigation) return false;
     return _scrollToTarget(_sourceLineKey);
   }
 
