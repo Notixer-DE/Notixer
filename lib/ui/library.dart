@@ -465,47 +465,53 @@ class _LibraryPageState extends State<LibraryPage> {
     }
   }
 
-  Future<void> _addMedia({String? recoverPath}) => _perform(() async {
-    final media = recoverPath == null
-        ? await acquireMedia(context)
-        : await MediaGateway.consumeCapture(recoverPath);
-    if (media == null || !mounted) return;
-    final now = DateTime.now();
-    final Notebook note;
-    final recoverable = media.temporaryPath;
-    try {
-      note = await widget.repository.save(
-        Notebook(
-          id: LocalNotebookRepository.newId(),
-          title: p.basenameWithoutExtension(media.name),
-          created: now,
-          modified: now,
-          paper: 'media:${media.format.extension}',
-          folderId: _folderFilter?.isNotEmpty == true ? _folderFilter : null,
-          tags: _tagFilter == null ? const [] : [_tagFilter!],
-        ),
-        media.bytes,
-      );
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Media could not be saved: $error'),
-            action: recoverable != null
-                ? SnackBarAction(
-                    label: 'Retry',
-                    onPressed: () => _addMedia(recoverPath: recoverable),
-                  )
-                : null,
-          ),
-        );
-      }
-      return;
-    }
-    await media.release();
-    await _refresh();
-    if (mounted) await _open(note);
-  });
+  NotebookPlacement get _placement => NotebookPlacement(
+    overrideFolder: _folderFilter != null,
+    folder: widget.repository.catalog.folders
+        .where((folder) => folder.id == _folderFilter)
+        .firstOrNull,
+    tag: _tagFilter,
+  );
+
+  Future<void> _addMedia({String? recoverPath, String? title}) =>
+      _perform(() async {
+        final placement = _placement;
+        final media = recoverPath == null
+            ? await acquireMedia(context)
+            : await MediaGateway.consumeCapture(recoverPath);
+        if (media == null || !mounted) return;
+        final Notebook note;
+        final recoverable = media.temporaryPath;
+        try {
+          note = await widget.repository.create(
+            title?.isNotEmpty == true
+                ? title!
+                : p.basenameWithoutExtension(media.name),
+            media.bytes,
+            paper: 'media:${media.format.extension}',
+            placement: placement,
+          );
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Media could not be saved: $error'),
+                action: recoverable != null
+                    ? SnackBarAction(
+                        label: 'Retry',
+                        onPressed: () =>
+                            _addMedia(recoverPath: recoverable, title: title),
+                      )
+                    : null,
+              ),
+            );
+          }
+          return;
+        }
+        await media.release();
+        await _refresh();
+        if (mounted) await _open(note);
+      });
 
   Future<void> _open(Notebook note, {bool newlyCreated = false}) async {
     if (widget.onOpenNotebook != null) {
@@ -590,52 +596,57 @@ class _LibraryPageState extends State<LibraryPage> {
   });
 
   Future<void> _create() async {
-    final choice = await showDialog<(String, String, NoteTemplate?, int)>(
+    final choice = await showDialog<_NewFileChoice>(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
           : const AnimationStyle(duration: Duration(milliseconds: 120)),
-      builder: (_) => _NewNoteDialog(templates: widget.repository.templates),
+      builder: (_) => _NewNoteDialog(repository: widget.repository),
     );
     if (choice == null || !mounted) return;
-    if (choice.$2 == 'media') {
-      await _addMedia();
+    if (choice.paper == 'media') {
+      await _addMedia(title: choice.title);
       return;
     }
+    final placement = _placement;
     await _perform(() async {
-      final template = choice.$3 == null
+      final repository = widget.repository;
+      final template = choice.pdfTemplate == null
           ? null
-          : await widget.repository.templates.instantiateEditable(
-              choice.$3!.id,
+          : await repository.templates.instantiateEditable(
+              choice.pdfTemplate!.id,
             );
-      var note = switch (choice.$2) {
-        'markdown' when template == null => await MarkdownLibrary(
-          widget.repository,
-        ).create(choice.$1),
-        'todo' when template == null => await createTodoList(
-          widget.repository,
-          choice.$1,
+      final note = switch (choice.paper) {
+        'markdown' => await repository.create(
+          choice.title,
+          MarkdownDocument(
+            choice.markdownTemplate?.render(DateTime.now(), choice.title) ?? '',
+          ).encode(),
+          paper: 'markdown',
+          placement: placement,
         ),
-        _ => await widget.repository.create(
-          choice.$1,
-          template?.bytes ?? await createPaper(choice.$2, lineColor: choice.$4),
-          paper: choice.$3 == null ? choice.$2 : 'pdf',
-          lineColor: choice.$4,
+        'todo' => await createTodoList(
+          repository,
+          choice.title,
+          placement: placement,
+        ),
+        _ => await repository.create(
+          choice.title,
+          template?.bytes ??
+              await createPaper(choice.paper, lineColor: choice.lineColor),
+          paper: template == null ? choice.paper : 'pdf',
+          lineColor: choice.lineColor,
+          placement: placement,
+          ink: template?.ink.strokes.isNotEmpty == true ? template!.ink : null,
         ),
       };
-      if (template != null && template.ink.strokes.isNotEmpty) {
-        note = await widget.repository.saveWithInk(
-          note,
-          template.bytes,
-          template.ink,
-        );
-      }
       await _refresh();
       await _open(note, newlyCreated: true);
     });
   }
 
   Future<void> _import({VoidCallback? onImported}) => _perform(() async {
+    final placement = _placement;
     final file = await FileGateway().pick();
     if (file == null) return;
     if (await file.length() > 256 * 1024 * 1024) {
@@ -643,30 +654,27 @@ class _LibraryPageState extends State<LibraryPage> {
     }
     final bytes = await file.readAsBytes();
     final extension = p.extension(file.name).toLowerCase();
-    if (extension == '.zip') {
-      final imported = await MarkdownLibrary(
-        widget.repository,
-      ).importBundle(bytes);
-      await _refresh();
-      onImported?.call();
-      await _open(imported.first);
-      return;
-    }
+    final repository = widget.repository;
+    final markdown = MarkdownLibrary(repository);
     final mediaFormat = MediaFormat.of(extension);
-    final note = mediaFormat != null
-        ? await widget.repository.create(
-            p.basenameWithoutExtension(file.name),
-            bytes,
-            paper: 'media:${mediaFormat.extension}',
-          )
-        : extension == '.md'
-        ? await MarkdownLibrary(widget.repository).importText(file.name, bytes)
-        : extension == '.noter'
-        ? await widget.repository.importArchive(bytes)
-        : await widget.repository.create(
-            p.basenameWithoutExtension(file.name),
-            bytes,
-          );
+    final note = switch (extension) {
+      '.zip' => (await markdown.importBundle(
+        bytes,
+        placement: placement,
+      )).first,
+      '.md' || '.markdown' || '.txt' => await markdown.importText(
+        file.name,
+        bytes,
+        placement: placement,
+      ),
+      '.noter' => await repository.importArchive(bytes, placement: placement),
+      _ => await repository.create(
+        p.basenameWithoutExtension(file.name),
+        bytes,
+        paper: mediaFormat == null ? 'pdf' : 'media:${mediaFormat.extension}',
+        placement: placement,
+      ),
+    };
     await _refresh();
     onImported?.call();
     await _open(note);
@@ -2109,154 +2117,252 @@ class _FileGridDelegate extends SliverGridDelegate {
       phone != oldDelegate.phone || textSize != oldDelegate.textSize;
 }
 
+typedef _NewFileChoice = ({
+  String title,
+  String paper,
+  NoteTemplate? pdfTemplate,
+  MarkdownTemplate? markdownTemplate,
+  int lineColor,
+});
+
 class _NewNoteDialog extends StatefulWidget {
-  const _NewNoteDialog({required this.templates});
-  final TemplateRepository templates;
+  const _NewNoteDialog({required this.repository});
+  final LocalNotebookRepository repository;
   @override
   State<_NewNoteDialog> createState() => _NewNoteDialogState();
 }
 
 class _NewNoteDialogState extends State<_NewNoteDialog> {
-  final _title = TextEditingController(text: 'Untitled');
-  String _paper = 'blank';
-  final _lineColor = TextEditingController(text: 'DCE4EC');
-  int? get _parsedLineColor =>
-      RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(_lineColor.text.trim())
-      ? int.parse(_lineColor.text.trim().replaceFirst('#', ''), radix: 16)
-      : null;
-  int? get _chosenLineColor =>
-      _template == null && (_paper == 'lined' || _paper == 'grid')
-      ? _parsedLineColor
-      : 0xDCE4EC;
-  NoteTemplate? _template;
-  @override
-  void dispose() {
-    _title.dispose();
-    _lineColor.dispose();
-    super.dispose();
+  static const _lineColors = {
+    0xDCE4EC: 'Light gray',
+    0x77889F: 'Slate',
+    0xA5C6EB: 'Blue',
+    0xA7CDAC: 'Green',
+    0xE6B5B5: 'Rose',
+  };
+  final _title = TextEditingController();
+  final _hexColor = TextEditingController(text: 'DCE4EC');
+  String _type = 'notebook', _paper = 'blank';
+  int _lineColor = 0xDCE4EC;
+  bool _customColor = false, _choosingTemplate = false;
+  NoteTemplate? _pdfTemplate;
+  MarkdownTemplate? _markdownTemplate;
+  bool get _showColor =>
+      _type == 'notebook' && _pdfTemplate == null && _paper != 'blank';
+  int? get _customValue {
+    final hex = _hexColor.text.trim().replaceFirst('#', '');
+    return RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(hex)
+        ? int.parse(hex, radix: 16)
+        : null;
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: const Text('New file'),
-    content: SizedBox(
-      width: 360,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _title,
-            // Keep the software keyboard from resizing the incoming dialog.
-            autofocus: switch (Theme.of(context).platform) {
-              TargetPlatform.android || TargetPlatform.iOS => false,
-              _ => true,
-            },
-            maxLength: 120,
-            decoration: const InputDecoration(labelText: 'Title'),
-          ),
-          const SizedBox(height: 16),
-          if (_template == null)
+  void dispose() {
+    _title.dispose();
+    _hexColor.dispose();
+    super.dispose();
+  }
+
+  void _submit({bool media = false}) {
+    if (!media && _showColor && _customColor && _customValue == null) return;
+    final title = _title.text.trim();
+    Navigator.pop(context, (
+      title: title.isEmpty && !media ? 'Untitled' : title,
+      paper: media ? 'media' : (_type == 'notebook' ? _paper : _type),
+      pdfTemplate: _type == 'notebook' ? _pdfTemplate : null,
+      markdownTemplate: _type == 'markdown' ? _markdownTemplate : null,
+      lineColor: _showColor
+          ? (_customColor ? _customValue ?? _lineColor : _lineColor)
+          : 0xDCE4EC,
+    ));
+  }
+
+  Future<void> _chooseTemplate() async {
+    final type = _type;
+    setState(() => _choosingTemplate = true);
+    try {
+      if (type == 'notebook') {
+        final chosen = await pickTemplate(context, widget.repository.templates);
+        if (mounted && _type == type && chosen != null) {
+          setState(() => _pdfTemplate = chosen);
+        }
+        return;
+      }
+      final store = KnowledgeStore(widget.repository);
+      await store.load();
+      if (!mounted || _type != type) return;
+      final chosen = await showDialog<MarkdownTemplate>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Choose Markdown template'),
+          children: [
+            for (final template in store.templates)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, template),
+                child: Text(template.name),
+              ),
+            if (store.templates.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Create templates in More → Templates.'),
+              ),
+          ],
+        ),
+      );
+      if (mounted && _type == type && chosen != null) {
+        setState(() => _markdownTemplate = chosen);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not load templates: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _choosingTemplate = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final templateName = switch (_type) {
+      'notebook' when _pdfTemplate != null =>
+        '${_pdfTemplate!.name} · ${_pdfTemplate!.pageCount} Pages',
+      'markdown' => _markdownTemplate?.name,
+      _ => null,
+    };
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('New file'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _title,
+              autofocus: switch (Theme.of(context).platform) {
+                TargetPlatform.android || TargetPlatform.iOS => false,
+                _ => true,
+              },
+              maxLength: 120,
+              decoration: const InputDecoration(
+                labelText: 'Title',
+                hintText: 'Untitled',
+              ),
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 12),
             DropdownButtonFormField<String>(
-              initialValue: _paper,
+              key: const ValueKey('new-file-type'),
+              initialValue: _type,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: 'File type / paper'),
+              decoration: const InputDecoration(labelText: 'File type'),
               items: const [
+                DropdownMenuItem(value: 'notebook', child: Text('Notebook')),
                 DropdownMenuItem(value: 'markdown', child: Text('Markdown')),
                 DropdownMenuItem(value: 'todo', child: Text('To-do list')),
-                DropdownMenuItem(value: 'blank', child: Text('Blank')),
-                DropdownMenuItem(value: 'lined', child: Text('Ruled')),
-                DropdownMenuItem(value: 'grid', child: Text('Grid')),
               ],
-              onChanged: (value) => setState(() => _paper = value!),
+              onChanged: (value) => setState(() => _type = value!),
             ),
-          if (_template == null && (_paper == 'lined' || _paper == 'grid'))
-            TextField(
-              controller: _lineColor,
-              decoration: InputDecoration(
-                labelText: 'Line color',
-                hintText: 'DCE4EC',
-                prefixIcon: PopupMenuButton<int>(
-                  tooltip: 'Choose line color',
-                  icon: Icon(
-                    Icons.square_rounded,
-                    color: Color(0xFF000000 | (_parsedLineColor ?? 0xDCE4EC)),
-                  ),
-                  onSelected: (value) => setState(() {
-                    _lineColor.text = value
-                        .toRadixString(16)
-                        .padLeft(6, '0')
-                        .toUpperCase();
-                  }),
-                  itemBuilder: (_) => [
-                    for (final (color, name) in const [
-                      (0xDCE4EC, 'Light gray'),
-                      (0x77889F, 'Slate'),
-                      (0xA5C6EB, 'Blue'),
-                      (0xA7CDAC, 'Green'),
-                      (0xE6B5B5, 'Rose'),
-                    ])
-                      PopupMenuItem(
-                        value: color,
-                        child: ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                            Icons.square_rounded,
-                            color: Color(0xFF000000 | color),
-                          ),
-                          title: Text(name),
-                        ),
-                      ),
-                  ],
-                ),
-                errorText: _parsedLineColor == null
-                    ? 'Enter six hexadecimal digits'
-                    : null,
+            if (_type == 'notebook' && _pdfTemplate == null) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('new-file-paper'),
+                initialValue: _paper,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Paper'),
+                items: const [
+                  DropdownMenuItem(value: 'blank', child: Text('Blank')),
+                  DropdownMenuItem(value: 'lined', child: Text('Ruled')),
+                  DropdownMenuItem(value: 'grid', child: Text('Grid')),
+                ],
+                onChanged: (value) => setState(() => _paper = value!),
               ),
-              onChanged: (_) => setState(() {}),
+            ],
+            if (_showColor) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int>(
+                initialValue: _customColor ? -1 : _lineColor,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Line color'),
+                items: [
+                  for (final entry in _lineColors.entries)
+                    DropdownMenuItem(
+                      value: entry.key,
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.square_rounded,
+                            color: Color(0xFF000000 | entry.key),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(entry.value),
+                        ],
+                      ),
+                    ),
+                  const DropdownMenuItem(value: -1, child: Text('Custom')),
+                ],
+                onChanged: (value) => setState(() {
+                  _customColor = value == -1;
+                  if (!_customColor) _lineColor = value!;
+                }),
+              ),
+              if (_customColor)
+                TextField(
+                  controller: _hexColor,
+                  decoration: InputDecoration(
+                    labelText: 'Custom line color',
+                    errorText: _customValue == null
+                        ? 'Enter six hexadecimal digits'
+                        : null,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+            ],
+            if (templateName != null) ...[
+              const SizedBox(height: 12),
+              Text(templateName),
+              TextButton(
+                onPressed: () => setState(() {
+                  if (_type == 'notebook') {
+                    _pdfTemplate = null;
+                  } else {
+                    _markdownTemplate = null;
+                  }
+                }),
+                child: const Text('Remove template'),
+              ),
+            ],
+            if (_type != 'todo')
+              TextButton.icon(
+                onPressed: _choosingTemplate ? null : _chooseTemplate,
+                icon: const Icon(Icons.dashboard_customize_outlined),
+                label: const Text('Choose template'),
+              ),
+            TextButton.icon(
+              onPressed: () => _submit(media: true),
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              label: const Text('Add media'),
             ),
-          if (_template != null)
-            Text('${_template!.name} · ${_template!.pageCount} Pages'),
-          TextButton.icon(
-            onPressed: () async {
-              final entry = await pickTemplate(context, widget.templates);
-              if (mounted && entry != null) setState(() => _template = entry);
-            },
-            icon: const Icon(Icons.dashboard_customize_outlined),
-            label: const Text('Choose template'),
-          ),
-          TextButton.icon(
-            onPressed: () =>
-                Navigator.pop(context, ('', 'media', null, 0xDCE4EC)),
-            icon: const Icon(Icons.add_photo_alternate_outlined),
-            label: const Text('Add media'),
-          ),
-          if (_template != null)
-            TextButton(
-              onPressed: () => setState(() => _template = null),
-              child: const Text('Use standard paper'),
-            ),
-        ],
+          ],
+        ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: _chosenLineColor == null
-            ? null
-            : () => Navigator.pop(context, (
-                _title.text.trim().isEmpty ? 'Untitled' : _title.text.trim(),
-                _paper,
-                _template,
-                _chosenLineColor!,
-              )),
-        child: const Text('Create'),
-      ),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _showColor && _customColor && _customValue == null
+              ? null
+              : _submit,
+          child: const Text('Create'),
+        ),
+      ],
+    );
+  }
 }
 
 class _TitleDialog extends StatefulWidget {

@@ -69,7 +69,7 @@ void main() {
         title,
       );
       if (markdown) {
-        await tester.tap(find.text('Blank'));
+        await tester.tap(find.byKey(const ValueKey('new-file-type')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Markdown').last);
         await tester.pumpAndSettle();

@@ -135,6 +135,8 @@ class FileGateway {
           'pdf',
           'noter',
           'md',
+          'markdown',
+          'txt',
           'zip',
           ...MediaFormat.formats.map((f) => f.extension),
         ],

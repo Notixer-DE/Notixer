@@ -41,6 +41,50 @@ void main() {
     await reopened.delete(note.id);
     expect((await reopened.list()).single.id, imported.id);
   });
+  test(
+    'archive import applies the active folder and keeps existing tags',
+    () async {
+      final original = await repository.catalog.ensureFolder('Original folder');
+      final pdf = await createPaper('blank');
+      final note = await repository.create(
+        'Portable note',
+        pdf,
+        placement: NotebookPlacement(
+          overrideFolder: true,
+          folder: original,
+          tag: 'Existing',
+        ),
+      );
+      final archive = await repository.exportArchive(note);
+      final destination = LocalNotebookRepository(
+        Directory('${directory.path}/imported'),
+      );
+      final active = await destination.catalog.ensureFolder('Selected folder');
+      final imported = await destination.importArchive(
+        archive,
+        placement: NotebookPlacement(
+          overrideFolder: true,
+          folder: active,
+          tag: 'Active',
+        ),
+      );
+      expect(imported.folderId, active.id);
+      expect(imported.tags, ['Existing', 'Active']);
+      expect(destination.catalog.folders.single.id, active.id);
+      expect(await destination.load(imported.id), pdf);
+      final unfiled = await destination.importArchive(
+        archive,
+        placement: const NotebookPlacement(
+          overrideFolder: true,
+          tag: 'existing',
+        ),
+      );
+      expect(unfiled.folderId, isNull);
+      expect(unfiled.folderName, isNull);
+      expect(unfiled.tags, ['Existing']);
+    },
+  );
+
   test('concurrent saves are serialized and use byte snapshots', () async {
     final first = await createPaper('blank');
     final second = await createPaper('lined', pages: 2);

@@ -231,6 +231,32 @@ typedef NotebookSearchEntry = ({Notebook note, int? checksum});
 
 const knowledgeIndexFolderName = '.knowledge-index';
 
+class NotebookPlacement {
+  const NotebookPlacement({this.overrideFolder = false, this.folder, this.tag});
+
+  final bool overrideFolder;
+  final NoteFolder? folder;
+  final String? tag;
+
+  Notebook apply(Notebook note) {
+    if (!overrideFolder && tag == null) return note;
+    final label = tag;
+    final tags =
+        label != null &&
+            !note.tags.any(
+              (value) => value.toLowerCase() == label.toLowerCase(),
+            )
+        ? [...note.tags, label]
+        : note.tags;
+    return note.copy(
+      folderId: overrideFolder ? folder?.id : null,
+      folderName: overrideFolder ? folder?.name : null,
+      clearFolder: overrideFolder && folder == null,
+      tags: tags,
+    );
+  }
+}
+
 abstract class NotebookRepository {
   LibraryCatalog get catalog;
   TemplateRepository get templates;
@@ -617,6 +643,8 @@ class LocalNotebookRepository
     Uint8List pdf, {
     String paper = 'pdf',
     int lineColor = 0xDCE4EC,
+    NotebookPlacement placement = const NotebookPlacement(),
+    InkDocument? ink,
   }) async {
     if (paper == 'markdown') {
       MarkdownDocument.decode(pdf);
@@ -627,7 +655,7 @@ class LocalNotebookRepository
       await _validatePdfOffThread(pdf);
     }
     final now = DateTime.now();
-    return save(
+    final note = placement.apply(
       Notebook(
         id: newId(),
         title: title.trim().isEmpty ? 'New note' : title.trim(),
@@ -636,8 +664,8 @@ class LocalNotebookRepository
         paper: paper,
         lineColor: lineColor,
       ),
-      pdf,
     );
+    return ink == null ? save(note, pdf) : saveWithInk(note, pdf, ink);
   }
 
   @override
@@ -791,11 +819,14 @@ class LocalNotebookRepository
   });
 
   @override
-  Future<Notebook> importArchive(Uint8List bytes) async {
+  Future<Notebook> importArchive(
+    Uint8List bytes, {
+    NotebookPlacement placement = const NotebookPlacement(),
+  }) async {
     final (note, pdf, ink) = await decodeInkValidated(bytes);
     // Import is a copy, never overwrite a possibly newer local document.
     await catalog.load();
-    final folder = note.folderName == null
+    final folder = placement.overrideFolder || note.folderName == null
         ? null
         : await catalog.ensureFolder(note.folderName!);
     final now = DateTime.now();
@@ -819,7 +850,8 @@ class LocalNotebookRepository
               ),
             ),
     );
-    return ink == null ? save(imported, pdf) : saveWithInk(imported, pdf, ink);
+    final placed = placement.apply(imported);
+    return ink == null ? save(placed, pdf) : saveWithInk(placed, pdf, ink);
   }
 }
 

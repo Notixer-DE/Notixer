@@ -786,7 +786,7 @@ void main() {
     await tester.pump();
     expect(tester.testTextInput.isVisible, isTrue);
     await tester.enterText(title, 'Errands');
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byKey(const ValueKey('new-file-type')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('To-do list').last);
     await tester.pumpAndSettle();
