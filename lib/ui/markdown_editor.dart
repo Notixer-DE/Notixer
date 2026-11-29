@@ -1366,12 +1366,10 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     }
   }
 
-  Future<void> _image() => _attachMedia(imagesOnly: true);
-  Future<void> _attachMedia({bool imagesOnly = false}) => _run(() async {
+  Future<void> _attachMedia() => _run(() async {
     if (!await _saveDocument() || !mounted) return;
     final media = await acquireMedia(
       context,
-      imagesOnly: imagesOnly,
       limit: MarkdownDocument.maxAssetBytes,
     );
     if (media == null) return;
@@ -1538,8 +1536,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
             () => _insert('\n> ', '\n', 'Quote'),
           ),
           tool('Insert link', Icons.link, _linkDialog),
-          tool('Insert image', Icons.image_outlined, _image),
-          tool('Attach media', Icons.attach_file, () => _attachMedia()),
+          tool('Add attachment', Icons.attach_file, _attachMedia),
           tool('Code', Icons.code, () => _insert('`', '`')),
           tool(
             'Code block',

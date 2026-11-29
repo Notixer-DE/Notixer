@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/library_backup.dart';
@@ -10,7 +12,10 @@ import 'package:noter/data/media.dart';
 import 'package:noter/data/media_gateway.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/sync/notebook_sync.dart';
+import 'package:noter/ui/document_workspace.dart';
+import 'package:noter/ui/media_page.dart';
 import 'sync_scenarios.dart';
+import 'widget_test.dart' show settleFileIo;
 
 final samplePng = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
@@ -39,6 +44,54 @@ void main() {
     await a.flush();
     await b.flush();
     await root.delete(recursive: true);
+  });
+
+  testWidgets('media tabs rename the file and move it to recoverable trash', (
+    tester,
+  ) async {
+    final note = (await tester.runAsync(
+      () => a.create('Original diagram', samplePng, paper: 'media:png'),
+    ))!;
+    final workspace = GlobalKey<DocumentWorkspaceState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DocumentWorkspace(key: workspace, repository: a),
+      ),
+    );
+    final media = find.byType(MediaPage);
+    unawaited(workspace.currentState!.openNotebook(note));
+    await settleFileIo(tester, () => media.evaluate().isNotEmpty);
+
+    await tester.tap(
+      find.descendant(of: media, matching: find.byTooltip('File menu')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.enterText(find.byType(TextFormField), 'Renamed diagram');
+    await tester.tap(find.text('Save'));
+    await settleFileIo(
+      tester,
+      () =>
+          find.byType(AlertDialog).evaluate().isEmpty &&
+          find.text('Renamed diagram').evaluate().isNotEmpty,
+    );
+    expect((await tester.runAsync(a.list))!.single.title, 'Renamed diagram');
+
+    await tester.tap(
+      find.descendant(of: media, matching: find.byTooltip('File menu')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to Trash'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.widgetWithText(FilledButton, 'Move to Trash'));
+    await settleFileIo(tester, () => media.evaluate().isEmpty);
+    expect(workspace.currentState!.openNotebookIds, isEmpty);
+    expect(
+      (await tester.runAsync(a.recovery))!.single.note.title,
+      'Renamed diagram',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
   });
   test(
     'media survives folders, archive, backup, sync, deletion and restore',

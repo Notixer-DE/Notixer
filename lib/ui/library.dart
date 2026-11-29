@@ -1243,14 +1243,21 @@ class _LibraryPageState extends State<LibraryPage> {
         final wide =
             constraints.maxWidth >= 760 && constraints.maxHeight >= 440;
         final phone = NoterTheme.mobileLayout(constraints.maxWidth);
-        _canPreview =
-            constraints.maxWidth >= 1000 && constraints.maxHeight >= 480;
+        const foldersWidth = 220.0, previewWidth = 262.0;
+        final showFolders = wide && _showNavigation;
+        final filesWidth =
+            constraints.maxWidth -
+            (showFolders ? foldersWidth : 0) -
+            previewWidth;
+        _canPreview = wide && filesWidth >= 660 && constraints.maxHeight >= 480;
         final preview = _canPreview && !_selecting
             ? visible.where((note) => note.id == _previewId).firstOrNull
             : null;
         return Scaffold(
           key: _scaffold,
-          drawer: wide ? null : Drawer(child: SafeArea(child: _navigation())),
+          drawer: wide
+              ? null
+              : Drawer(child: SafeArea(child: _navigation(showDivider: false))),
           appBar: AppBar(
             leadingWidth: DocumentTabsChrome.leadingWidth(context),
             leading: DocumentNavigation(
@@ -1343,8 +1350,8 @@ class _LibraryPageState extends State<LibraryPage> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (wide && _showNavigation)
-                  SizedBox(width: 220, child: _navigation()),
+                if (showFolders)
+                  SizedBox(width: foldersWidth, child: _navigation()),
                 Expanded(
                   child: Align(
                     alignment: Alignment.topCenter,
@@ -1588,8 +1595,9 @@ class _LibraryPageState extends State<LibraryPage> {
                 ),
                 if (preview != null)
                   WorkspaceSidebar(
+                    trailing: true,
                     child: SizedBox(
-                      width: 262,
+                      width: previewWidth,
                       child: ListView(
                         padding: const EdgeInsets.all(12),
                         children: [
@@ -1792,7 +1800,8 @@ class _LibraryPageState extends State<LibraryPage> {
     ],
   );
 
-  Widget _navigation() => LibraryNavigation(
+  Widget _navigation({bool showDivider = true}) => LibraryNavigation(
+    showDivider: showDivider,
     notes: _settingsSync ? _notes : _notes.where(_sync.includesNote).toList(),
     folders: widget.repository.catalog.folders,
     folder: _folderFilter,
@@ -2019,13 +2028,11 @@ class _LibraryPageState extends State<LibraryPage> {
                 Positioned(
                   top: 4,
                   right: 4,
-                  child: _selecting
-                      ? Material(
-                          color: NoterTheme.background,
-                          borderRadius: BorderRadius.circular(6),
-                          child: _noteControl(note),
-                        )
-                      : _noteControl(note),
+                  child: Material(
+                    color: NoterTheme.background,
+                    shape: const StadiumBorder(),
+                    child: _noteControl(note),
+                  ),
                 ),
               ],
             ),

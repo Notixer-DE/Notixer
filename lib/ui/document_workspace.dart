@@ -1042,6 +1042,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                                           repository: widget.repository,
                                           tabController: _tabs[i].controller,
                                           onLibrary: showLibrary,
+                                          onDeleted: (note) async {
+                                            await closeNotebook(note.id);
+                                          },
                                         )
                                       : _tabs[i].note.isTodoList
                                       ? TodoListPage(

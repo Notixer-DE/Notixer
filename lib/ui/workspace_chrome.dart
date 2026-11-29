@@ -45,13 +45,23 @@ class WorkspaceToolbar extends StatelessWidget {
 }
 
 class WorkspaceSidebar extends StatelessWidget {
-  const WorkspaceSidebar({super.key, required this.child});
+  const WorkspaceSidebar({
+    super.key,
+    required this.child,
+    this.trailing = false,
+    this.showDivider = true,
+  });
   final Widget child;
+  final bool trailing, showDivider;
   @override
   Widget build(BuildContext context) => Container(
-    decoration: const BoxDecoration(
+    decoration: BoxDecoration(
       color: Colors.white,
-      border: Border(right: BorderSide(color: NoterTheme.border)),
+      border: !showDivider
+          ? null
+          : trailing
+          ? const BorderDirectional(start: BorderSide(color: NoterTheme.border))
+          : const BorderDirectional(end: BorderSide(color: NoterTheme.border)),
     ),
     child: child,
   );
