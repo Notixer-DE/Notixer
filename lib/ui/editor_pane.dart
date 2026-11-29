@@ -188,6 +188,7 @@ class EditorPaneState extends State<EditorPane> {
   bool get lassoActive => _mode == _Mode.lasso;
   bool get tapeActive => _mode == _Mode.tape;
   bool get learningActive => _learning;
+  bool get allowsStylusEraser => !widget.readOnlyMode && !_learning;
   bool singlePage = false;
   final _maskedPointers = <int>{};
   final _touches = <int>{};
@@ -1616,8 +1617,8 @@ class EditorPaneState extends State<EditorPane> {
     }
     if (event is! PointerDownEvent ||
         _inkPointer != null ||
-        ((_mode != _Mode.normal || _learning) &&
-            editing.tool != PdfEditTool.eraser) ||
+        !allowsStylusEraser ||
+        (_mode != _Mode.normal && editing.tool != PdfEditTool.eraser) ||
         !_within(_pdfKey, event.position)) {
       return null;
     }
