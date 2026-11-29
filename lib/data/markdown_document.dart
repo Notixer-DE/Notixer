@@ -32,6 +32,7 @@ class MarkdownDocument {
 
   static bool safePath(String name) =>
       name.isNotEmpty &&
+      name != '.' &&
       name.length <= 1024 &&
       name.split('/').every((part) => part.length <= 255) &&
       !name.contains(r'\') &&
@@ -281,7 +282,10 @@ String? resolveMarkdownPath(String from, String href) {
 String? markdownAssetPath(Uri uri) {
   if (uri.hasScheme || uri.hasAuthority || uri.hasQuery) return null;
   try {
-    final path = Uri.decodeComponent(uri.path);
+    var path = Uri.decodeComponent(uri.path);
+    while (path.startsWith('./')) {
+      path = path.substring(2);
+    }
     return MarkdownDocument.safePath(path) ? path : null;
   } on FormatException {
     return null;

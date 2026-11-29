@@ -79,6 +79,26 @@ void main() {
   tearDown(() => root.delete(recursive: true));
 
   test(
+    'queued template reads finish before deleting the same template',
+    () async {
+      final entry = await repository.templates.save(
+        'Preview',
+        await createPaper('blank'),
+      );
+      final preview = repository.templates.preview(entry.id);
+      final copy = repository.templates.instantiateEditable(entry.id);
+      final deletion = repository.templates.delete(entry.id);
+      expect(await preview, isNotEmpty);
+      expect((await copy).bytes, isNotEmpty);
+      await deletion;
+      expect(
+        (await repository.templates.list()).any((note) => note.id == entry.id),
+        isFalse,
+      );
+    },
+  );
+
+  test(
     'page and notebook templates persist offline and retain page order, geometry and contents',
     () async {
       final bytes = await templateFixture();

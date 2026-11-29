@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:convert';
 
 import 'knowledge.dart';
 import 'notebook.dart';
@@ -64,12 +65,28 @@ class FileGateway {
   static const _channel = MethodChannel('de.noter/files');
 
   static String exportName(String title, String extension) {
-    final safeTitle = title
-        .replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1F]'), '_')
-        .trim();
     final suffix = '.$extension';
-    if (safeTitle.toLowerCase().endsWith(suffix)) return safeTitle;
-    return '${safeTitle.isEmpty ? 'Notixer' : safeTitle}$suffix';
+    var stem = title.replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1F]'), '_').trim();
+    if (stem.toLowerCase().endsWith(suffix.toLowerCase())) {
+      stem = stem.substring(0, stem.length - suffix.length);
+    }
+    stem = stem.replaceAll(RegExp(r'^[ .]+|[ .]+$'), '');
+    if (stem.isEmpty) stem = 'Notixer';
+    if (RegExp(
+      r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$',
+      caseSensitive: false,
+    ).hasMatch(stem.split('.').first.trimRight())) {
+      stem = '_$stem';
+    }
+    final name = StringBuffer();
+    var remaining = 255 - utf8.encode(suffix).length;
+    for (final rune in stem.runes) {
+      final character = String.fromCharCode(rune);
+      remaining -= utf8.encode(character).length;
+      if (remaining < 0) break;
+      name.write(character);
+    }
+    return '${name.toString().replaceFirst(RegExp(r'[ .]+$'), '')}$suffix';
   }
 
   Future<bool> save(String name, Uint8List bytes, String mime) async {

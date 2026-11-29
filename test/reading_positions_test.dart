@@ -29,6 +29,28 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('a queued save applies on top of reloaded reading positions', () async {
+    final positions = ReadingPositions(file);
+    await positions.save({'old': 3});
+    await file.writeAsString(
+      jsonEncode({
+        'version': 1,
+        'pages': {'remote': 4},
+        'markdown': {'remote': 32},
+      }),
+    );
+    final reload = positions.reload();
+    final save = positions.saveMarkdown('local', 18);
+    await Future.wait([reload, save]);
+    expect(positions.pageFor('old', 10), 0);
+    expect(positions.pageFor('remote', 10), 4);
+    expect(positions.markdownOffset('remote'), 32);
+    expect(positions.markdownOffset('local'), 18);
+    final reopened = ReadingPositions(file);
+    await reopened.load();
+    expect(reopened.toJson(), positions.toJson());
+  });
+
   test(
     'positions survive restart, preserve other documents and clamp',
     () async {

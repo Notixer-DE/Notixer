@@ -74,7 +74,15 @@ class MarkdownLibrary {
     }
     final source = utf8.decode(bytes);
     final id = LocalNotebookRepository.newId();
-    final path = '$id/${p.basename(filename)}';
+    final basename = p.basename(filename);
+    final stem = p.basenameWithoutExtension(basename);
+    if (!MarkdownDocument.safePath(basename)) {
+      throw const FormatException('Unsupported Markdown filename.');
+    }
+    final linkName = basename.toLowerCase().endsWith('.md')
+        ? basename
+        : '$stem.md';
+    final path = '$id/$linkName';
     if (!MarkdownDocument.safePath(path)) {
       throw const FormatException('Unsupported Markdown filename.');
     }
@@ -82,7 +90,7 @@ class MarkdownLibrary {
     return repository.save(
       Notebook(
         id: id,
-        title: _title(source, p.basenameWithoutExtension(filename)),
+        title: _title(source, stem),
         created: now,
         modified: now,
         paper: 'markdown',

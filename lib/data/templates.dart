@@ -119,31 +119,13 @@ class TemplateRepository {
     return result;
   }
 
-  Future<List<NoteTemplate>> list() async {
-    await _queue;
-    final path = directory.path;
-    final result = await Isolate.run(() {
-      Directory(path).createSync(recursive: true);
-      final entries = <NoteTemplate>[], errors = <String>[];
-      for (final file in Directory(path).listSync()) {
-        if (file is! File || !file.path.endsWith('.template')) continue;
-        try {
-          final entry = _readTemplate(file.path, metadataOnly: true).$1;
-          entries.add(entry);
-        } catch (_) {
-          errors.add(p.basename(file.path));
-        }
-      }
-      entries.sort(
-        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-      );
-      return (entries, errors);
-    }, debugName: 'noter:template-list');
+  Future<List<NoteTemplate>> list() => _serialize(() async {
+    final result = await _listTemplates(directory.path);
     readErrors
       ..clear()
       ..addAll(result.$2);
     return [...result.$1, ...starterTemplates];
-  }
+  });
 
   Future<(NoteTemplate, Uint8List, InkDocument?, Uint8List)> syncSnapshot(
     String id,
@@ -226,7 +208,6 @@ class TemplateRepository {
   /// Preview does not mutate the template. Instantiation below renews PDF-local
   /// annotation identities every time, even when inserting twice in one note.
   Future<Uint8List> preview(String id) async {
-    await _queue;
     if (starterTemplates.any((entry) => entry.id == id)) {
       return Isolate.run(
         () => createStarterTemplate(id),
@@ -234,10 +215,12 @@ class TemplateRepository {
       );
     }
     final path = _path(id);
-    return Isolate.run(() {
-      final (_, bytes, ink) = _readTemplate(path);
-      return ink == null ? bytes! : pdfWithInk(bytes!, ink);
-    }, debugName: 'noter:template-read');
+    return _serialize(
+      () => Isolate.run(() {
+        final (_, bytes, ink) = _readTemplate(path);
+        return ink == null ? bytes! : pdfWithInk(bytes!, ink);
+      }, debugName: 'noter:template-read'),
+    );
   }
 
   Future<Uint8List> instantiate(String id) async {
@@ -246,7 +229,6 @@ class TemplateRepository {
   }
 
   Future<InkPages> instantiateEditable(String id) async {
-    await _queue;
     if (starterTemplates.any((entry) => entry.id == id)) {
       return Isolate.run(
         () async => InkPages(
@@ -257,25 +239,27 @@ class TemplateRepository {
       );
     }
     final path = _path(id);
-    return Isolate.run(() {
-      final (_, original, ink) = _readTemplate(path);
-      final source = PdfDocument.open(original!);
-      final bytes = _freshTemplatePdf(original);
-      return InkPages(
-        bytes,
-        InkDocument(
-          generation: newInkId(),
-          strokes: ink == null
-              ? []
-              : copiedPageInk(
-                  ink,
-                  source,
-                  List.generate(source.pageCount, (i) => i),
-                  PdfDocument.open(bytes),
-                ),
-        ),
-      );
-    }, debugName: 'noter:template-copy');
+    return _serialize(
+      () => Isolate.run(() {
+        final (_, original, ink) = _readTemplate(path);
+        final source = PdfDocument.open(original!);
+        final bytes = _freshTemplatePdf(original);
+        return InkPages(
+          bytes,
+          InkDocument(
+            generation: newInkId(),
+            strokes: ink == null
+                ? []
+                : copiedPageInk(
+                    ink,
+                    source,
+                    List.generate(source.pageCount, (i) => i),
+                    PdfDocument.open(bytes),
+                  ),
+          ),
+        );
+      }, debugName: 'noter:template-copy'),
+    );
   }
 
   Future<void> rename(String id, String name) {
@@ -418,6 +402,24 @@ _readTemplateSnapshot(String path, String id) => Isolate.run(() {
   );
 }
 
+Future<(List<NoteTemplate>, List<String>)> _listTemplates(String path) =>
+    Isolate.run(() {
+      Directory(path).createSync(recursive: true);
+      final entries = <NoteTemplate>[], errors = <String>[];
+      for (final file in Directory(path).listSync()) {
+        if (file is! File || !file.path.endsWith('.template')) continue;
+        try {
+          entries.add(_readTemplate(file.path, metadataOnly: true).$1);
+        } catch (_) {
+          errors.add(p.basename(file.path));
+        }
+      }
+      entries.sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
+      return (entries, errors);
+    }, debugName: 'noter:template-list');
+
 void _writeTemplate(
   String path,
   NoteTemplate entry,
@@ -434,6 +436,9 @@ void _writeTemplate(
     );
   if (ink != null && ink.strokes.isNotEmpty) {
     final bytes = ink.encode();
+    if (bytes.length > InkDocument.maxBytes) {
+      throw const FormatException('The template’s handwriting is too large.');
+    }
     archive.addFile(ArchiveFile('ink.json', bytes.length, bytes));
   }
   final bytes = ZipEncoder().encodeBytes(archive);
