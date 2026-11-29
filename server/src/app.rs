@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use axum::{
     Router,
-    extract::DefaultBodyLimit,
-    http::{Method, StatusCode, header},
+    body::{Body, to_bytes},
+    extract::{DefaultBodyLimit, Request},
+    http::{HeaderMap, Method, StatusCode, header},
     middleware,
     response::IntoResponse,
 };
@@ -16,9 +17,54 @@ use loco_rs::{
     environment::Environment,
     task::Tasks,
 };
-use std::path::Path;
+use std::{path::Path, sync::Arc, time::Duration};
+use tokio::{sync::Semaphore, time::timeout};
 
 pub struct App;
+
+const BODY_TIMEOUT: Duration = Duration::from_secs(10);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(3);
+const PUBLIC_BODY_LIMIT: usize = 16 * 1024;
+
+enum BodyAccess {
+    Public,
+    Device,
+    Admin,
+}
+
+fn body_access(method: &Method, path: &str) -> Option<BodyAccess> {
+    match (method, path) {
+        (&Method::POST, "/admin/api/login" | "/api/v1/pairing/redeem") => Some(BodyAccess::Public),
+        (&Method::POST, "/api/v1/blobs/missing" | "/api/v1/commits")
+        | (&Method::PUT, "/api/v1/key-check") => Some(BodyAccess::Device),
+        (&Method::PUT, path) if path.starts_with("/api/v1/blobs/") => Some(BodyAccess::Device),
+        (&Method::POST, "/admin/api/change-password") => Some(BodyAccess::Admin),
+        (&Method::POST, path)
+            if path.starts_with("/admin/api/accounts/") && path.ends_with("/pairing") =>
+        {
+            Some(BodyAccess::Admin)
+        }
+        _ => None,
+    }
+}
+
+async fn body_auth_error(
+    access: &BodyAccess,
+    ctx: &AppContext,
+    headers: &HeaderMap,
+) -> Option<axum::response::Response> {
+    match access {
+        BodyAccess::Device => crate::api::authenticate(&ctx.db, headers)
+            .await
+            .err()
+            .map(IntoResponse::into_response),
+        BodyAccess::Admin => crate::admin::authenticate_admin(&ctx.db, headers)
+            .await
+            .err()
+            .map(IntoResponse::into_response),
+        BodyAccess::Public => None,
+    }
+}
 
 #[async_trait]
 impl Hooks for App {
@@ -43,17 +89,22 @@ impl Hooks for App {
         Ok(ctx)
     }
 
-    async fn after_routes(router: Router, _ctx: &AppContext) -> Result<Router> {
-        let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(64));
+    async fn after_routes(router: Router, ctx: &AppContext) -> Result<Router> {
+        let permits = Arc::new(Semaphore::new(64));
+        let public_bodies = Arc::new(Semaphore::new(8));
+        let protected_bodies = Arc::new(Semaphore::new(16));
+        let auth_permits = Arc::new(Semaphore::new(8));
+        let ctx = ctx.clone();
         Ok(router
             .layer(DefaultBodyLimit::max(crate::api::MAX_BLOCK))
             .layer(middleware::from_fn(
-                move |request: axum::extract::Request, next: middleware::Next| {
+                move |mut request: Request, next: middleware::Next| {
                     let permits = permits.clone();
+                    let public_bodies = public_bodies.clone();
+                    let protected_bodies = protected_bodies.clone();
+                    let auth_permits = auth_permits.clone();
+                    let ctx = ctx.clone();
                     async move {
-                        let Ok(_permit) = permits.try_acquire_owned() else {
-                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                        };
                         let admin_api = request.uri().path().starts_with("/admin/api/");
                         if admin_api
                             && !matches!(
@@ -67,6 +118,46 @@ impl Hooks for App {
                         {
                             return StatusCode::FORBIDDEN.into_response();
                         }
+                        let mut _body_permit = None;
+                        if let Some(access) = body_access(request.method(), request.uri().path()) {
+                            let public = matches!(access, BodyAccess::Public);
+                            if !public {
+                                let Ok(_authorization) = auth_permits.try_acquire_owned() else {
+                                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                                };
+                                match timeout(
+                                    AUTH_TIMEOUT,
+                                    body_auth_error(&access, &ctx, request.headers()),
+                                )
+                                .await
+                                {
+                                    Ok(None) => {}
+                                    Ok(Some(response)) => return response,
+                                    Err(_) => {
+                                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                                    }
+                                }
+                            }
+                            let (body_slots, limit) = if public {
+                                (public_bodies, PUBLIC_BODY_LIMIT)
+                            } else {
+                                (protected_bodies, crate::api::MAX_BLOCK)
+                            };
+                            let Ok(body_permit) = body_slots.try_acquire_owned() else {
+                                return StatusCode::TOO_MANY_REQUESTS.into_response();
+                            };
+                            _body_permit = Some(body_permit);
+                            let (parts, body) = request.into_parts();
+                            let body = match timeout(BODY_TIMEOUT, to_bytes(body, limit)).await {
+                                Ok(Ok(bytes)) => bytes,
+                                Ok(Err(_)) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+                                Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
+                            };
+                            request = Request::from_parts(parts, Body::from(body));
+                        }
+                        let Ok(_permit) = permits.try_acquire_owned() else {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        };
                         let mut response = next.run(request).await;
                         if admin_api {
                             response

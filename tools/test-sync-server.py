@@ -81,6 +81,17 @@ def main():
             )
             with browser.open(login, timeout=30) as response:
                 assert json.load(response) == {"ok": True, "username": "admin"}
+            for username in ("admin", "missing-user"):
+                rejected = urllib.request.Request(
+                    f"http://{address}/admin/api/login",
+                    data=json.dumps({"username": username, "password": "wrong"}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                try:
+                    with urllib.request.urlopen(rejected, timeout=30):
+                        raise AssertionError("Invalid admin credentials were accepted")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 401
             with browser.open(f"http://{address}/admin/api/me", timeout=30) as response:
                 assert json.load(response) == {"authenticated": True, "username": "admin"}
             cookie = next(c.value for c in cookies if c.name == "noter_admin_session")
@@ -179,6 +190,7 @@ def main():
                 return output
 
             assert json.loads(request("GET", "/session", token=paired_token))["account"] == pairing_owner
+            request("POST", "/commits", token="invalid", body={"invalid": True}, status=401)
             request("PUT", "/key-check", token=paired_token, body={"value": "a" * 64}, status=204)
             next_invite = create_pairing(pairing_owner)
             assert next_invite["needs_key"] is True
