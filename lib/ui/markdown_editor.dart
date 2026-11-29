@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -34,6 +35,49 @@ import '../data/linked_tasks.dart';
 import 'knowledge_page.dart';
 import 'wiki_link_suggestions.dart';
 import 'busy_progress.dart';
+
+List<TextRange> _findInSource((String, String) search) {
+  final (query, source) = search;
+  final pattern = RegExp(
+    RegExp.escape(query),
+    caseSensitive: false,
+    unicode: true,
+  );
+  final comments = documentTaskComments(source).iterator;
+  var hasComment = comments.moveNext();
+  final matches = <TextRange>[];
+  for (final match in pattern.allMatches(source)) {
+    while (hasComment && comments.current.end <= match.start) {
+      hasComment = comments.moveNext();
+    }
+    if (!hasComment || match.end <= comments.current.start) {
+      matches.add(TextRange(start: match.start, end: match.end));
+    }
+  }
+  return matches;
+}
+
+String? _applyReplacements((String, String, List<TextRange>) request) {
+  final (source, replacement, ranges) = request;
+  var length = source.length;
+  for (final range in ranges) {
+    length += replacement.length - (range.end - range.start);
+  }
+  if (length > MarkdownDocument.maxTextBytes) return null;
+  final result = StringBuffer();
+  var offset = 0;
+  for (final range in ranges) {
+    result
+      ..write(source.substring(offset, range.start))
+      ..write(replacement);
+    offset = range.end;
+  }
+  result.write(source.substring(offset));
+  final updated = result.toString();
+  return utf8.encode(updated).length <= MarkdownDocument.maxTextBytes
+      ? updated
+      : null;
+}
 
 class MarkdownEditorPage extends StatefulWidget {
   const MarkdownEditorPage({
@@ -140,6 +184,15 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
   final _titleFocus = FocusNode();
   final _scroll = ScrollController();
   final _previewKey = GlobalKey<MarkdownPreviewState>();
+  final _find = TextEditingController(), _replacement = TextEditingController();
+  final _findFocus = FocusNode(), _replacementFocus = FocusNode();
+  bool _showFind = false, _finding = false;
+  Timer? _findDebounce;
+  int _findRevision = 0, _match = 0;
+  List<TextRange> _sourceMatches = [];
+  List<int> _previewMatches = [];
+  int get _matchCount =>
+      _source ? _sourceMatches.length : _previewMatches.length;
   List<Notebook> _notes = [], _backlinks = [];
   List<LinkedTaskGroup> _linkedTasks = [];
   Map<String, bool> _lastLinkedTaskStates = {};
@@ -365,7 +418,14 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
   ShortcutAction? _commandFor(AppShortcut action) {
     if (_busy || _leaving) return null;
     final undo = _titleFocus.hasFocus ? _titleUndo : _undo;
+    final findFocused = _findFocus.hasFocus || _replacementFocus.hasFocus;
     return switch (action) {
+      AppShortcut.undo ||
+      AppShortcut.redo ||
+      AppShortcut.markdownBold ||
+      AppShortcut.markdownItalic ||
+      AppShortcut.markdownChecklist ||
+      AppShortcut.markdownLink when findFocused => null,
       AppShortcut.export => () => _export('markdown'),
       AppShortcut.undo => undo.undo,
       AppShortcut.redo => undo.redo,
@@ -373,6 +433,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       AppShortcut.zoomOut => () => _setZoom(_activeZoom - .1),
       AppShortcut.resetZoom => () => _setZoom(1),
       AppShortcut.outline => _outline,
+      AppShortcut.searchLibrary => _openFind,
       AppShortcut.toolbars => () => setState(() => _showChrome = !_showChrome),
       AppShortcut.markdownPreview => () => _setSource(!_source),
       AppShortcut.markdownBold => () => _insert('**', '**'),
@@ -385,8 +446,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
 
   Future<void> _setSource(bool source) async {
     setState(() => _source = source);
+    if (_showFind) {
+      _refreshFind();
+      _findFocus.requestFocus();
+    }
     if (source) {
-      _focus.requestFocus();
+      if (!_showFind) _focus.requestFocus();
     } else {
       _focus.unfocus();
       _titleFocus.unfocus();
@@ -394,6 +459,220 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       await _linkedSyncQueue;
       if (mounted) await _reload();
     }
+  }
+
+  void _openFind() {
+    if (!_showFind) {
+      setState(() => _showFind = true);
+      _refreshFind();
+    }
+    _find.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _find.text.length,
+    );
+    _findFocus.requestFocus();
+  }
+
+  void _closeFind() {
+    _findDebounce?.cancel();
+    _findRevision++;
+    _previewKey.currentState?.clearSearchHighlight();
+    setState(() {
+      _showFind = false;
+      _finding = false;
+      _sourceMatches = [];
+      _previewMatches = [];
+    });
+    if (_source) _focus.requestFocus();
+  }
+
+  void _refreshFind({int? afterOffset}) {
+    if (!_showFind) return;
+    final revision = ++_findRevision;
+    final query = _find.text;
+    final source = _text.text;
+    _findDebounce?.cancel();
+    _previewKey.currentState?.clearSearchHighlight();
+    setState(() {
+      _finding = query.isNotEmpty;
+      _sourceMatches = [];
+      _previewMatches = [];
+      _match = 0;
+    });
+    if (query.isEmpty) return;
+    _findDebounce = Timer(const Duration(milliseconds: 140), () async {
+      if (!mounted || revision != _findRevision) return;
+      final editing = _source;
+      final search = (query, source);
+      final edited = !editing
+          ? const <TextRange>[]
+          : source.length < 16384
+          ? _findInSource(search)
+          : await compute(
+              _findInSource,
+              search,
+              debugLabel: 'noter:find-source',
+            );
+      final rendered = editing
+          ? const <int>[]
+          : await _previewKey.currentState?.findText(query) ?? const <int>[];
+      if (!mounted || revision != _findRevision || editing != _source) return;
+      final next = afterOffset == null
+          ? 0
+          : edited.indexWhere((range) => range.start >= afterOffset);
+      setState(() {
+        _sourceMatches = edited;
+        _previewMatches = rendered;
+        _finding = false;
+        _match = next < 0 ? 0 : next;
+      });
+      _revealMatch();
+    });
+  }
+
+  void _moveMatch(int direction) {
+    if (_matchCount == 0) return;
+    setState(() => _match = (_match + direction) % _matchCount);
+    _revealMatch();
+  }
+
+  void _revealMatch() {
+    if (_matchCount == 0) return;
+    if (!_source) {
+      _previewKey.currentState?.revealSearchMatch(_previewMatches[_match]);
+      return;
+    }
+    final range = _sourceMatches[_match];
+    _text.selection = TextSelection(
+      baseOffset: range.start,
+      extentOffset: range.end,
+    );
+    final position = TextPosition(offset: range.start);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _showFind &&
+          _source &&
+          _text.selection.start == range.start) {
+        _focus.context
+            ?.findAncestorStateOfType<EditableTextState>()
+            ?.bringIntoView(position);
+      }
+    });
+  }
+
+  Future<void> _replaceMatches({bool all = false}) async {
+    if (!_source || _busy || _leaving || _sourceMatches.isEmpty) return;
+    final replacement = _replacement.text;
+    final ranges = all ? _sourceMatches : [_sourceMatches[_match]];
+    final source = _text.text;
+    final revision = _findRevision;
+    final request = (source, replacement, ranges);
+    final next = source.length < 16384
+        ? _applyReplacements(request)
+        : await compute(
+            _applyReplacements,
+            request,
+            debugLabel: 'noter:replace-source',
+          );
+    if (!mounted ||
+        revision != _findRevision ||
+        source != _text.text ||
+        !_source ||
+        _busy ||
+        _leaving) {
+      return;
+    }
+    if (next == null) {
+      setState(
+        () => _message = 'The replacements would make this note too large.',
+      );
+      return;
+    }
+    final nextOffset = ranges.first.start + replacement.length;
+    _text.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: nextOffset),
+    );
+    _refreshFind(afterOffset: nextOffset);
+  }
+
+  Widget _findBar() {
+    final count = _matchCount;
+    final matchStatus = _find.text.isEmpty
+        ? ''
+        : _finding
+        ? 'Searching…'
+        : count == 0
+        ? 'No matches'
+        : '${_match + 1} of $count';
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _find,
+                    focusNode: _findFocus,
+                    decoration: const InputDecoration(hintText: 'Find in note'),
+                    textInputAction: TextInputAction.search,
+                    onChanged: (_) => _refreshFind(),
+                    onEditingComplete: () => _moveMatch(1),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Previous match',
+                  onPressed: count == 0 ? null : () => _moveMatch(-1),
+                  icon: const Icon(Icons.keyboard_arrow_up),
+                ),
+                IconButton(
+                  tooltip: 'Next match',
+                  onPressed: count == 0 ? null : () => _moveMatch(1),
+                  icon: const Icon(Icons.keyboard_arrow_down),
+                ),
+                IconButton(
+                  tooltip: 'Close find',
+                  onPressed: _closeFind,
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            if (matchStatus.isNotEmpty)
+              Semantics(liveRegion: true, child: Text(matchStatus)),
+            if (_source)
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _replacement,
+                      focusNode: _replacementFocus,
+                      decoration: const InputDecoration(
+                        hintText: 'Replace with',
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: count == 0 || _busy || _leaving
+                        ? null
+                        : _replaceMatches,
+                    child: const Text('Replace'),
+                  ),
+                  TextButton(
+                    onPressed: count == 0 || _busy || _leaving
+                        ? null
+                        : () => _replaceMatches(all: true),
+                    child: const Text('Replace all'),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<bool> _saveBeforeClose() async {
@@ -583,6 +862,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
   void _edited() {
     if (!_updating && _text.text != _session.document.source) {
       _session.update(_session.document.copy(source: _text.text));
+      if (_showFind) _refreshFind();
     }
   }
 
@@ -1876,7 +2156,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     onChanged: _setZoom,
     child: CallbackShortcuts(
       bindings: {
+        if (_showFind)
+          const SingleActivator(LogicalKeyboardKey.escape): _closeFind,
         if (widget.tabController?.shortcuts == null) ...{
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+              _openFind,
+          const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _openFind,
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
               _saveDocument(),
           const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
@@ -2184,6 +2469,8 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                               _knowledge('Search');
                             } else if (value == 'outline') {
                               _outline();
+                            } else if (value == 'find') {
+                              _openFind();
                             } else if (value == 'template') {
                               _insertTemplate();
                             } else if (value == 'save-template') {
@@ -2197,6 +2484,10 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                             }
                           },
                           itemBuilder: (_) => [
+                            const PopupMenuItem(
+                              value: 'find',
+                              child: Text('Find in note'),
+                            ),
                             const PopupMenuItem(
                               value: 'outline',
                               child: Text('Outline'),
@@ -2353,6 +2644,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                                     ],
                                   ),
                                 ),
+                              if (_showFind) _findBar(),
                               Expanded(child: paper),
                               if (phone && _showChrome) _toolbar(),
                             ],
@@ -2406,6 +2698,11 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     }
     _session.removeListener(_changed);
     _session.dispose();
+    _findDebounce?.cancel();
+    _find.dispose();
+    _replacement.dispose();
+    _findFocus.dispose();
+    _replacementFocus.dispose();
     _text.dispose();
     _title.dispose();
     _focus.dispose();
