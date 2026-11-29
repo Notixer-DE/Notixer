@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noter/data/file_gateway.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/markdown_library.dart';
 import 'package:noter/data/markdown_session.dart';
@@ -338,6 +339,40 @@ void main() {
       });
     },
   );
+
+  test('text imports and relative attachment paths stay portable', () async {
+    for (final extension in ['txt', 'markdown', 'MD']) {
+      final note = await library.importText(
+        'handout.$extension',
+        textBytes('Text'),
+      );
+      expect(note.documentPath.toLowerCase(), endsWith('/handout.md'));
+      expect(MarkdownDocument.decode(await repo.load(note.id)).source, 'Text');
+    }
+    expect(MarkdownDocument.safePath('.'), isFalse);
+    final original = await repo.create(
+      'Drawing',
+      MarkdownDocument('![Drawing](./assets/drawing.png)', {
+        'assets/drawing.png': samplePng,
+      }).encode(),
+      paper: 'markdown',
+    );
+    final exported = await library.exportBundle(original);
+    final other = LocalNotebookRepository(Directory('${root.path}/portable'));
+    final copy = (await MarkdownLibrary(other).importBundle(exported)).single;
+    final document = MarkdownDocument.decode(await other.load(copy.id));
+    expect(document.assets['assets/drawing.png'], samplePng);
+  });
+
+  test('export names are portable and truncate by UTF-8 bytes', () {
+    expect(FileGateway.exportName('.Notes', 'pdf'), 'Notes.pdf');
+    expect(FileGateway.exportName('CON.report', 'pdf'), '_CON.report.pdf');
+    expect(FileGateway.exportName('NUL.pdf', 'pdf'), '_NUL.pdf');
+    expect(FileGateway.exportName('...', 'pdf'), 'Notixer.pdf');
+    final name = FileGateway.exportName('📝' * 100, 'pdf');
+    expect(utf8.encode(name).length, lessThanOrEqualTo(255));
+    expect(name, '📝' * 62 + '.pdf');
+  });
 
   test(
     'unused attachments do not make exported bundles unimportable',

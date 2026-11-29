@@ -31,25 +31,29 @@ class ReadingPositions {
     'pages': Map<String, int>.of(_pages),
     'markdown': Map<String, double>.of(_markdown),
   };
-  Future<void> reload() async {
-    await flush();
-    _pages.clear();
-    _markdown.clear();
-    _loaded = false;
-    _loading = null;
-    await load();
+  Future<void> reload() => _enqueue(() async {
+    await _loading;
+    await _beginLoad();
+  });
+
+  Future<void> load() => _loading ?? (_loaded ? Future.value() : _beginLoad());
+
+  Future<void> _beginLoad() {
+    final pending = _load().whenComplete(() => _loading = null);
+    _loading = pending;
+    return pending;
   }
 
-  Future<void> load() => _loaded ? Future.value() : (_loading ??= _load());
-
   Future<void> _load() async {
+    final pages = <String, int>{};
+    final markdown = <String, double>{};
     try {
       if (!await file.exists()) return;
       final json = jsonDecode(await file.readAsString()) as Map;
       if (json['version'] != 1 || json['pages'] is! Map) return;
       for (final entry in (json['pages'] as Map).entries) {
         if (entry.key is String && entry.value is int && entry.value >= 0) {
-          _pages[entry.key as String] = entry.value as int;
+          pages[entry.key as String] = entry.value as int;
         }
       }
       if (json['markdown'] is Map) {
@@ -59,7 +63,7 @@ class ReadingPositions {
               value is num &&
               value.isFinite &&
               value >= 0) {
-            _markdown[entry.key as String] = value.toDouble();
+            markdown[entry.key as String] = value.toDouble();
           }
         }
       }
@@ -70,6 +74,12 @@ class ReadingPositions {
     } on TypeError {
       // Treat structurally invalid JSON like an absent preference file.
     } finally {
+      _pages
+        ..clear()
+        ..addAll(pages);
+      _markdown
+        ..clear()
+        ..addAll(markdown);
       _loaded = true;
     }
   }
