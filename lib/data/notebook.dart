@@ -516,10 +516,7 @@ class LocalNotebookRepository
     return ink.strokes.isEmpty ? bytes : _renderInkPdf(bytes, ink);
   }
 
-  File _inkJournal(String id) {
-    _file(id);
-    return File(p.join(directory.path, '.ink', '$id.jsonl'));
-  }
+  File _inkJournal(String id) => _inkJournalFor(_file(id).path);
 
   Future<(InkDocument, String, int)> openInk(String id) => _serialize(() {
     final path = _file(id).path, journal = _inkJournal(id).path;
@@ -1158,7 +1155,11 @@ Future<void> _applySyncNotebook(
 ) => Isolate.run(() {
   final file = File(path);
   final current = file.existsSync() ? file.readAsBytesSync() : null;
-  if (!listEquals(current, expected?.materialize().asUint8List())) {
+  final journal = _inkJournalFor(path);
+  // The snapshot checkpoints the journal. A new journal means ink can
+  // have changed since the snapshot, even when the archive is byte-identical.
+  if ((journal.existsSync() && journal.lengthSync() > 0) ||
+      !listEquals(current, expected?.materialize().asUint8List())) {
     throw StateError('The note changed during sync. Please sync again.');
   }
   if (note == null) {
@@ -1174,15 +1175,12 @@ Future<void> _applySyncNotebook(
     );
     _pruneHistory(path);
   }
-  final journal = File(
-    p.join(
-      p.dirname(path),
-      '.ink',
-      '${p.basenameWithoutExtension(path)}.jsonl',
-    ),
-  );
   if (journal.existsSync()) journal.deleteSync();
 }, debugName: 'noter:sync-apply');
+
+File _inkJournalFor(String path) => File(
+  p.join(p.dirname(path), '.ink', '${p.basenameWithoutExtension(path)}.jsonl'),
+);
 
 Future<Uint8List> _encodeTransferred(
   Notebook note,
@@ -1232,15 +1230,20 @@ Future<(InkDocument, String, int)> _loadInkNotebook(
   if (journal.lengthSync() > InkDocument.maxBytes) {
     throw const FormatException('The ink journal is too large.');
   }
-  var text = journal.readAsStringSync();
-  if (!text.endsWith('\n')) {
-    final end = text.lastIndexOf('\n');
-    if (end < 0) {
-      journal.deleteSync();
-      return (ink, base, saved);
-    }
-    text = text.substring(0, end + 1);
-    journal.writeAsStringSync(text, flush: true);
+  final bytes = journal.readAsBytesSync();
+  final completeLength = bytes.lastIndexOf(0x0a) + 1;
+  if (completeLength == 0) {
+    journal.deleteSync();
+    return (ink, base, saved);
+  }
+  // Decode only complete records: a partial write can split a UTF-8 character.
+  final complete = Uint8List.sublistView(bytes, 0, completeLength);
+  final text = utf8.decode(complete);
+  if (completeLength != bytes.length) {
+    final temporary = File('${journal.path}.repair');
+    temporary.writeAsBytesSync(complete, flush: true);
+    temporary.setLastModifiedSync(journal.lastModifiedSync());
+    temporary.renameSync(journal.path);
   }
   final lines = text.split('\n')
     ..removeLast(); // Ignore an incomplete final write.
@@ -1303,13 +1306,7 @@ Future<void> _checkpointInkJournalAsync(String path) => Isolate.run(
 
 void _checkpointInkJournal(String path) {
   final file = File(path);
-  final journal = File(
-    p.join(
-      p.dirname(path),
-      '.ink',
-      '${p.basenameWithoutExtension(path)}.jsonl',
-    ),
-  );
+  final journal = _inkJournalFor(path);
   if (!file.existsSync() || !journal.existsSync()) return;
   final (ink, _, _) = _readInk(path, journal.path);
   if (!journal.existsSync()) return;
