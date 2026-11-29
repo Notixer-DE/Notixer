@@ -17,17 +17,19 @@ class WorkspaceToolbar extends StatelessWidget {
             ? MaterialTapTargetSize.shrinkWrap
             : MaterialTapTargetSize.padded,
         iconButtonTheme: IconButtonThemeData(
-          style: IconButton.styleFrom(
-            minimumSize: Size.square(extent),
-            maximumSize: Size.square(extent),
-            padding: EdgeInsets.zero,
-            iconSize: 18,
-            foregroundColor: NoterTheme.muted,
-            hoverColor: NoterTheme.workspace,
-            highlightColor: NoterTheme.active,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(5),
+          style: NoterTheme.selectableIconStyle(
+            IconButton.styleFrom(
+              minimumSize: Size.square(extent),
+              maximumSize: Size.square(extent),
+              padding: EdgeInsets.zero,
+              iconSize: 18,
+              hoverColor: NoterTheme.workspace,
+              highlightColor: NoterTheme.active,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(5),
+              ),
             ),
+            NoterTheme.muted,
           ),
         ),
       ),

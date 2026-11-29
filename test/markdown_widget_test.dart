@@ -15,11 +15,13 @@ import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/main.dart';
 import 'package:noter/ui/markdown_editor.dart';
 import 'package:noter/ui/markdown_preview.dart';
+import 'package:noter/ui/media_page.dart';
 import 'package:noter/ui/todo_list_page.dart';
 import 'package:noter/ui/wiki_link_suggestions.dart';
 import 'package:noter/ui/noter_theme.dart';
 
 import 'fixtures/long_markdown.dart';
+import 'media_test.dart' show samplePng;
 
 Future<void> markdownIo(WidgetTester tester, bool Function() ready) async {
   for (var i = 0; i < 150; i++) {
@@ -83,6 +85,28 @@ void main() {
       () => find.text('Study plan').evaluate().isNotEmpty,
     );
   }
+
+  testWidgets('embedded pictures open the zoom viewer at full resolution', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => repository.save(
+        a,
+        MarkdownDocument('# Study plan\n\n![Diagram](assets/diagram.png)', {
+          'assets/diagram.png': samplePng,
+        }).encode(),
+      ),
+    );
+    await open(tester, const Size(800, 950));
+    final image = find.byTooltip('Open image viewer');
+    await markdownIo(tester, () => image.evaluate().isNotEmpty);
+    await tester.tap(image);
+    await tester.pumpAndSettle();
+    final media = tester.widget<MediaPage>(find.byType(MediaPage));
+    expect(media.fullResolutionImage, isTrue);
+    expect(media.bytes, samplePng);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+  });
 
   testWidgets(
     'formatted view keeps compact interactive tasks without inline text editing',

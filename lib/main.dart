@@ -50,7 +50,7 @@ class _Startup extends StatefulWidget {
   State<_Startup> createState() => _StartupState();
 }
 
-class _StartupState extends State<_Startup> with WidgetsBindingObserver {
+class _StartupState extends State<_Startup> {
   late final Future<LocalNotebookRepository> _repository;
   LocalNotebookRepository? _opened;
   AutomaticBackupScheduler? _backups;
@@ -64,7 +64,6 @@ class _StartupState extends State<_Startup> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _previousFallback = FileGateway.fallbackBeforeClose;
     _repository = _open();
   }
@@ -81,7 +80,9 @@ class _StartupState extends State<_Startup> with WidgetsBindingObserver {
       _opened = repository;
       _backups = AutomaticBackupScheduler(
         repository,
-        prepare: FileGateway.prepareClose,
+        isForeground: () =>
+            WidgetsBinding.instance.lifecycleState == null ||
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
       )..start();
       FileGateway.fallbackBeforeClose = _fallbackHandler;
     }
@@ -89,13 +90,7 @@ class _StartupState extends State<_Startup> with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) _backups?.check();
-  }
-
-  @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _backups?.dispose();
     if (identical(FileGateway.fallbackBeforeClose, _fallbackHandler)) {
       FileGateway.fallbackBeforeClose = _previousFallback;

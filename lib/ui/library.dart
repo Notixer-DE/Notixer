@@ -71,7 +71,7 @@ class LibraryPage extends StatefulWidget {
   final Future<void> Function()? onRefreshDocuments;
   final LocalNotebookRepository repository;
   final SyncController? syncController;
-  final Future<void> Function(Notebook)? onOpenNotebook;
+  final Future<void> Function(Notebook, {bool newlyCreated})? onOpenNotebook;
   final LibraryWorkspaceController? workspaceController;
   final Future<void> Function()? onSettings;
   final KeyboardShortcuts? shortcuts;
@@ -506,9 +506,9 @@ class _LibraryPageState extends State<LibraryPage> {
     if (mounted) await _open(note);
   });
 
-  Future<void> _open(Notebook note) async {
+  Future<void> _open(Notebook note, {bool newlyCreated = false}) async {
     if (widget.onOpenNotebook != null) {
-      await widget.onOpenNotebook!(note);
+      await widget.onOpenNotebook!(note, newlyCreated: newlyCreated);
       return;
     }
     final bytes = await widget.repository.load(note.id);
@@ -534,12 +534,14 @@ class _LibraryPageState extends State<LibraryPage> {
                 note: note,
                 bytes: bytes,
                 repository: widget.repository,
+                initialAnchor: newlyCreated ? 'edit:end' : null,
               )
             : EditorPage(
                 note: note,
                 bytes: bytes,
                 repository: widget.repository,
                 shortcuts: widget.shortcuts,
+                startDrawing: newlyCreated && note.paper != 'pdf',
               ),
       ),
     );
@@ -628,7 +630,7 @@ class _LibraryPageState extends State<LibraryPage> {
         );
       }
       await _refresh();
-      await _open(note);
+      await _open(note, newlyCreated: true);
     });
   }
 

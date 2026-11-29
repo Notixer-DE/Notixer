@@ -397,7 +397,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
 
   Future<bool> _saveBeforeClose() async {
     final noteId = _session.note.id;
-    final offset = _scroll.hasClients ? _scroll.offset : null;
+    final offset = !_source && _scroll.hasClients ? _scroll.offset : null;
     final saved = await _saveDocument();
     await _linkedSyncQueue;
     if (offset != null) {
@@ -431,8 +431,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
   @override
   void initState() {
     super.initState();
-    _session = MarkdownSession(widget.note, widget.document, widget.repository)
-      ..addListener(_changed);
+    _session = MarkdownSession(
+      widget.note,
+      widget.document,
+      widget.repository,
+      beforeAutosave: _propagateEditedLinkedTasks,
+    )..addListener(_changed);
     _text = TextEditingController(text: _session.document.source)
       ..addListener(_edited);
     _lastLinkedTaskStates = _linkedTaskStates(_text.text);
@@ -514,14 +518,14 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
         final current = notes.where((n) => n.id == _session.note.id);
         if (current.isNotEmpty) {
           final note = current.first;
-          if (note.modified != _session.note.modified &&
-              !_session.dirty &&
-              !_session.saving) {
+          if (_session.dirty || _session.saving) return;
+          final previous = _session.note;
+          if (note.modified != previous.modified) {
             final document = await decodeMarkdownAsync(
               await widget.repository.load(note.id),
             );
             if (!mounted ||
-                _session.note.id != note.id ||
+                !identical(_session.note, previous) ||
                 _session.dirty ||
                 _session.saving) {
               return;
@@ -748,8 +752,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     if (!mounted) return;
     _session.removeListener(_changed);
     _session.dispose();
-    _session = MarkdownSession(note, document, widget.repository)
-      ..addListener(_changed);
+    _session = MarkdownSession(
+      note,
+      document,
+      widget.repository,
+      beforeAutosave: _propagateEditedLinkedTasks,
+    )..addListener(_changed);
     final oldUndo = _undo, oldTitleUndo = _titleUndo;
     oldUndo.removeListener(_changed);
     oldTitleUndo.removeListener(_changed);
@@ -796,6 +804,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
               name: p.basename(asset),
               bytes: _session.document.assets[asset]!,
               format: format,
+              fullResolutionImage: true,
             ),
           ),
         );
@@ -1129,6 +1138,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       return await showDialog<(String, String)>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text('Link to PDF page: ${note.title}'),
           content: Form(
             key: form,
@@ -1425,6 +1435,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('New Markdown note'),
         content: TextField(
           controller: title,
@@ -1625,7 +1636,37 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     );
   }
 
-  void _toggleFolderSidebar() {
+  Widget _documentSidebar() => WorkspaceSidebar(
+    child: Material(
+      type: MaterialType.transparency,
+      child: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          ListTile(
+            leading: const Icon(Icons.format_list_bulleted),
+            title: const Text('Outline'),
+            onTap: _outline,
+          ),
+          const Divider(),
+          const ListTile(title: Text('Backlinks')),
+          if (_backlinks.isEmpty)
+            const ListTile(subtitle: Text('No backlinks yet.')),
+          for (final note in _backlinks)
+            ListTile(
+              leading: const Icon(Icons.link),
+              title: Text(
+                note.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => _open(note, anchor: ''),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  void _toggleSidebar() {
     setState(() => _showSidebar = !_showSidebar);
     unawaited(
       widget.repository.catalog.displayPreferences
@@ -2070,17 +2111,27 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                       titleSpacing: 0,
                       title: Row(
                         children: [
-                          if (desktop && widget.tabController == null)
+                          if (desktop)
                             IconButton(
-                              tooltip: _showSidebar
-                                  ? 'Hide folders'
-                                  : 'Show folders',
+                              tooltip: widget.tabController != null
+                                  ? (_showSidebar
+                                        ? 'Hide sidebar'
+                                        : 'Show sidebar')
+                                  : (_showSidebar
+                                        ? 'Hide folders'
+                                        : 'Show folders'),
                               isSelected: _showSidebar,
-                              icon: const Icon(Icons.folder_outlined),
-                              selectedIcon: const Icon(
-                                Icons.folder_open_outlined,
+                              icon: Icon(
+                                widget.tabController != null
+                                    ? Icons.view_sidebar_outlined
+                                    : Icons.folder_outlined,
                               ),
-                              onPressed: _toggleFolderSidebar,
+                              selectedIcon: Icon(
+                                widget.tabController != null
+                                    ? Icons.view_sidebar
+                                    : Icons.folder_open_outlined,
+                              ),
+                              onPressed: _toggleSidebar,
                             ),
                           if (!desktop || widget.tabController == null)
                             IconButton(
@@ -2200,11 +2251,13 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                   SafeArea(
                     child: Row(
                       children: [
-                        if (desktop &&
-                            widget.tabController == null &&
-                            _showChrome &&
-                            _showSidebar)
-                          SizedBox(width: 196, child: _rail()),
+                        if (desktop && _showChrome && _showSidebar)
+                          SizedBox(
+                            width: 196,
+                            child: widget.tabController == null
+                                ? _rail()
+                                : _documentSidebar(),
+                          ),
                         if (desktop &&
                             widget.tabController == null &&
                             _showChrome &&

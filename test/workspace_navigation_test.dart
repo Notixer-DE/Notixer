@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noter/data/document_task.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/ui/document_workspace.dart';
+import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/journal_calendar.dart';
 import 'package:noter/ui/markdown_editor.dart';
 import 'package:noter/ui/noter_theme.dart';
@@ -52,6 +54,41 @@ void main() {
     );
   }
 
+  testWidgets('new notebooks open for drawing and Markdown opens for typing', (
+    tester,
+  ) async {
+    await launch(tester, const Size(1200, 900));
+    Future<void> create(String title, {bool markdown = false}) async {
+      await tester.tap(find.byTooltip('Create'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New file'));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      await tester.enterText(
+        find.descendant(of: dialog, matching: find.byType(TextField)),
+        title,
+      );
+      if (markdown) {
+        await tester.tap(find.text('Blank'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Markdown').last);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    }
+
+    await create('Draw here');
+    final pane = find.byType(EditorPane);
+    await settleFileIo(tester, () => pane.evaluate().isNotEmpty);
+    expect(tester.widget<EditorPane>(pane).readOnlyMode, isFalse);
+    expect(find.byKey(const ValueKey('pdf-mode-draw')), findsOneWidget);
+    await create('Type here', markdown: true);
+    final source = find.byKey(const ValueKey('markdown-source'));
+    await settleFileIo(tester, () => source.evaluate().isNotEmpty);
+    expect(source, findsOneWidget);
+    await _disposeWorkspace(tester, repository);
+  });
+
   testWidgets('Today opens the timer and keeps it running in Tasks', (
     tester,
   ) async {
@@ -92,58 +129,180 @@ void main() {
     await _disposeWorkspace(tester, repository);
   });
 
-  testWidgets('search keeps its query and journal keeps its selected date', (
+  testWidgets(
+    'search and the Markdown sidebar preserve workspace state',
+    (tester) async {
+      await tester.runAsync(() async {
+        await repository.create(
+          'Workspace source',
+          MarkdownDocument('# Source\n\nAn indexed handoff passage.').encode(),
+          paper: 'markdown',
+        );
+      });
+      await launch(tester, const Size(1024, 768));
+      await tester.tap(find.byTooltip('Search (Ctrl + K)'));
+      final search = find.widgetWithText(
+        TextField,
+        'Search titles, text and tasks',
+      );
+      await settleFileIo(tester, () => search.evaluate().isNotEmpty);
+      await tester.enterText(search, 'handoff');
+      await tester.tap(find.byTooltip('Search'));
+      final hit = find.text('An indexed handoff passage.');
+      await settleFileIo(tester, () => hit.evaluate().isNotEmpty);
+      await tester.tap(hit);
+      await settleFileIo(
+        tester,
+        () => find.byType(MarkdownEditorPage).evaluate().isNotEmpty,
+      );
+      expect(find.byKey(const ValueKey('markdown-source')), findsNothing);
+      expect(find.text('An indexed handoff passage.'), findsOneWidget);
+      expect(find.text('Backlinks'), findsOneWidget);
+      await tester.tap(find.byTooltip('Hide sidebar'));
+      await tester.pump();
+      expect(find.text('Backlinks'), findsNothing);
+      await tester.tap(find.byTooltip('Show sidebar'));
+      await tester.pump();
+      expect(find.text('Backlinks'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to library'));
+      await settleFileIo(
+        tester,
+        () => search.evaluate().isNotEmpty && hit.evaluate().isNotEmpty,
+      );
+      expect(tester.widget<TextField>(search).controller!.text, 'handoff');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(search, findsNothing);
+
+      await tester.tap(_destination('journal'));
+      final calendar = find.byType(JournalCalendar);
+      await settleFileIo(tester, () => calendar.evaluate().isNotEmpty);
+      await tester.tap(find.byTooltip('Previous month'));
+      await tester.pump();
+      final month = tester.widget<JournalCalendar>(calendar).month;
+      final selected = DateTime(month.year, month.month, 12);
+      tester.widget<JournalCalendar>(calendar).onDay!(selected);
+      await tester.pump();
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pump();
+      expect(tester.widget<JournalCalendar>(calendar).selected, selected);
+      expect(tester.widget<JournalCalendar>(calendar).month, month);
+      expect(tester.takeException(), isNull);
+      await _disposeWorkspace(tester, repository);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
+
+  testWidgets('journal overview toggles linked tasks on desktop and phone', (
     tester,
   ) async {
-    await tester.runAsync(() async {
-      await repository.create(
-        'Workspace source',
-        MarkdownDocument('# Source\n\nAn indexed handoff passage.').encode(),
-        paper: 'markdown',
+    final today = DateTime.now();
+    final day = DateTime(today.year, today.month, 10);
+    final (journal, linked) = (await tester.runAsync(() async {
+      final store = KnowledgeStore(repository);
+      final journal = await store.journal(day);
+      const source = '- [ ] Parent\n  - [ ] Child\n\n```\n- [ ] Example\n```\n';
+      const copy = '- [ ] Linked child\n';
+      final linked = await store.capture(
+        'Linked journal task',
+        setDocumentTaskLinkId(
+          copy,
+          markdownTaskOffsets(copy).single,
+          'journal-child',
+        ),
       );
-    });
-    await launch(tester, const Size(1024, 768));
-    await tester.tap(find.byTooltip('Search (Ctrl + K)'));
-    final search = find.widgetWithText(
-      TextField,
-      'Search titles, text and tasks',
-    );
-    await settleFileIo(tester, () => search.evaluate().isNotEmpty);
-    await tester.enterText(search, 'handoff');
-    await tester.tap(find.byTooltip('Search'));
-    final hit = find.text('An indexed handoff passage.');
-    await settleFileIo(tester, () => hit.evaluate().isNotEmpty);
-    await tester.tap(hit);
-    await settleFileIo(
-      tester,
-      () => find.byType(MarkdownEditorPage).evaluate().isNotEmpty,
-    );
-    expect(find.byKey(const ValueKey('markdown-source')), findsNothing);
-    expect(find.text('An indexed handoff passage.'), findsOneWidget);
+      await repository.save(
+        journal,
+        MarkdownDocument(
+          setDocumentTaskLinkId(
+            source,
+            markdownTaskOffsets(source).last,
+            'journal-child',
+          ),
+        ).encode(),
+      );
+      return (journal, linked);
+    }))!;
+
+    await launch(tester, const Size(1200, 900));
+    await tester.tap(_destination('journal'));
+    final date = find.byKey(ValueKey('journal-day-${journalDate(day)}'));
+    await settleFileIo(tester, () => date.evaluate().isNotEmpty);
+    await tester.tap(date);
+    final boxes = find.byType(Checkbox);
+    await settleFileIo(tester, () => boxes.evaluate().length == 2);
+
+    Future<void> toggleChild(bool checked) async {
+      final child = boxes.last;
+      await tester.ensureVisible(child);
+      await tester.tap(child);
+      await settleFileIo(
+        tester,
+        () =>
+            boxes.evaluate().length == 2 &&
+            tester.widget<Checkbox>(child).value == checked,
+      );
+      expect(tester.widget<Checkbox>(boxes.first).value, isFalse);
+      expect(find.byType(MarkdownEditorPage), findsNothing);
+      final (entry, other) = (await tester.runAsync(() async {
+        final entry = MarkdownDocument.decode(
+          await repository.load(journal.id),
+        );
+        final other = MarkdownDocument.decode(await repository.load(linked.id));
+        return (entry.source, other.source);
+      }))!;
+      final mark = checked ? 'x' : ' ';
+      expect(entry, contains('- [$mark] Child'));
+      expect(other, contains('- [$mark] Linked child'));
+      expect(entry, contains('- [ ] Example'));
+    }
+
+    await toggleChild(true);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pump();
+    await settleFileIo(tester, () => boxes.evaluate().length == 2);
+    await tester.drag(find.byType(JournalCalendar), const Offset(0, -420));
+    await tester.pumpAndSettle();
+    await toggleChild(false);
+    await _disposeWorkspace(tester, repository);
+  });
+
+  testWidgets('Today opens its journal and the overview follows wiki links', (
+    tester,
+  ) async {
+    final today = DateTime.now();
+    final journal = (await tester.runAsync(() async {
+      final store = KnowledgeStore(repository);
+      final note = await store.journal(today);
+      await store.capture('Linked notebook', 'Target content');
+      await repository.save(
+        note,
+        MarkdownDocument('[[Linked notebook]]').encode(),
+      );
+      return note;
+    }))!;
+    await launch(tester, const Size(1200, 900));
+    final openToday = find.text('Open today’s journal');
+    await settleFileIo(tester, () => openToday.evaluate().isNotEmpty);
+    await tester.ensureVisible(openToday);
+    await tester.tap(openToday);
+    final editor = find.byType(MarkdownEditorPage);
+    await settleFileIo(tester, () => editor.evaluate().isNotEmpty);
+    expect(tester.widget<MarkdownEditorPage>(editor).note.id, journal.id);
     await tester.tap(find.byTooltip('Back to library'));
     await settleFileIo(
       tester,
-      () => search.evaluate().isNotEmpty && hit.evaluate().isNotEmpty,
+      () => _destination('journal').evaluate().isNotEmpty,
     );
-    expect(tester.widget<TextField>(search).controller!.text, 'handoff');
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(search, findsNothing);
-
     await tester.tap(_destination('journal'));
-    final calendar = find.byType(JournalCalendar);
-    await settleFileIo(tester, () => calendar.evaluate().isNotEmpty);
-    await tester.tap(find.byTooltip('Previous month'));
-    await tester.pump();
-    final month = tester.widget<JournalCalendar>(calendar).month;
-    final selected = DateTime(month.year, month.month, 12);
-    tester.widget<JournalCalendar>(calendar).onDay!(selected);
-    await tester.pump();
-    tester.view.physicalSize = const Size(390, 844);
-    await tester.pump();
-    expect(tester.widget<JournalCalendar>(calendar).selected, selected);
-    expect(tester.widget<JournalCalendar>(calendar).month, month);
-    expect(tester.takeException(), isNull);
+    final link = find.text('Linked notebook', findRichText: true);
+    await settleFileIo(tester, () => link.evaluate().isNotEmpty);
+    await tester.tap(link);
+    await settleFileIo(tester, () => editor.evaluate().isNotEmpty);
+    expect(
+      tester.widget<MarkdownEditorPage>(editor).note.title,
+      'Linked notebook',
+    );
     await _disposeWorkspace(tester, repository);
   });
 
