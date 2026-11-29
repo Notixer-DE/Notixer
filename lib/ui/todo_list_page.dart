@@ -391,6 +391,47 @@ class _TodoListEditorState extends State<_TodoListEditor> {
         : null;
   }
 
+  TodoTimer _timerFor(TodoListItem item) {
+    final source = _source;
+    final note = _session.note;
+    final todo = documentTask(
+      source,
+      item.offset,
+      item.text,
+      fallback: note.modified,
+    );
+    late var task = KnowledgeTask(
+      note,
+      item.offset,
+      item.line,
+      item.text,
+      markdownRevision(source),
+      documentTodo: todo,
+    );
+    return TodoTimer(
+      todo: todo,
+      onComplete: () async {
+        if (!mounted || _leaving) return false;
+        await _changeTask(task);
+        return true;
+      },
+      onChanged: _leaving
+          ? null
+          : ({timer, workTime, countdown}) async {
+              if (!mounted || _leaving) return null;
+              final changed = await _changeTask(
+                task.withTimer(
+                  timer: timer,
+                  workTime: workTime,
+                  countdown: countdown,
+                ),
+              );
+              if (changed != null) task = changed;
+              return changed?.todo;
+            },
+    );
+  }
+
   void _message(String message) {
     if (mounted) {
       ScaffoldMessenger.of(
@@ -567,45 +608,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      TodoTimer(
-                                        todo: documentTask(
-                                          _source,
-                                          item.offset,
-                                          item.text,
-                                          fallback: _session.note.modified,
-                                        ),
-                                        onChanged: _leaving
-                                            ? null
-                                            : ({
-                                                timer,
-                                                workTime,
-                                                countdown,
-                                              }) async {
-                                                _replace(
-                                                  updateDocumentTask(
-                                                    _source,
-                                                    item.offset,
-                                                    timer: timer,
-                                                    workTime: workTime,
-                                                    countdown: countdown,
-                                                    previousModified:
-                                                        _session.note.modified,
-                                                  ),
-                                                );
-                                                if (!await _session.save()) {
-                                                  throw StateError(
-                                                    _session.error!,
-                                                  );
-                                                }
-                                                return documentTask(
-                                                  _source,
-                                                  item.offset,
-                                                  item.text,
-                                                  fallback:
-                                                      _session.note.modified,
-                                                );
-                                              },
-                                      ),
+                                      _timerFor(item),
                                       PopupMenuButton<String>(
                                         tooltip: 'Task actions',
                                         enabled: !_leaving,

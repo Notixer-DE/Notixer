@@ -46,12 +46,14 @@ class TodoTimer extends StatefulWidget {
     required this.onChanged,
     this.directStart = false,
     this.onTimerClosed,
+    this.onComplete,
   });
 
   final QuickTodo todo;
   final ChangeTodoTimer? onChanged;
   final bool directStart;
   final VoidCallback? onTimerClosed;
+  final Future<bool> Function()? onComplete;
 
   @override
   State<TodoTimer> createState() => _TodoTimerState();
@@ -111,14 +113,20 @@ class _TodoTimerState extends State<TodoTimer> {
     }
   }
 
-  Future<void> _focus() async {
+  Future<void> _focus({bool start = false}) async {
     final update = widget.onChanged;
     if (_focusedTodo != null || update == null) return;
     final todo = ValueNotifier(widget.todo);
+    final complete = widget.onComplete;
     _focusedTodo = todo;
     final route = MaterialPageRoute<void>(
       fullscreenDialog: true,
-      builder: (_) => _FocusTimer(todo: todo, onChanged: update),
+      builder: (_) => _FocusTimer(
+        todo: todo,
+        onChanged: update,
+        startImmediately: start,
+        onComplete: complete,
+      ),
     );
     try {
       await Navigator.of(context).push(route);
@@ -162,11 +170,10 @@ class _TodoTimerState extends State<TodoTimer> {
       onSelected: _select,
       itemBuilder: (_) => [
         if (!todo.done) ...[
-          if (!quick)
-            const PopupMenuItem(
-              value: _TimerMenu.focus,
-              child: Text('Open focus timer'),
-            ),
+          const PopupMenuItem(
+            value: _TimerMenu.focus,
+            child: Text('Open focus timer'),
+          ),
           if (running)
             const PopupMenuItem(
               value: _TimerMenu.pause,
@@ -235,7 +242,9 @@ class _TodoTimerState extends State<TodoTimer> {
           ),
         IconButton(
           tooltip: 'Open focus timer',
-          onPressed: widget.onChanged == null ? null : _focus,
+          onPressed: widget.onChanged == null
+              ? null
+              : () => _focus(start: true),
           icon: Icon(running ? Icons.open_in_full : Icons.play_circle_outline),
         ),
         menu,
@@ -245,10 +254,17 @@ class _TodoTimerState extends State<TodoTimer> {
 }
 
 class _FocusTimer extends StatefulWidget {
-  const _FocusTimer({required this.todo, required this.onChanged});
+  const _FocusTimer({
+    required this.todo,
+    required this.onChanged,
+    required this.startImmediately,
+    this.onComplete,
+  });
 
   final ValueNotifier<QuickTodo> todo;
   final ChangeTodoTimer onChanged;
+  final bool startImmediately;
+  final Future<bool> Function()? onComplete;
 
   @override
   State<_FocusTimer> createState() => _FocusTimerState();
@@ -264,14 +280,79 @@ class _FocusTimerState extends State<_FocusTimer> {
         widget.todo.value.countdownMilliseconds ??
         const Duration(minutes: 25).inMilliseconds,
   );
-  bool _busy = false;
+  bool _busy = false, _expirySignaled = false;
+  int? _countdownEnd;
 
   @override
   void initState() {
     super.initState();
+    final todo = widget.todo.value;
+    _countdownEnd = todo.countdownEndAtWorkMilliseconds;
+    _expirySignaled =
+        todo.countdownRemainingAt(DateTime.now()) == Duration.zero;
+    _watchTimer();
+    widget.todo.addListener(_watchTimer);
+    if (widget.startImmediately && !todo.done && todo.timerStartedAt == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final current = widget.todo.value;
+        if (current.done || current.timerStartedAt != null) return;
+        unawaited(
+          _apply(
+            TodoTimerAction.start,
+            countdown: current.timerPaused
+                ? null
+                : (_mode == _FocusMode.countdown
+                      ? _countdownLength
+                      : Duration.zero),
+          ),
+        );
+      });
+    }
+  }
+
+  void _watchTimer() {
+    _ticker?.cancel();
+    final todo = widget.todo.value;
+    if (_countdownEnd != todo.countdownEndAtWorkMilliseconds) {
+      _countdownEnd = todo.countdownEndAtWorkMilliseconds;
+      _expirySignaled = false;
+    }
+    if (todo.timerStartedAt == null) return;
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (widget.todo.value.timerStartedAt != null) setState(() {});
+      if (!mounted) return;
+      final active = widget.todo.value;
+      if (!_expirySignaled &&
+          active.countdownRemainingAt(DateTime.now()) == Duration.zero) {
+        _expirySignaled = true;
+        unawaited(_signalExpiry());
+      }
+      setState(() {});
     });
+  }
+
+  Future<void> _signalExpiry() async {
+    try {
+      await SystemSound.play(SystemSoundType.alert);
+      await HapticFeedback.mediumImpact();
+    } on PlatformException {
+      // The visual announcement remains available on every platform.
+    } on MissingPluginException {
+      // Desktop embedders can omit system sounds and haptics.
+    }
+  }
+
+  Future<void> _completeTask() async {
+    final complete = widget.onComplete;
+    if (_busy || complete == null) return;
+    setState(() => _busy = true);
+    try {
+      if (await complete() && mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted) _showTimerError(context, error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _apply(
@@ -359,7 +440,7 @@ class _FocusTimerState extends State<_FocusTimer> {
                         textAlign: TextAlign.center,
                         style: expanded
                             ? text.headlineMedium
-                            : text.titleMedium,
+                            : text.headlineSmall,
                       ),
               ),
             ),
@@ -372,6 +453,7 @@ class _FocusTimerState extends State<_FocusTimer> {
   @override
   void dispose() {
     _ticker?.cancel();
+    widget.todo.removeListener(_watchTimer);
     super.dispose();
   }
 
@@ -482,9 +564,7 @@ class _FocusTimerState extends State<_FocusTimer> {
                     ],
                     Text(
                       _elapsedLabel(elapsed),
-                      style: countdown
-                          ? text.headlineMedium
-                          : text.displayMedium,
+                      style: countdown ? text.titleMedium : text.displayMedium,
                     ),
                     Text(switch ((running, todo.timerPaused)) {
                       (true, _) => 'Time tracked · Running',
@@ -532,6 +612,12 @@ class _FocusTimerState extends State<_FocusTimer> {
                           TextButton(
                             onPressed: _busy ? null : _setCountdown,
                             child: const Text('Set countdown'),
+                          ),
+                        if (!todo.done && widget.onComplete != null)
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : _completeTask,
+                            icon: const Icon(Icons.check),
+                            label: const Text('Complete task'),
                           ),
                       ],
                     ),

@@ -478,8 +478,8 @@ class KnowledgePageState extends State<KnowledgePage> {
     });
   }
 
-  Future<void> _changeTask(KnowledgeTask task) async {
-    if (_busy) return;
+  Future<bool> _changeTask(KnowledgeTask task) async {
+    if (_busy) return false;
     await _work(() async {
       if (task.quickTodo != null) {
         await _store.changeTask(task);
@@ -493,7 +493,9 @@ class KnowledgePageState extends State<KnowledgePage> {
       }
       await (widget.onChangeTask ?? _store.changeTask)(task);
     });
-    if (mounted && _error == null) await _search(keepResults: true);
+    final saved = _error == null;
+    if (mounted && saved) await _search(keepResults: true);
+    return saved;
   }
 
   Future<void> _syncTimerEdit() async {
@@ -506,10 +508,14 @@ class KnowledgePageState extends State<KnowledgePage> {
     }
   }
 
-  ChangeTodoTimer _timerUpdate(KnowledgeTask task) {
+  TodoTimer _timerFor(KnowledgeTask task) {
     final location = '${task.note.id}:${task.anchor}';
     var current = task;
-    return ({timer, workTime, countdown}) async {
+    Future<QuickTodo?> update({
+      TodoTimerAction? timer,
+      Duration? workTime,
+      Duration? countdown,
+    }) async {
       QuickTodo? updated;
       if (current.quickTodo case final quickTodo?) {
         updated = await _store.changeQuickTodoTimer(
@@ -536,7 +542,17 @@ class KnowledgePageState extends State<KnowledgePage> {
       }
       if (mounted) setState(() => _scan?.tasksByLocation[location] = current);
       return updated;
-    };
+    }
+
+    return TodoTimer(
+      todo: task.todo!,
+      directStart: widget.embedded,
+      onChanged: _busy ? null : update,
+      onComplete: () => _changeTask(current),
+      onTimerClosed: task.quickTodo == null
+          ? () => _search(keepResults: true)
+          : null,
+    );
   }
 
   Future<void> _quickTodo() async {
@@ -1058,15 +1074,7 @@ class KnowledgePageState extends State<KnowledgePage> {
                     ? Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (task.todo case final todo?)
-                            TodoTimer(
-                              todo: todo,
-                              directStart: widget.embedded,
-                              onChanged: _busy ? null : _timerUpdate(task),
-                              onTimerClosed: task.quickTodo == null
-                                  ? () => _search(keepResults: true)
-                                  : null,
-                            ),
+                          if (task.todo != null) _timerFor(task),
                           if (widget.embedded)
                             PopupMenuButton<String>(
                               tooltip: 'Task actions',
