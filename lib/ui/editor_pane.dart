@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show Picture;
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -93,7 +95,10 @@ class EditorPaneState extends State<EditorPane> {
   InkMoveGesture? _inkMove;
   List<InkStroke>? _transformOriginal;
   List<InkStroke> _transformPreview = [];
-  int? _transformRevision;
+  int? _transformRevision, _transformInkSequence;
+  Object? _transformRenderKey;
+  List<Picture> _transformPictures = [];
+  final _annotationTransform = _AnnotationTransformPreview();
   Offset _inkMoveStart = Offset.zero;
   int? _inkPointer;
   Offset _lastInkPosition = Offset.zero;
@@ -219,6 +224,7 @@ class EditorPaneState extends State<EditorPane> {
     navigation = PaneNavigation(editing, viewer);
     viewer.setSearchOptions(const PdfSearchOptions(searchAnnotations: false));
     editing.addListener(_documentChanged);
+    editing.annotationClipboard.addListener(_viewChanged);
     viewer.addListener(_updatePageTiles);
     widget.session.ready.then((_) {
       if (!mounted) return;
@@ -330,7 +336,8 @@ class EditorPaneState extends State<EditorPane> {
   void _documentChanged() {
     if (_transformOriginal != null &&
         (editing.tool != PdfEditTool.select ||
-            _transformRevision != editing.revisionId)) {
+            _transformRevision != editing.revisionId ||
+            _transformInkSequence != widget.session.ink.sequence)) {
       _clearTransformPreview();
     }
     _updatePageTiles();
@@ -933,6 +940,18 @@ class EditorPaneState extends State<EditorPane> {
   void _clearTransformPreview() {
     final originals = _transformOriginal;
     _transformOriginal = null;
+    _transformRenderKey = null;
+    _annotationTransform.value = null;
+    final pictures = _transformPictures;
+    _transformPictures = [];
+    if (pictures.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final picture in pictures) {
+          picture.dispose();
+        }
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
     if (originals == null) return;
     final ink = widget.session.ink;
     ink.clearPreview(_transformPreview.map((s) => s.id));
@@ -940,6 +959,36 @@ class EditorPaneState extends State<EditorPane> {
       ink.hide(stroke, false);
     }
     _transformPreview = [];
+  }
+
+  Future<void> _loadAnnotationTransformPictures(
+    int page,
+    List<(int, int)> slots,
+    int rotation,
+  ) async {
+    final key = _transformRenderKey = Object();
+    final model = editing.document.page(page);
+    for (final (_, index) in slots) {
+      final Picture? picture;
+      try {
+        picture = await PdfPageRenderer.renderAnnotationPicture(
+          model,
+          model.annotations[index],
+          rotation: rotation,
+        );
+      } catch (_) {
+        continue;
+      }
+      if (_transformRenderKey != key) {
+        picture?.dispose();
+        return;
+      }
+      if (picture != null) {
+        _transformPictures.add(picture);
+        // A preview may finish loading while the pointer is held still.
+        _annotationTransform.pictureReady();
+      }
+    }
   }
 
   Widget _selectionHandles() => ListenableBuilder(
@@ -992,7 +1041,13 @@ class EditorPaneState extends State<EditorPane> {
         rotation: (model.rotation + viewer.viewRotation) % 360,
         viewSize: global.size,
       );
-      return SelectionTransformOverlay(
+      Offset toLocal(Offset p) => geometry.toViewOffset(p.dx, p.dy) + origin;
+      Offset toPage(Offset p) {
+        final (x, y) = geometry.toPagePoint(p - origin);
+        return Offset(x, y);
+      }
+
+      final handles = SelectionTransformOverlay(
         key: ValueKey(('selection-handles', page)),
         // Keep move and 44px resize targets disjoint even for a dot or a
         // single thin line. The shared frame intentionally includes padding.
@@ -1001,21 +1056,40 @@ class EditorPaneState extends State<EditorPane> {
           width: bounds.width.clamp(112 / geometry.scale, double.infinity),
           height: bounds.height.clamp(112 / geometry.scale, double.infinity),
         ),
-        toLocal: (p) => geometry.toViewOffset(p.dx, p.dy) + origin,
-        toPage: (p) {
-          final v = geometry.toPagePoint(p - origin);
-          return Offset(v.$1, v.$2);
+        toLocal: toLocal,
+        toPage: toPage,
+        constrain: (value) {
+          final factor = notebookScaleLimit(
+            strokes,
+            math.sqrt(value.scaleX * value.scaleY),
+          );
+          return factor == 1
+              ? value
+              : SelectionTransform(
+                  origin: value.origin,
+                  delta: value.delta,
+                  scaleX: value.scaleX * factor,
+                  scaleY: value.scaleY * factor,
+                  rotation: value.rotation,
+                );
         },
         onStart: () {
           _clearTransformPreview();
           _transformRevision = editing.revisionId;
+          _transformInkSequence = ink.sequence;
           _transformOriginal = strokes;
           for (final stroke in strokes) {
             ink.hide(stroke, true);
           }
+          if (slots.isNotEmpty) {
+            unawaited(
+              _loadAnnotationTransformPictures(page, slots, geometry.rotation),
+            );
+          }
         },
         onUpdate: (value) {
           if (_transformOriginal == null) return;
+          _annotationTransform.value = value;
           ink.clearPreview(_transformPreview.map((s) => s.id));
           try {
             _transformPreview = [
@@ -1032,15 +1106,20 @@ class EditorPaneState extends State<EditorPane> {
               ink.showPreview(stroke);
             }
           } catch (_) {
-            // Oversized transformations must never replace valid originals.
             _clearTransformPreview();
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('The selection could not be transformed.'),
+              ),
+            );
           }
         },
         onFinish: (value, cancel) {
           if (!mounted) return;
           final valid =
               _transformOriginal != null &&
-              _transformRevision == editing.revisionId;
+              _transformRevision == editing.revisionId &&
+              _transformInkSequence == ink.sequence;
           _clearTransformPreview();
           if (cancel || !valid || value.isIdentity) return;
           try {
@@ -1065,6 +1144,35 @@ class EditorPaneState extends State<EditorPane> {
             }
           }
         },
+      );
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(
+            child: ValueListenableBuilder(
+              valueListenable: _annotationTransform,
+              builder: (context, value, _) {
+                if (value == null ||
+                    value.isIdentity ||
+                    _transformPictures.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                Offset map(Offset point) =>
+                    toLocal(value.map(toPage(origin + point * geometry.scale)));
+                return CustomPaint(
+                  key: const ValueKey('pdf-annotation-transform-preview'),
+                  painter: _AnnotationTransformPainter(
+                    List.of(_transformPictures),
+                    map(Offset.zero),
+                    map(const Offset(1, 0)),
+                    map(const Offset(0, 1)),
+                  ),
+                );
+              },
+            ),
+          ),
+          handles,
+        ],
       );
     },
   );
@@ -1937,8 +2045,10 @@ class EditorPaneState extends State<EditorPane> {
     _inkCache.clear();
     _eraserContact.dispose();
     _wholeErasePreview.dispose();
+    _annotationTransform.dispose();
     widget.session.ink.removeListener(_inkSelectionChanged);
     editing.removeListener(_documentChanged);
+    editing.annotationClipboard.removeListener(_viewChanged);
     viewer.removeListener(_updatePageTiles);
     _pageTilesChanges.dispose();
     navigation.dispose();
@@ -2088,7 +2198,9 @@ class EditorPaneState extends State<EditorPane> {
             if (widget.showChrome &&
                 widget.active &&
                 (editing.selectedAnnotationSlots.isNotEmpty ||
-                    widget.session.ink.selected.isNotEmpty))
+                    widget.session.ink.selected.isNotEmpty ||
+                    (editing.tool == PdfEditTool.select &&
+                        editing.hasAnnotationClipboard)))
               SizedBox(
                 height: 48,
                 child: SingleChildScrollView(
@@ -2101,9 +2213,21 @@ class EditorPaneState extends State<EditorPane> {
                         label: const Text('Copy'),
                       ),
                       TextButton.icon(
-                        onPressed: () {
-                          editing.pasteAnnotations(viewer.currentPage);
-                        },
+                        onPressed: editing.hasAnnotationClipboard
+                            ? () {
+                                try {
+                                  editing.pasteAnnotations(viewer.currentPage);
+                                } catch (error) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Could not paste the selection: $error',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
+                            : null,
                         icon: const Icon(Icons.paste),
                         label: const Text('Paste'),
                       ),
@@ -2302,4 +2426,53 @@ class _GesturePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GesturePainter old) => true;
+}
+
+class _AnnotationTransformPainter extends CustomPainter {
+  const _AnnotationTransformPainter(this.pictures, this.origin, this.x, this.y);
+
+  final List<Picture> pictures;
+  final Offset origin, x, y;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final horizontal = x - origin, vertical = y - origin;
+    canvas.saveLayer(
+      Offset.zero & size,
+      Paint()..color = const Color(0xbfffffff),
+    );
+    canvas.transform(
+      Matrix4(
+        horizontal.dx,
+        horizontal.dy,
+        0,
+        0,
+        vertical.dx,
+        vertical.dy,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        origin.dx,
+        origin.dy,
+        0,
+        1,
+      ).storage,
+    );
+    for (final picture in pictures) {
+      canvas.drawPicture(picture);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_AnnotationTransformPainter oldDelegate) => true;
+}
+
+class _AnnotationTransformPreview extends ValueNotifier<SelectionTransform?> {
+  _AnnotationTransformPreview() : super(null);
+
+  void pictureReady() => notifyListeners();
 }

@@ -298,41 +298,45 @@ class DocumentSession extends ChangeNotifier {
     _notifyStatus();
   }
 
-  void undo() {
-    if (_undo.isEmpty) return;
-    final command = _undo.removeLast();
+  void undo() => _replayHistory(_undo, _redo, reverse: true);
+
+  void redo() => _replayHistory(_redo, _undo, reverse: false);
+
+  void _replayHistory(
+    List<List<InkEdit?>> source,
+    List<List<InkEdit?>> destination, {
+    required bool reverse,
+  }) {
+    if (source.isEmpty || _replaying || _disposed) return;
+    final command = source.last;
+    final applied = <InkEdit?>[];
     _replaying = true;
     try {
-      for (final edit in command.reversed) {
-        if (edit == null) {
-          editing.undoPdf();
-        } else {
-          ink.apply(edit.inverse);
-        }
+      for (final edit in reverse ? command.reversed : command) {
+        _applyHistoryEdit(edit, reverse: reverse);
+        applied.add(edit);
       }
-      _redo.add(command);
+      source.removeLast();
+      destination.add(command);
+    } catch (failure) {
+      for (final edit in applied.reversed) {
+        _applyHistoryEdit(edit, reverse: !reverse);
+      }
+      error = 'Could not ${reverse ? 'undo' : 'redo'}: $failure';
+      _notifyStatus();
     } finally {
       _replaying = false;
       editing.inkChanged();
     }
   }
 
-  void redo() {
-    if (_redo.isEmpty) return;
-    final command = _redo.removeLast();
-    _replaying = true;
-    try {
-      for (final edit in command) {
-        if (edit == null) {
-          editing.redoPdf();
-        } else {
-          ink.apply(edit);
-        }
-      }
-      _undo.add(command);
-    } finally {
-      _replaying = false;
-      editing.inkChanged();
+  void _applyHistoryEdit(InkEdit? edit, {required bool reverse}) {
+    if (edit != null) {
+      ink.apply(reverse ? edit.inverse : edit);
+    } else if (reverse) {
+      editing.undoPdf();
+    } else {
+      editing.redoPdf();
     }
   }
 

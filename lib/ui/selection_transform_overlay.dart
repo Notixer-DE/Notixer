@@ -38,9 +38,11 @@ class SelectionTransformOverlay extends StatefulWidget {
     required this.onUpdate,
     required this.onFinish,
     this.moveEnabled = true,
+    this.constrain,
   });
   final Rect bounds;
   final bool moveEnabled;
+  final SelectionTransform Function(SelectionTransform)? constrain;
   final Offset Function(Offset) toLocal, toPage;
   final VoidCallback onStart;
   final ValueChanged<SelectionTransform> onUpdate;
@@ -107,8 +109,9 @@ class _SelectionTransformOverlayState extends State<SelectionTransformOverlay> {
             : (to.dy / from.dy).clamp(.05, 20),
       );
     }
-    setState(() => _value = value);
-    widget.onUpdate(value);
+    final constrained = widget.constrain?.call(value) ?? value;
+    setState(() => _value = constrained);
+    widget.onUpdate(constrained);
   }
 
   void _finish(bool cancel) {
@@ -143,11 +146,15 @@ class _SelectionTransformOverlayState extends State<SelectionTransformOverlay> {
     button: true,
     label: label,
     child: MouseRegion(
-      cursor: rotate
-          ? SystemMouseCursors.grab
-          : handle == null
-          ? SystemMouseCursors.move
-          : SystemMouseCursors.resizeUpLeftDownRight,
+      cursor: switch ((rotate, handle)) {
+        (true, _) => SystemMouseCursors.grab,
+        (_, null) => SystemMouseCursors.move,
+        (_, Offset(dx: 0)) => SystemMouseCursors.resizeUpDown,
+        (_, Offset(dy: 0)) => SystemMouseCursors.resizeLeftRight,
+        (_, final direction?) when direction.dx == direction.dy =>
+          SystemMouseCursors.resizeUpLeftDownRight,
+        _ => SystemMouseCursors.resizeUpRightDownLeft,
+      },
       child: Listener(
         // Flutter ends an accepted pan on a raw pointer cancellation.
         // Discard its preview before the recognizer can commit it.
@@ -179,89 +186,110 @@ class _SelectionTransformOverlayState extends State<SelectionTransformOverlay> {
       Rect.fromPoints(corners.first, corners.first),
       (rect, p) => rect.expandToInclude(Rect.fromPoints(p, p)),
     );
-    // Screen-space rotation target remains a usable 44px touch target at any zoom.
-    final rotatePoint = Offset(screen.center.dx, math.max(24, screen.top - 52));
-    return Focus(
-      focusNode: _focus,
-      onKeyEvent: (_, event) {
-        if (event is KeyDownEvent &&
-            event.logicalKey == LogicalKeyboardKey.escape &&
-            _value != null) {
-          _finish(true);
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: Stack(
-        key: _key,
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(painter: _FramePainter(corners, rotatePoint)),
-            ),
+    return LayoutBuilder(
+      builder: (context, limits) {
+        // Put the rotation handle outside the box even when its top is clipped.
+        final rotatePoint = switch (screen) {
+          _ when screen.top >= 76 => Offset(screen.center.dx, screen.top - 52),
+          _ when screen.bottom + 76 <= limits.maxHeight => Offset(
+            screen.center.dx,
+            screen.bottom + 52,
           ),
-          if (widget.moveEnabled)
-            Positioned.fromRect(
-              rect: screen.deflate(math.min(12, screen.shortestSide / 4)),
-              child: _target('Move selection', const SizedBox.expand()),
-            ),
-          for (final handle in const [
-            Offset(-1, -1),
-            Offset(0, -1),
-            Offset(1, -1),
-            Offset(-1, 0),
-            Offset(1, 0),
-            Offset(-1, 1),
-            Offset(0, 1),
-            Offset(1, 1),
-          ])
-            Positioned.fromRect(
-              rect: Rect.fromCenter(
-                center: local(
-                  Offset(
-                    bounds.left + bounds.width * (handle.dx + 1) / 2,
-                    bounds.top + bounds.height * (handle.dy + 1) / 2,
+          _ when screen.right + 76 <= limits.maxWidth => Offset(
+            screen.right + 52,
+            screen.center.dy,
+          ),
+          _ => Offset(math.max(24, screen.left - 52), screen.center.dy),
+        };
+        return Focus(
+          focusNode: _focus,
+          onKeyEvent: (_, event) {
+            if (event is KeyDownEvent &&
+                event.logicalKey == LogicalKeyboardKey.escape &&
+                _value != null) {
+              _finish(true);
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: Stack(
+            key: _key,
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _FramePainter(corners, rotatePoint),
                   ),
                 ),
-                width: 44,
-                height: 44,
               ),
-              child: _target(
-                'Resize selection ${handle.dx.toInt()},${handle.dy.toInt()}',
-                Center(
-                  child: Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: Border.all(
-                        color: const Color(0xff238b7e),
-                        width: 2,
+              if (widget.moveEnabled)
+                Positioned.fromRect(
+                  rect: screen.deflate(math.min(12, screen.shortestSide / 4)),
+                  child: _target('Move selection', const SizedBox.expand()),
+                ),
+              for (final handle in const [
+                Offset(-1, -1),
+                Offset(0, -1),
+                Offset(1, -1),
+                Offset(-1, 0),
+                Offset(1, 0),
+                Offset(-1, 1),
+                Offset(0, 1),
+                Offset(1, 1),
+              ])
+                Positioned.fromRect(
+                  rect: Rect.fromCenter(
+                    center: local(
+                      Offset(
+                        bounds.left + bounds.width * (handle.dx + 1) / 2,
+                        bounds.top + bounds.height * (handle.dy + 1) / 2,
                       ),
-                      shape: BoxShape.circle,
+                    ),
+                    width: 44,
+                    height: 44,
+                  ),
+                  child: _target(
+                    'Resize selection ${handle.dx.toInt()},${handle.dy.toInt()}',
+                    Center(
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          border: Border.all(
+                            color: const Color(0xff238b7e),
+                            width: 2,
+                          ),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                    handle: handle,
+                  ),
+                ),
+              Positioned.fromRect(
+                rect: Rect.fromCenter(
+                  center: rotatePoint,
+                  width: 44,
+                  height: 44,
+                ),
+                child: _target(
+                  'Rotate selection',
+                  const Center(
+                    child: Icon(
+                      Icons.rotate_right,
+                      color: Color(0xff238b7e),
+                      size: 22,
                     ),
                   ),
-                ),
-                handle: handle,
-              ),
-            ),
-          Positioned.fromRect(
-            rect: Rect.fromCenter(center: rotatePoint, width: 44, height: 44),
-            child: _target(
-              'Rotate selection',
-              const Center(
-                child: Icon(
-                  Icons.rotate_right,
-                  color: Color(0xff238b7e),
-                  size: 22,
+                  rotate: true,
                 ),
               ),
-              rotate: true,
-            ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -277,8 +305,16 @@ class _FramePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
     canvas.drawPath(Path()..addPolygon(corners, true), paint);
-    final top = corners.reduce((a, b) => a.dy < b.dy ? a : b);
-    canvas.drawLine(Offset(rotation.dx, top.dy), rotation, paint);
+    final sideMidpoints = [
+      for (var i = 0; i < corners.length; i++)
+        (corners[i] + corners[(i + 1) % corners.length]) / 2,
+    ];
+    final closest = sideMidpoints.reduce(
+      (a, b) => (rotation - a).distanceSquared < (rotation - b).distanceSquared
+          ? a
+          : b,
+    );
+    canvas.drawLine(closest, rotation, paint);
   }
 
   @override

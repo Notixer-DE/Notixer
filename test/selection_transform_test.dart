@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -9,6 +10,9 @@ import 'package:pdf_document/pdf_document.dart'
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/ink.dart';
+import 'package:noter/data/document_session.dart';
+import 'package:noter/data/notebook.dart';
+import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/selection_transform_overlay.dart';
 
 void main() {
@@ -77,6 +81,96 @@ void main() {
     final points = ink.index.strokes.single.points;
     expect(points[0], closeTo(15, .01));
     expect(points[1], closeTo(26, .01));
+  });
+
+  testWidgets('mixed drag previews PDF artwork and ink-only undo clears it', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('noter-transform-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    late LocalNotebookRepository repo;
+    final session = (await tester.runAsync(() async {
+      repo = LocalNotebookRepository(root);
+      final bytes = await createPaper('blank');
+      final note = await repo.create('Transform', bytes);
+      final session = DocumentSession(
+        note,
+        bytes,
+        repo,
+        preferencesStore: PdfMemoryPreferencesStore(),
+      );
+      await session.ready;
+      await session.toolReady;
+      return session;
+    }))!;
+    addTearDown(session.dispose);
+    final editing = session.editing;
+    await tester.runAsync(() async {
+      editing.apply(
+        (editor) => editor.addSquare(
+          0,
+          const PdfRect(220, 330, 260, 370),
+          fillColor: 0xffb0443a,
+        ),
+      );
+      await session.save();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EditorPane(
+            session: session,
+            active: true,
+            split: false,
+            onActivate: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final ink = session.ink;
+    final stroke = InkStroke(
+      id: 'preview-ink',
+      page: inkPageId(editing.document, 0),
+      order: 0,
+      color: 0xff123456,
+      width: 2,
+      points: Float32List.fromList([250, 350, .5, 280, 390, .5]),
+    );
+    await tester.runAsync(() async {
+      ink.apply(InkEdit(add: [stroke]));
+      await repo.flush();
+    });
+    editing.selectAnnotation(0, 0);
+    ink.select([stroke.id]);
+    await tester.pumpAndSettle();
+    final grip = find.bySemanticsLabel('Move selection');
+    final draft = find.byKey(
+      const ValueKey('pdf-annotation-transform-preview'),
+    );
+    final revision = editing.revisionId;
+    final drag = await tester.startGesture(tester.getCenter(grip));
+    await drag.moveBy(const Offset(36, 18));
+    for (var i = 0; i < 40 && draft.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(draft, findsOneWidget);
+    expect(ink.preview.strokes, isNotEmpty);
+    await tester.runAsync(() async {
+      editing.undo();
+      await repo.flush();
+    });
+    await tester.pump();
+    expect(editing.revisionId, revision);
+    expect(ink.index.strokes, isEmpty);
+    expect(ink.preview.strokes, isEmpty);
+    expect(draft, findsNothing);
+    await drag.up();
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

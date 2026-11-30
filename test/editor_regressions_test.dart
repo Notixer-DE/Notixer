@@ -197,6 +197,164 @@ void main() {
       await session.save();
     },
   );
+  test('lasso selects exact PDF slots even when names collide', () async {
+    final preferences = PdfEditingPreferences(
+      store: PdfMemoryPreferencesStore(),
+    );
+    final editing = PdfEditingController(
+      await createPaper('blank'),
+      preferences: preferences,
+    );
+    addTearDown(() {
+      editing.dispose();
+      preferences.dispose();
+    });
+    editing.apply((editor) {
+      editor.addSquare(0, const PdfRect(50, 50, 90, 90), name: 'reused');
+      editor.addSquare(0, const PdfRect(250, 250, 290, 290), name: 'reused');
+      editor.addSquare(
+        0,
+        const PdfRect(55, 55, 75, 75),
+        name: 'reused',
+        contents: 'Foreign',
+      );
+    });
+    editing.canEditAnnotation = (annotation) =>
+        annotation.contents != 'Foreign';
+    final revision = editing.revisionId;
+    expect(
+      lassoSelect(editing, 0, const [
+        Offset(25, 25),
+        Offset(110, 25),
+        Offset(110, 110),
+        Offset(25, 110),
+      ]),
+      1,
+    );
+    expect(editing.selectedAnnotationSlots, [(0, 0)]);
+    expect(editing.revisionId, revision);
+  });
+
+  test(
+    'mixed clipboard keeps relative geometry and fits a small destination page',
+    () async {
+      final bytes = await createPaper('blank');
+      final note = await repo.create('Mixed clipboard', bytes);
+      final session = DocumentSession(
+        note,
+        bytes,
+        repo,
+        preferencesStore: PdfMemoryPreferencesStore(),
+      );
+      await session.ready;
+      addTearDown(() async {
+        session.editing.annotationClipboard.clear();
+        session.dispose();
+        await repo.flush();
+      });
+      final editing = session.editing;
+      editing.addBlankPage(width: 110, height: 90);
+      editing.apply(
+        (editor) => editor.addSquare(0, const PdfRect(100, 100, 170, 170)),
+      );
+      final annotation = editing.document.page(0).annotations.single.rect;
+      final stroke = InkStroke(
+        id: 'mixed-stroke',
+        page: inkPageId(editing.document, 0),
+        order: 0,
+        color: 0xff123456,
+        width: 2,
+        points: Float32List.fromList([190, 110, .5, 240, 120, .5]),
+      );
+      session.ink.apply(InkEdit(add: [stroke]));
+      session.ink.select([stroke.id]);
+      editing.selectAnnotation(0, 0);
+      expect(editing.copySelectedAnnotations(), 2);
+      expect(editing.pasteAnnotations(1, at: (109, 89)), isTrue);
+      final page = editing.document.page(1);
+      final pasted = page.annotations.single.rect;
+      final ink = session.ink.index.strokes.singleWhere(
+        (value) => value.page == inkPageId(editing.document, 1),
+      );
+      final scale = pasted.width / annotation.width;
+      expect(scale, lessThan(1));
+      expect(
+        ink.points[0] - pasted.left,
+        closeTo((stroke.points[0] - annotation.left) * scale, .01),
+      );
+      expect(
+        ink.points[1] - pasted.bottom,
+        closeTo((stroke.points[1] - annotation.bottom) * scale, .01),
+      );
+      expect(page.cropBox.contains(pasted.left, pasted.bottom), isTrue);
+      expect(page.cropBox.contains(pasted.right, pasted.top), isTrue);
+      expect(
+        page.cropBox.contains(ink.bounds.right, ink.bounds.bottom),
+        isTrue,
+      );
+      editing.undo();
+      expect(editing.document.page(1).annotations, isEmpty);
+      expect(session.ink.index.strokes.single.id, stroke.id);
+      editing.redo();
+      expect(editing.document.page(1).annotations, hasLength(1));
+      expect(session.ink.index.strokes, hasLength(2));
+      editing.annotationClipboard.clear();
+      expect(editing.hasAnnotationClipboard, isFalse);
+      await session.save();
+    },
+  );
+
+  test(
+    'failed mixed history replay restores the PDF and keeps its redo entry',
+    () async {
+      final bytes = await createPaper('blank');
+      final note = await repo.create('Undo', bytes);
+      final session = DocumentSession(
+        note,
+        bytes,
+        repo,
+        preferencesStore: PdfMemoryPreferencesStore(),
+      );
+      await session.ready;
+      addTearDown(() async {
+        session.dispose();
+        await repo.flush();
+      });
+      final editing = session.editing;
+      final ink = session.ink;
+      final stroke = InkStroke(
+        id: 'redo',
+        page: inkPageId(editing.document, 0),
+        order: 0,
+        color: 0xff123456,
+        width: 2,
+        points: Float32List.fromList([30, 30, .5]),
+      );
+      session.transaction(() {
+        editing.apply(
+          (editor) => editor.addSquare(0, const PdfRect(50, 50, 90, 90)),
+        );
+        ink.apply(InkEdit(add: [stroke]));
+      });
+      editing.undo();
+      final rejecting = _RejectingHistoryInk(ink.snapshot());
+      session.ink = rejecting;
+      try {
+        editing.redo();
+        expect(editing.document.page(0).annotations, isEmpty);
+        expect(editing.canRedo, isTrue);
+        expect(session.error, contains('Could not redo'));
+      } finally {
+        session.ink = ink;
+        rejecting.dispose();
+      }
+      editing.redo();
+      expect(editing.document.page(0).annotations, hasLength(1));
+      expect(ink.index.strokes.single.id, stroke.id);
+      await session.save();
+    },
+  );
+
   test(
     'lasso rotates and scales PDF handwriting, text and images without losing orientation',
     () async {
@@ -271,4 +429,11 @@ void main() {
       expect(editing.bytes, orderedEquals(original));
     },
   );
+}
+
+class _RejectingHistoryInk extends InkController {
+  _RejectingHistoryInk(super.document);
+
+  @override
+  void apply(InkEdit edit) => throw StateError('Ink limit');
 }
