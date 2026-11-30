@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:pdf_document/pdf_document.dart';
 import '../data/document_session.dart';
 import '../data/notebook.dart';
 import '../data/ink.dart';
+import '../data/keyboard_shortcuts.dart';
 import '../data/ink_pdf_controller.dart';
 import '../editor/operations.dart';
 import 'template_library.dart';
@@ -18,11 +18,19 @@ class PageManager extends StatefulWidget {
     required this.currentPage,
     required this.onPage,
     required this.onCopyTo,
+    this.shortcuts,
+    this.onSavePageTemplate,
+    this.onSaveNotebookTemplate,
+    this.canToggleThumbnails = false,
   });
   final DocumentSession session;
   final int currentPage;
   final ValueChanged<int> onPage;
   final Future<void> Function(Notebook, List<int>) onCopyTo;
+  final KeyboardShortcuts? shortcuts;
+  final Future<void> Function(int)? onSavePageTemplate;
+  final Future<void> Function()? onSaveNotebookTemplate;
+  final bool canToggleThumbnails;
   @override
   State<PageManager> createState() => _PageManagerState();
 }
@@ -31,19 +39,32 @@ class _PageManagerState extends State<PageManager> {
   InkPdfController get editing => widget.session.editing;
   final Set<int> selected = {};
   final _inkCache = InkPathCache();
+  int? _pageRevision;
+  Map<String, int> _pageIndices = {};
   bool busy = false;
   @override
   void initState() {
     super.initState();
     selected.add(widget.currentPage);
+    _indexPages();
     editing.addListener(_changed);
+  }
+
+  void _indexPages() {
+    if (_pageRevision == editing.revisionId) return;
+    _pageRevision = editing.revisionId;
+    final document = editing.document;
+    _pageIndices = {
+      for (var i = 0; i < document.pageCount; i++) inkPageId(document, i): i,
+    };
   }
 
   void _changed() {
     if (mounted) {
-      setState(
-        () => selected.removeWhere((i) => i >= editing.document.pageCount),
-      );
+      setState(() {
+        _indexPages();
+        selected.removeWhere((i) => i >= editing.document.pageCount);
+      });
     }
   }
 
@@ -203,6 +224,12 @@ class _PageManagerState extends State<PageManager> {
                     style: TextStyle(fontWeight: FontWeight.w500, fontSize: 16),
                   ),
                 ),
+                if (widget.canToggleThumbnails)
+                  IconButton(
+                    tooltip: 'Toggle page thumbnails',
+                    icon: const Icon(Icons.view_sidebar_outlined),
+                    onPressed: busy ? null : () => Navigator.pop(context, true),
+                  ),
                 IconButton(
                   tooltip: 'Close',
                   onPressed: () => Navigator.pop(context),
@@ -228,6 +255,63 @@ class _PageManagerState extends State<PageManager> {
                   }),
                   child: const Text('Select all'),
                 ),
+                IconButton(
+                  tooltip:
+                      widget.shortcuts?.tooltip('Undo', AppShortcut.undo) ??
+                      'Undo',
+                  icon: const Icon(Icons.undo),
+                  onPressed: busy || !editing.canUndo ? null : editing.undo,
+                ),
+                IconButton(
+                  tooltip:
+                      widget.shortcuts?.tooltip('Redo', AppShortcut.redo) ??
+                      'Redo',
+                  icon: const Icon(Icons.redo),
+                  onPressed: busy || !editing.canRedo ? null : editing.redo,
+                ),
+                IconButton(
+                  tooltip: 'Add blank page',
+                  icon: const Icon(Icons.note_add_outlined),
+                  onPressed: busy
+                      ? null
+                      : () => run(() {
+                          final at = selected.isEmpty
+                              ? editing.document.pageCount
+                              : pages.last + 1;
+                          editing.addBlankPage(at: at);
+                          setState(
+                            () => selected
+                              ..clear()
+                              ..add(at),
+                          );
+                        }),
+                ),
+                if (widget.onSavePageTemplate != null ||
+                    widget.onSaveNotebookTemplate != null)
+                  PopupMenuButton<bool>(
+                    tooltip: 'Save template',
+                    enabled: !busy,
+                    onSelected: (onePage) => run(() async {
+                      if (onePage && selected.length == 1) {
+                        await widget.onSavePageTemplate?.call(selected.single);
+                      } else if (!onePage) {
+                        await widget.onSaveNotebookTemplate?.call();
+                      }
+                    }),
+                    itemBuilder: (_) => [
+                      if (widget.onSavePageTemplate != null)
+                        PopupMenuItem(
+                          value: true,
+                          enabled: selected.length == 1,
+                          child: const Text('Save selected page as template'),
+                        ),
+                      if (widget.onSaveNotebookTemplate != null)
+                        const PopupMenuItem(
+                          value: false,
+                          child: Text('Save note as template'),
+                        ),
+                    ],
+                  ),
                 IconButton(
                   tooltip: 'Move selection up',
                   onPressed: busy || selected.isEmpty
@@ -307,80 +391,122 @@ class _PageManagerState extends State<PageManager> {
           ),
           BusyProgress(busy: busy),
           Expanded(
-            child: ReorderableListView.builder(
+            child: GridView.builder(
+              padding: const EdgeInsets.all(12),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 170,
+                mainAxisExtent: 176,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+              ),
               itemCount: editing.document.pageCount,
-              buildDefaultDragHandles: false,
-              onReorderItem: (from, to) {
-                if (busy || from == to) return;
-                editing.finishInk();
-                editing.clearPageSelection();
-                editing.movePage(from, to);
-                setState(
-                  () => selected
-                    ..clear()
-                    ..add(to),
-                );
-              },
+              findChildIndexCallback: (key) =>
+                  key is ValueKey<String> ? _pageIndices[key.value] : null,
               itemBuilder: (context, index) {
                 final page = editing.document.page(index);
-                final side = page.rotation % 180 != 0;
-                final width = side ? page.cropBox.height : page.cropBox.width;
-                final height = side ? page.cropBox.width : page.cropBox.height;
-                return SizedBox(
-                  key: ValueKey(inkPageId(editing.document, index)),
-                  height: 120,
-                  child: Row(
-                    children: [
-                      Checkbox(
-                        value: selected.contains(index),
-                        onChanged: busy
-                            ? null
-                            : (value) => setState(() {
-                                if (value == true) {
-                                  selected.add(index);
-                                } else {
-                                  selected.remove(index);
-                                }
-                              }),
-                      ),
-                      SizedBox(
-                        width: 72,
-                        height: 100,
-                        child: Center(
-                          child: SizedBox(
-                            width: width * math.min(72 / width, 100 / height),
-                            height: height * math.min(72 / width, 100 / height),
-                            child: InkPagePreview(
-                              page: page,
-                              pageId: inkPageId(editing.document, index),
-                              controller: widget.session.ink,
-                              cache: _inkCache,
+                final rotated = page.rotation % 180 != 0;
+                final width = rotated
+                    ? page.cropBox.height
+                    : page.cropBox.width;
+                final height = rotated
+                    ? page.cropBox.width
+                    : page.cropBox.height;
+                final ratio = width > 0 && height > 0 ? width / height : .75;
+                final key = inkPageId(editing.document, index);
+                final label = 'Page ${index + 1}';
+                return DragTarget<int>(
+                  key: ValueKey(key),
+                  onWillAcceptWithDetails: (details) =>
+                      !busy && details.data != index,
+                  onAcceptWithDetails: (details) => run(() {
+                    editing.clearPageSelection();
+                    editing.movePage(details.data, index);
+                    setState(
+                      () => selected
+                        ..clear()
+                        ..add(index),
+                    );
+                  }),
+                  builder: (context, hovering, _) => Material(
+                    color: hovering.isNotEmpty || selected.contains(index)
+                        ? Theme.of(context).colorScheme.primaryContainer
+                        : Theme.of(context).colorScheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Checkbox(
+                              semanticLabel: 'Select $label',
+                              value: selected.contains(index),
+                              onChanged: busy
+                                  ? null
+                                  : (value) => setState(() {
+                                      if (value == true) {
+                                        selected.add(index);
+                                      } else {
+                                        selected.remove(index);
+                                      }
+                                    }),
+                            ),
+                            Draggable<int>(
+                              data: index,
+                              maxSimultaneousDrags: busy ? 0 : 1,
+                              feedback: Material(
+                                elevation: 4,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Text(label),
+                                ),
+                              ),
+                              child: Tooltip(
+                                message: 'Move $label',
+                                child: const Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: Icon(Icons.drag_handle),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Expanded(
+                          child: InkWell(
+                            onTap: busy
+                                ? null
+                                : () {
+                                    widget.onPage(index);
+                                    Navigator.pop(context);
+                                  },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              child: Center(
+                                child: AspectRatio(
+                                  aspectRatio: ratio,
+                                  child: InkPagePreview(
+                                    page: page,
+                                    pageId: key,
+                                    controller: widget.session.ink,
+                                    cache: _inkCache,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextButton(
-                          onPressed: () {
-                            widget.onPage(index);
-                            Navigator.pop(context);
-                          },
-                          child: Text(
-                            'Page ${index + 1}',
-                            textAlign: TextAlign.left,
-                          ),
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () {
+                                  widget.onPage(index);
+                                  Navigator.pop(context);
+                                },
+                          child: Text(label),
                         ),
-                      ),
-                      ReorderableDragStartListener(
-                        index: index,
-                        enabled: !busy,
-                        child: const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Icon(Icons.drag_handle),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
               },

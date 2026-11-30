@@ -115,6 +115,85 @@ class EditorToolbar extends StatelessWidget {
         ),
         icon: Icon(icon, size: 18),
       );
+      final selectionTools = [
+        (
+          'Lasso selection',
+          Icons.gesture,
+          onLasso,
+          AppShortcut.pdfLasso,
+          lassoActive,
+        ),
+        (
+          'Select text',
+          Icons.highlight_alt,
+          onTextSelection,
+          AppShortcut.pdfSelectText,
+          normal && editing.tool == null,
+        ),
+        (
+          'Select',
+          Icons.near_me_outlined,
+          () => onTool(PdfEditTool.select),
+          AppShortcut.pdfSelect,
+          normal && editing.tool == PdfEditTool.select,
+        ),
+      ];
+      final insertTools =
+          <(String, IconData, VoidCallback, AppShortcut?, bool)>[
+            (
+              'Insert text',
+              Icons.text_fields_outlined,
+              () => onTool(PdfEditTool.freeText),
+              AppShortcut.pdfInsertText,
+              normal && editing.tool == PdfEditTool.freeText,
+            ),
+            ('Insert image', Icons.image_outlined, onImage, null, false),
+            (
+              'Draw study cover',
+              Icons.rectangle_outlined,
+              onTape,
+              null,
+              tapeActive,
+            ),
+          ];
+      Widget toolMenu(
+        String label,
+        IconData icon,
+        List<(String, IconData, VoidCallback, AppShortcut?, bool)> options,
+      ) => IconButton(
+        tooltip: label,
+        icon: Icon(icon),
+        onPressed: !session.toolsReady
+            ? null
+            : () async {
+                final route = DialogRoute<VoidCallback>(
+                  context: context,
+                  builder: (context) => SimpleDialog(
+                    title: Text(label),
+                    children: [
+                      for (final (label, icon, action, shortcut, selected)
+                          in options)
+                        ListTile(
+                          selected: selected,
+                          leading: Icon(icon),
+                          title: Text(
+                            shortcut == null
+                                ? label
+                                : shortcuts?.tooltip(label, shortcut) ?? label,
+                          ),
+                          onTap: () => Navigator.pop(context, action),
+                        ),
+                    ],
+                  ),
+                );
+                final action = await Navigator.of(
+                  context,
+                  rootNavigator: true,
+                ).push(route);
+                await route.completed;
+                if (context.mounted) action?.call();
+              },
+      );
       return LayoutBuilder(
         builder: (context, constraints) => WorkspaceToolbar(
           child: Row(
@@ -144,14 +223,6 @@ class EditorToolbar extends StatelessWidget {
                       selected: editing.tool == PdfEditTool.eraser,
                     ),
                     tool(
-                      'Lasso selection',
-                      Icons.gesture,
-                      onLasso,
-                      shortcut: AppShortcut.pdfLasso,
-                      selected:
-                          lassoActive && editing.tool == PdfEditTool.select,
-                    ),
-                    tool(
                       'Undo',
                       Icons.undo,
                       editing.canUndo ? editing.undo : null,
@@ -163,20 +234,16 @@ class EditorToolbar extends StatelessWidget {
                       editing.canRedo ? editing.redo : null,
                       shortcut: AppShortcut.redo,
                     ),
-                    tool(
-                      'Select text',
-                      Icons.highlight_alt,
-                      onTextSelection,
-                      shortcut: AppShortcut.pdfSelectText,
-                      selected: normal && editing.tool == null,
-                    ),
-                    tool(
-                      'Select',
-                      Icons.near_me_outlined,
-                      () => onTool(PdfEditTool.select),
-                      shortcut: AppShortcut.pdfSelect,
-                      selected: normal && editing.tool == PdfEditTool.select,
-                    ),
+                    if (!NoterTheme.mobileLayout(constraints.maxWidth))
+                      for (final (label, icon, action, shortcut, selected)
+                          in selectionTools)
+                        tool(
+                          label,
+                          icon,
+                          action,
+                          shortcut: shortcut,
+                          selected: selected,
+                        ),
                     tool(
                       'Straight strokes (ruler)',
                       Icons.straighten,
@@ -260,24 +327,27 @@ class EditorToolbar extends StatelessWidget {
                         ),
                       ),
                     const ToolbarSeparator(),
-                    tool(
-                      'Insert text',
-                      Icons.text_fields_outlined,
-                      () => onTool(PdfEditTool.freeText),
-                      shortcut: AppShortcut.pdfInsertText,
-                      selected: normal && editing.tool == PdfEditTool.freeText,
-                    ),
-                    tool('Insert image', Icons.image_outlined, onImage),
-                    tool(
-                      'Draw study cover',
-                      Icons.rectangle_outlined,
-                      onTape,
-                      selected:
-                          tapeActive && editing.tool == PdfEditTool.select,
-                    ),
+                    if (!NoterTheme.mobileLayout(constraints.maxWidth))
+                      for (final (label, icon, action, shortcut, selected)
+                          in insertTools)
+                        tool(
+                          label,
+                          icon,
+                          action,
+                          shortcut: shortcut,
+                          selected: selected,
+                        ),
                   ],
                 ),
               ),
+              if (NoterTheme.mobileLayout(constraints.maxWidth)) ...[
+                toolMenu('Selection tools', Icons.gesture, selectionTools),
+                toolMenu(
+                  'Insert and study tools',
+                  Icons.add_box_outlined,
+                  insertTools,
+                ),
+              ],
               if (!NoterTheme.mobileLayout(constraints.maxWidth) &&
                   constraints.maxWidth >= 900)
                 for (final (_, c) in drawingPalette)
