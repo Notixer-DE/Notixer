@@ -175,6 +175,8 @@ Media is stored in version-5 notebook archives and participates in tags, folders
 
 Sync reuses local winners instead of downloading unchanged payloads, transfers up to four encrypted blocks concurrently, validates and reuses downloaded blocks, and shares one revision-list snapshot across the document and preference phases. Attachment archives have deterministic timestamps so unchanged source/attachments do not create false revisions. Automatic preference sync checks a local fingerprint before processing payloads or discovering revisions; explicit full sync always checks remote changes.
 
+Apple platform build and signing instructions are available in [Apple platform builds](docs/apple-builds.md).
+
 ## License
 
 Copyright (c) 2026 Notixer-DE.

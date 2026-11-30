@@ -16,7 +16,11 @@ typedef LiveCredentials = ({Uri server, String token, SyncCrypto crypto});
 
 class SyncController extends ChangeNotifier {
   SyncController(this.repository, {FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage =
+          storage ??
+          const FlutterSecureStorage(
+            mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+          );
   final LocalNotebookRepository repository;
   final FlutterSecureStorage _storage;
   ServerRemote? _remote;

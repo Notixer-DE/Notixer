@@ -1,0 +1,123 @@
+name: Apple builds
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.5
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.5.app
+          xcodebuild -version
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.0'
+          channel: stable
+          cache: true
+      - name: Build and verify macOS application
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter build macos --release
+          app=build/macos/Build/Products/Release/Notixer.app
+          test -x "$app/Contents/MacOS/Notixer"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = de.noter.noter
+          lipo -archs "$app/Contents/MacOS/Notixer"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/Notixer" >"$RUNNER_TEMP/notixer-macos.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 8
+          if ! kill -0 "$pid"; then
+            cat "$RUNNER_TEMP/notixer-macos.log"
+            exit 1
+          fi
+          mkdir -p dist
+          cp LICENSE COPYRIGHT assets/fonts/roboto/Roboto_LICENSE.txt dist/
+          notices="$(find "$app" -type f -path '*/flutter_assets/NOTICES.Z' -print -quit)"
+          test -n "$notices"
+          gzip -t "$notices"
+          ditto "$app" dist/Notixer.app
+          ditto -c -k --sequesterRsrc --keepParent dist "$RUNNER_TEMP/notixer-macos-preview.zip"
+          unzip -tq "$RUNNER_TEMP/notixer-macos-preview.zip"
+          cd "$RUNNER_TEMP"
+          shasum -a 256 notixer-macos-preview.zip > notixer-macos-preview.sha256
+          shasum -a 256 -c notixer-macos-preview.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-preview
+          path: |
+            ${{ runner.temp }}/notixer-macos-preview.zip
+            ${{ runner.temp }}/notixer-macos-preview.sha256
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.5
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.5.app
+          xcodebuild -version
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.0'
+          channel: stable
+          cache: true
+      - name: Build, install and launch on an iPhone simulator
+        run: |
+          set -euo pipefail
+          simulator="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-5"]
+          print(next(item["udid"] for item in devices if item["name"] == "iPhone 17"))
+          ')"
+          xcrun simctl boot "$simulator"
+          flutter pub get --enforce-lockfile
+          flutter build ios --simulator --debug
+          xcrun simctl bootstatus "$simulator" -b
+          xcrun simctl install "$simulator" build/ios/iphonesimulator/Runner.app
+          xcrun simctl launch "$simulator" de.noter.noter
+          sleep 5
+          xcrun simctl terminate "$simulator" de.noter.noter
+      - name: Verify unsigned device build
+        run: |
+          set -euo pipefail
+          flutter build ios --release --no-codesign
+          app=build/ios/iphoneos/Runner.app
+          test -x "$app/Runner"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = de.noter.noter
+          test "$(lipo -archs "$app/Runner")" = arm64
+          mkdir -p dist
+          cp LICENSE COPYRIGHT assets/fonts/roboto/Roboto_LICENSE.txt dist/
+          notices="$(find "$app" -type f -path '*/flutter_assets/NOTICES.Z' -print -quit)"
+          test -n "$notices"
+          gzip -t "$notices"
+          ditto "$app" dist/Notixer.app
+          ditto -c -k --sequesterRsrc --keepParent dist "$RUNNER_TEMP/notixer-ios-unsigned.zip"
+          unzip -tq "$RUNNER_TEMP/notixer-ios-unsigned.zip"
+          cd "$RUNNER_TEMP"
+          shasum -a 256 notixer-ios-unsigned.zip > notixer-ios-unsigned.sha256
+          shasum -a 256 -c notixer-ios-unsigned.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-device-build
+          path: |
+            ${{ runner.temp }}/notixer-ios-unsigned.zip
+            ${{ runner.temp }}/notixer-ios-unsigned.sha256
+          if-no-files-found: error
