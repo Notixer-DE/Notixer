@@ -120,10 +120,12 @@ class _SinglePageViewState extends State<SinglePageView> {
     }
   }
 
-  Future<void> _jump(int page, {bool fit = false}) async {
+  double? get _manualZoom =>
+      _hasFitted && (viewer.zoom - _fitZoom).abs() > .001 ? viewer.zoom : null;
+
+  Future<void> _jump(int page, {double? previousZoom}) async {
     final generation = ++_generation;
-    final preserveZoom =
-        _hasFitted && !fit && (viewer.zoom - _fitZoom).abs() > .001;
+    final zoom = previousZoom ?? _manualZoom;
     viewer.pinnedPage = page.clamp(0, widget.editing.document.pageCount - 1);
     _structure = _pageStructure();
     _fitting = true;
@@ -142,10 +144,8 @@ class _SinglePageViewState extends State<SinglePageView> {
           math.max(1, viewport.width - 16) / rect.width,
           math.max(1, viewport.height - 16) / rect.height,
         );
-    if (!preserveZoom) {
-      viewer.setZoom(_fitZoom);
-      _hasFitted = true;
-    }
+    viewer.setZoom(zoom ?? _fitZoom);
+    _hasFitted = true;
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || generation != _generation) return;
     await viewer.jumpWithoutHistory(viewer.currentPage);
@@ -312,9 +312,10 @@ class _SinglePageViewState extends State<SinglePageView> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       if (_size != constraints.biggest) {
+        final zoom = _manualZoom;
         _size = constraints.biggest;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _jump(viewer.currentPage, fit: true);
+          if (mounted) _jump(viewer.currentPage, previousZoom: zoom);
         });
       }
       return Listener(

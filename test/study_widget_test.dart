@@ -265,7 +265,13 @@ void main() {
       await tester.tap(find.text('Lecture · Page 2'));
       await waitStudyIo(
         tester,
-        () => find.byType(EditorPage).evaluate().isNotEmpty,
+        () =>
+            find.text('Reveal answer').evaluate().isNotEmpty &&
+            tester
+                    .state<EditorPaneState>(find.byType(EditorPane))
+                    .viewer
+                    .currentPage ==
+                1,
       );
       final editor = tester.widget<EditorPage>(find.byType(EditorPage));
       expect(editor.note.id, session.note.id);
