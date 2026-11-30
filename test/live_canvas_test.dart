@@ -286,7 +286,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Pen color'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Blue'));
+      await tester.tap(find.text('Royal blue'));
       await tester.pumpAndSettle();
       await tester.sendEventToBinding(pen.down(center));
       await tester.sendEventToBinding(pen.up());

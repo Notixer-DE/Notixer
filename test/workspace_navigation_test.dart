@@ -261,9 +261,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await settleFileIo(
       tester,
-      () => find.text('All tasks due today').evaluate().isNotEmpty,
+      () => find.text('All to-dos due today').evaluate().isNotEmpty,
     );
-    await tester.tap(find.text('All tasks due today'));
+    await tester.tap(find.text('All to-dos due today'));
     final today = find.widgetWithText(ChoiceChip, 'Today');
     await settleFileIo(
       tester,
