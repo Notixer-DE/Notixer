@@ -152,26 +152,13 @@ Future<void> main() async {
     runApp(
       RepaintBoundary(
         key: boundary,
-        child: Builder(
-          builder: (context) {
-            final app =
-                NoterApp(repository: repository).build(context) as MaterialApp;
-            return MaterialApp(
-              navigatorKey: navigator,
-              theme: app.theme,
-              locale: app.locale,
-              supportedLocales: app.supportedLocales,
-              localizationsDelegates: app.localizationsDelegates,
-              debugShowCheckedModeBanner: false,
-              home: app.home,
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(size: ResponsiveBinding.size),
-                child: child!,
-              ),
-            );
-          },
+        child: NoterApp(
+          navigatorKey: navigator,
+          repository: repository,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(size: ResponsiveBinding.size),
+            child: child!,
+          ),
         ),
       ),
     );

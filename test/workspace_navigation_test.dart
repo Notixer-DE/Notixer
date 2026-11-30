@@ -8,6 +8,7 @@ import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/quick_todos.dart';
+import 'package:noter/main.dart';
 import 'package:noter/ui/document_workspace.dart';
 import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/journal_calendar.dart';
@@ -54,6 +55,53 @@ void main() {
       () => find.text('Due tasks').evaluate().isNotEmpty,
     );
   }
+
+  testWidgets(
+    'appearance follows the system and persists an explicit override',
+    (tester) async {
+      final dispatcher = tester.binding.platformDispatcher;
+      dispatcher.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(dispatcher.clearPlatformBrightnessTestValue);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(850, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(NoterApp(repository: repository));
+      await settleFileIo(
+        tester,
+        () => find.text('Due tasks').evaluate().isNotEmpty,
+      );
+      Brightness appearance() =>
+          Theme.of(tester.element(find.byType(DocumentWorkspace))).brightness;
+      expect(appearance(), Brightness.dark);
+      await tester.tap(_destination('more'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      final field = find.byType(DropdownButton<ThemeMode>);
+      expect(
+        tester.widget<DropdownButton<ThemeMode>>(field).value,
+        ThemeMode.system,
+      );
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Light').last);
+      await settleFileIo(tester, () => appearance() == Brightness.light);
+      final saved = await tester.runAsync(() async {
+        final display = LocalNotebookRepository(
+          root,
+        ).catalog.displayPreferences;
+        await display.load();
+        return display.appearance;
+      });
+      expect(saved, 'light');
+      expect(
+        repository.catalog.displayPreferences.toJson()['values'],
+        isNot(contains('appearance')),
+      );
+      await _disposeWorkspace(tester, repository);
+    },
+  );
 
   testWidgets('Ctrl+F finds Markdown in its tab and replaces only in Edit', (
     tester,

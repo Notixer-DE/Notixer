@@ -6,22 +6,26 @@ abstract final class NoterTheme {
   static const accent = Color(0xFF1D766B);
   static const accentStrong = Color(0xFF176B61);
 
-  static ButtonStyle selectableIconStyle(ButtonStyle base, Color unselected) =>
-      base.copyWith(
-        foregroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.disabled)) return null;
-          return states.contains(WidgetState.selected)
-              ? accentStrong
-              : unselected;
-        }),
-        backgroundColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.selected) &&
-                  !states.contains(WidgetState.disabled)
-              ? active
-              : null,
-        ),
-      );
+  static ButtonStyle selectableIconStyle(
+    ButtonStyle base,
+    Color unselected, {
+    Color selectionColor = active,
+    Color selectedForeground = accentStrong,
+  }) => base.copyWith(
+    foregroundColor: WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.disabled)) return null;
+      return states.contains(WidgetState.selected)
+          ? selectedForeground
+          : unselected;
+    }),
+    backgroundColor: WidgetStateProperty.resolveWith(
+      (states) =>
+          states.contains(WidgetState.selected) &&
+              !states.contains(WidgetState.disabled)
+          ? selectionColor
+          : null,
+    ),
+  );
   static const ink = Color(0xFF293139);
   static const secondary = Color(0xFF869197);
   // Small, informative text needs more contrast than decorative muted icons.
@@ -88,22 +92,44 @@ abstract final class NoterTheme {
     );
   }
 
-  static ThemeData get light {
-    final scheme = ColorScheme.fromSeed(seedColor: accent).copyWith(
-      primary: accent,
-      onPrimary: Colors.white,
-      primaryContainer: active,
-      onPrimaryContainer: accentStrong,
-      secondary: accent,
-      secondaryContainer: active,
-      onSecondaryContainer: accentStrong,
-      surface: Colors.white,
-      onSurface: ink,
-      onSurfaceVariant: muted,
-      surfaceContainerHighest: workspace,
-      outline: secondary,
-      outlineVariant: border,
-    );
+  static final light = _build(Brightness.light);
+  static final dark = _build(Brightness.dark);
+
+  static ThemeData _build(Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    final accent = dark ? const Color(0xff8bd6c7) : NoterTheme.accent;
+    final accentStrong = dark
+        ? const Color(0xffbceadd)
+        : NoterTheme.accentStrong;
+    final ink = dark ? const Color(0xffe8eeed) : NoterTheme.ink;
+    final muted = dark ? const Color(0xffaebbb8) : NoterTheme.muted;
+    final background = dark ? const Color(0xff192322) : NoterTheme.background;
+    final workspace = dark ? const Color(0xff101918) : NoterTheme.workspace;
+    final active = dark ? const Color(0xff2b4943) : NoterTheme.active;
+    final border = dark ? const Color(0xff3d5350) : NoterTheme.border;
+    final controlBorder = dark
+        ? const Color(0xff829591)
+        : NoterTheme.controlBorder;
+    final onAccent = dark ? const Color(0xff103630) : Colors.white;
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: accent,
+          brightness: brightness,
+        ).copyWith(
+          primary: accent,
+          onPrimary: onAccent,
+          primaryContainer: active,
+          onPrimaryContainer: accentStrong,
+          secondary: accent,
+          secondaryContainer: active,
+          onSecondaryContainer: accentStrong,
+          surface: background,
+          onSurface: ink,
+          onSurfaceVariant: muted,
+          surfaceContainerHighest: workspace,
+          outline: dark ? controlBorder : secondary,
+          outlineVariant: border,
+        );
     final rounded = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(6),
     );
@@ -116,69 +142,69 @@ abstract final class NoterTheme {
     final text = base.textTheme
         .apply(bodyColor: ink, displayColor: ink)
         .copyWith(
-          headlineMedium: const TextStyle(
+          headlineMedium: TextStyle(
             fontSize: 28,
             height: 1.3,
             fontWeight: FontWeight.w500,
             color: ink,
           ),
-          headlineSmall: const TextStyle(
+          headlineSmall: TextStyle(
             fontSize: 22,
             height: 1.3,
             fontWeight: FontWeight.w500,
             color: ink,
           ),
-          titleLarge: const TextStyle(
+          titleLarge: TextStyle(
             fontSize: 18,
             height: 1.3,
             fontWeight: FontWeight.w500,
             color: ink,
           ),
-          titleMedium: const TextStyle(
+          titleMedium: TextStyle(
             fontSize: 14,
             height: 1.4,
             fontWeight: FontWeight.w500,
             color: ink,
           ),
-          titleSmall: const TextStyle(
+          titleSmall: TextStyle(
             fontSize: 13,
             height: 1.4,
             fontWeight: FontWeight.w500,
             color: ink,
           ),
-          bodyLarge: const TextStyle(fontSize: 15, height: 1.5, color: ink),
-          bodyMedium: const TextStyle(fontSize: 14, height: 1.45, color: ink),
-          bodySmall: const TextStyle(fontSize: 12, height: 1.45, color: muted),
-          labelLarge: const TextStyle(
+          bodyLarge: TextStyle(fontSize: 15, height: 1.5, color: ink),
+          bodyMedium: TextStyle(fontSize: 14, height: 1.45, color: ink),
+          bodySmall: TextStyle(fontSize: 12, height: 1.45, color: muted),
+          labelLarge: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w500,
             color: ink,
           ),
-          labelSmall: const TextStyle(fontSize: 11, height: 1.4, color: muted),
+          labelSmall: TextStyle(fontSize: 11, height: 1.4, color: muted),
         );
     return base.copyWith(
       textTheme: text,
       scaffoldBackgroundColor: background,
-      iconTheme: const IconThemeData(size: 20, color: muted),
+      iconTheme: IconThemeData(size: 20, color: muted),
       appBarTheme: AppBarTheme(
-        backgroundColor: Colors.white,
+        backgroundColor: background,
         foregroundColor: ink,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        shape: const Border(bottom: BorderSide(color: border)),
+        shape: Border(bottom: BorderSide(color: border)),
         centerTitle: false,
         titleTextStyle: text.titleMedium,
-        iconTheme: const IconThemeData(size: 20, color: muted),
+        iconTheme: IconThemeData(size: 20, color: muted),
       ),
       cardTheme: CardThemeData(
-        color: Colors.white,
+        color: background,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(6),
-          side: const BorderSide(color: controlBorder),
+          side: BorderSide(color: controlBorder),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -195,8 +221,8 @@ abstract final class NoterTheme {
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(48, 48),
           shape: rounded,
-          side: const BorderSide(color: border),
-          backgroundColor: Colors.white,
+          side: BorderSide(color: border),
+          backgroundColor: background,
           foregroundColor: ink,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           textStyle: text.labelLarge,
@@ -218,11 +244,13 @@ abstract final class NoterTheme {
             shape: rounded,
           ),
           ink,
+          selectionColor: active,
+          selectedForeground: accentStrong,
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: Colors.white,
+        fillColor: background,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 12,
           vertical: 12,
@@ -232,14 +260,14 @@ abstract final class NoterTheme {
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
-          borderSide: const BorderSide(color: controlBorder),
+          borderSide: BorderSide(color: controlBorder),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
-          borderSide: const BorderSide(color: accent),
+          borderSide: BorderSide(color: accent),
         ),
       ),
-      dividerTheme: const DividerThemeData(color: border, thickness: 1),
+      dividerTheme: DividerThemeData(color: border, thickness: 1),
       scrollbarTheme: ScrollbarThemeData(
         thickness: const WidgetStatePropertyAll(5),
         radius: const Radius.circular(3),
@@ -259,51 +287,51 @@ abstract final class NoterTheme {
         horizontalTitleGap: 10,
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: Colors.white,
+        backgroundColor: background,
         selectedColor: active,
-        side: const BorderSide(color: controlBorder),
+        side: BorderSide(color: controlBorder),
         shape: rounded,
         labelStyle: text.labelLarge,
         padding: const EdgeInsets.symmetric(horizontal: 4),
         showCheckmark: false,
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: Colors.white,
+        color: background,
         surfaceTintColor: Colors.transparent,
         elevation: 2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: border),
+          side: BorderSide(color: border),
         ),
         textStyle: text.bodyMedium,
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: Colors.white,
+        backgroundColor: background,
         surfaceTintColor: Colors.transparent,
         elevation: 3,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: border),
+          side: BorderSide(color: border),
         ),
         titleTextStyle: text.titleLarge,
         contentTextStyle: text.bodyMedium,
       ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: Colors.white,
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: background,
         surfaceTintColor: Colors.transparent,
         elevation: 2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
         ),
       ),
-      drawerTheme: const DrawerThemeData(
-        backgroundColor: Colors.white,
+      drawerTheme: DrawerThemeData(
+        backgroundColor: background,
         surfaceTintColor: Colors.transparent,
         elevation: 1,
         shape: RoundedRectangleBorder(),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: Colors.white,
+        backgroundColor: background,
         surfaceTintColor: Colors.transparent,
         indicatorColor: active,
         height: 64,
@@ -313,10 +341,10 @@ abstract final class NoterTheme {
         style: ButtonStyle(
           textStyle: WidgetStatePropertyAll(text.labelLarge),
           shape: WidgetStatePropertyAll(rounded),
-          side: const WidgetStatePropertyAll(BorderSide(color: controlBorder)),
+          side: WidgetStatePropertyAll(BorderSide(color: controlBorder)),
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) =>
-                states.contains(WidgetState.selected) ? active : Colors.white,
+                states.contains(WidgetState.selected) ? active : background,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) =>
@@ -324,9 +352,9 @@ abstract final class NoterTheme {
           ),
         ),
       ),
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: accent,
-        foregroundColor: Colors.white,
+        foregroundColor: onAccent,
         elevation: 1,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(12)),

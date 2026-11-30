@@ -1008,7 +1008,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       if (!popped && widget.tabController == null) _leave();
     },
     child: Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: !_showChrome
           ? null
           : AppBar(

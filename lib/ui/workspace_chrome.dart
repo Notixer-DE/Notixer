@@ -24,20 +24,28 @@ class WorkspaceToolbar extends StatelessWidget {
               maximumSize: Size.square(extent),
               padding: EdgeInsets.zero,
               iconSize: 18,
-              hoverColor: NoterTheme.workspace,
-              highlightColor: NoterTheme.active,
+              hoverColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+              highlightColor: Theme.of(context).colorScheme.primaryContainer,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(5),
               ),
             ),
-            NoterTheme.muted,
+            Theme.of(context).colorScheme.onSurfaceVariant,
+            selectionColor: Theme.of(context).colorScheme.primaryContainer,
+            selectedForeground: Theme.of(
+              context,
+            ).colorScheme.onPrimaryContainer,
           ),
         ),
       ),
       child: DecoratedBox(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          border: Border(bottom: BorderSide(color: NoterTheme.border)),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          border: Border(
+            bottom: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
         ),
         child: SizedBox(
           height: minHeight.clamp(compact ? 44.0 : 52.0, double.infinity),
@@ -60,12 +68,20 @@ class WorkspaceSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     decoration: BoxDecoration(
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       border: !showDivider
           ? null
           : trailing
-          ? const BorderDirectional(start: BorderSide(color: NoterTheme.border))
-          : const BorderDirectional(end: BorderSide(color: NoterTheme.border)),
+          ? BorderDirectional(
+              start: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
+            )
+          : BorderDirectional(
+              end: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
+            ),
     ),
     child: child,
   );
@@ -91,19 +107,19 @@ class DocumentTypeBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: NoterTheme.workspace,
-      border: Border.all(color: NoterTheme.border),
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       borderRadius: BorderRadius.circular(3),
     ),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
       child: Text(
         label,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 10,
           height: 1.2,
           fontWeight: FontWeight.w500,
-          color: NoterTheme.muted,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     ),

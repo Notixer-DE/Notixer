@@ -2,12 +2,12 @@ import 'dart:typed_data';
 import 'media_page.dart';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
+import 'noter_theme.dart';
 import '../data/document_task.dart';
 import '../data/notebook.dart';
 import '../data/markdown_document.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'markdown_style.dart';
-import 'noter_theme.dart';
 import 'busy_progress.dart';
 
 String _date(BuildContext context, DateTime value) {
@@ -369,8 +369,10 @@ class _RecoveryPreviewState extends State<_RecoveryPreview> {
                         ),
                       )
                     : PdfViewerTheme(
-                        data: const PdfViewerThemeData(
-                          canvasColor: NoterTheme.workspace,
+                        data: PdfViewerThemeData(
+                          canvasColor: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
                           selectionHandleColor: NoterTheme.accent,
                           annotationChromeColor: NoterTheme.accent,
                         ),

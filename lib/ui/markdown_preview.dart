@@ -12,7 +12,6 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../data/markdown_document.dart';
 import 'markdown_style.dart';
-import 'noter_theme.dart';
 
 class _PreviewBlock {
   _PreviewBlock(this.node, this.key, this.offsets, this.headings);
@@ -558,7 +557,7 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
                       ),
                       padding: EdgeInsets.zero,
                       iconSize: 15,
-                      color: NoterTheme.muted,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                       onPressed: () =>
                           widget.onCopyTask!(widget.offsets[index]),
                       icon: const Icon(Icons.content_copy_outlined),
@@ -639,7 +638,7 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
                     ),
                     padding: EdgeInsets.zero,
                     iconSize: 16,
-                    color: NoterTheme.muted,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                     onPressed: () => widget.onCopyTask!(widget.offsets.single),
                     icon: const Icon(Icons.content_copy_outlined),
                   ),

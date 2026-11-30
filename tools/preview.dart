@@ -179,26 +179,14 @@ Future<void> main() async {
       RepaintBoundary(
         key: boundary,
         child: largeText
-            ? Builder(
-                builder: (context) {
-                  final app =
-                      NoterApp(repository: repo).build(context) as MaterialApp;
-                  return MaterialApp(
-                    title: app.title,
-                    theme: app.theme,
-                    locale: app.locale,
-                    supportedLocales: app.supportedLocales,
-                    localizationsDelegates: app.localizationsDelegates,
-                    debugShowCheckedModeBanner: false,
-                    home: app.home,
-                    builder: (context, child) => MediaQuery(
-                      data: MediaQuery.of(
-                        context,
-                      ).copyWith(textScaler: const TextScaler.linear(2)),
-                      child: child!,
-                    ),
-                  );
-                },
+            ? NoterApp(
+                repository: repo,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: const TextScaler.linear(2)),
+                  child: child!,
+                ),
               )
             : NoterApp(repository: repo),
       ),

@@ -2255,7 +2255,7 @@ class KnowledgePageState extends State<KnowledgePage> {
         title: Text(title),
         leading: Icon(icon, size: 20),
         selected: _section == title,
-        selectedTileColor: NoterTheme.active,
+        selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
         onTap: onTap,
       );
@@ -2281,7 +2281,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     child: WorkspaceSidebar(
       key: const ValueKey('knowledge-sidebar'),
       child: Material(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         child: _sectionList([
           for (final (title, icon) in _primarySections)
             _sectionTile(

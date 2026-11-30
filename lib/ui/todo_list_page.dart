@@ -698,7 +698,9 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                                 );
                                 final tile = ListTile(
                                   selected: _selectedLine == item.line,
-                                  selectedTileColor: NoterTheme.active,
+                                  selectedTileColor: Theme.of(
+                                    context,
+                                  ).colorScheme.primaryContainer,
                                   contentPadding: EdgeInsets.zero,
                                   dense: true,
                                   minVerticalPadding: 0,
