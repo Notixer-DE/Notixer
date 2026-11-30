@@ -10,6 +10,8 @@ import 'media_gateway.dart';
 import 'package:flutter/foundation.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 class FileGateway {
   static Future<void> Function(Notebook, {String? anchor})? openDocument;
@@ -93,12 +95,28 @@ class FileGateway {
 
   Future<bool> save(String name, Uint8List bytes, String mime) async {
     if (Platform.isAndroid) {
-      return await _channel.invokeMethod<bool>('save', {
-            'name': name,
-            'bytes': bytes,
-            'mime': mime,
-          }) ??
-          false;
+      final directory = Directory(
+        p.join((await getTemporaryDirectory()).path, 'saf-exports'),
+      );
+      await directory.create(recursive: true);
+      final staged = await File(
+        p.join(directory.path, 'export-${LocalNotebookRepository.newId()}.tmp'),
+      ).create(exclusive: true);
+      try {
+        await staged.writeAsBytes(bytes, flush: true);
+        return await _channel.invokeMethod<bool>('save', {
+              'name': name,
+              'source': p.basename(staged.path),
+              'mime': mime,
+            }) ??
+            false;
+      } finally {
+        try {
+          if (await staged.exists()) await staged.delete();
+        } on PathNotFoundException {
+          // The Android bridge can already have removed the staged file.
+        }
+      }
     }
     final location = await getSaveLocation(suggestedName: name);
     if (location == null) return false;

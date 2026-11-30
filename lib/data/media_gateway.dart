@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'media.dart';
+import 'notebook.dart';
 
 class ImportedMedia {
   const ImportedMedia(this.name, this.bytes, this.format, {this.temporaryPath});
@@ -107,26 +108,56 @@ class MediaGateway {
     }
   }
 
+  static Future<void> _cacheWrites = Future<void>.value();
+
   static Future<String> playbackFile(
     Uint8List bytes,
     MediaFormat format,
   ) async {
+    final digest = await Isolate.run(() => sha256.convert(bytes).toString());
     final directory = Directory(
       p.join((await getTemporaryDirectory()).path, 'media-playback'),
     );
-    await directory.create(recursive: true);
-    final digest = await Isolate.run(() => sha256.convert(bytes).toString());
-    final file = File(p.join(directory.path, '$digest.${format.extension}'));
-    await for (final entry in directory.list()) {
-      if (entry is File &&
-          entry.path != file.path &&
-          DateTime.now().difference(await entry.lastModified()).inDays >= 2) {
-        await entry.delete();
+    final result = _cacheWrites.then((_) async {
+      await directory.create(recursive: true);
+      final extension = MediaFormat.of(format.extension)?.extension;
+      if (extension == null) {
+        throw const FormatException('Unsupported playback format.');
       }
-    }
-    if (!await file.exists() || await file.length() != bytes.length) {
-      await file.writeAsBytes(bytes, flush: true);
-    }
-    return file.path;
+      final file = File(p.join(directory.path, '$digest.$extension'));
+      if (!await file.exists() || await file.length() != bytes.length) {
+        final temporary = File(
+          '${file.path}.${LocalNotebookRepository.newId()}.tmp',
+        );
+        try {
+          await temporary.writeAsBytes(bytes, flush: true);
+          await temporary.rename(file.path);
+        } finally {
+          if (await temporary.exists()) await temporary.delete();
+        }
+      }
+      final now = DateTime.now();
+      await file.setLastModified(now);
+      try {
+        await for (final entry in directory.list(followLinks: false)) {
+          if (entry is! File || entry.path == file.path) continue;
+          try {
+            if (now.difference(await entry.lastModified()).inDays >= 2) {
+              await entry.delete();
+            }
+          } on FileSystemException {
+            // Cleanup can retry while an external player holds the file.
+          }
+        }
+      } on FileSystemException {
+        // A ready playback file remains available if cleanup fails.
+      }
+      return file.path;
+    });
+    _cacheWrites = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
   }
 }

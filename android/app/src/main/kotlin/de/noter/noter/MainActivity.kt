@@ -2,51 +2,74 @@ package de.noter.noter
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 
 class MainActivity : FlutterActivity() {
     private var media: MediaBridge? = null
     private var fileChannel: MethodChannel? = null
     private var sharedText: String? = null
     private var shareReceiverReady = false
+    private var shareRequest = 0
+    private var readingSharedFile = false
     private var exportReply: MethodChannel.Result? = null
     private var exportFile: File? = null
     private var pickingExportLocation = false
 
-    private fun sharedTextFrom(intent: Intent?): String? {
-        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("text/") != true) return null
-        return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(1024 * 1024)
-    }
+    @Suppress("DEPRECATION")
+    private fun sharedFile(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        if (savedInstanceState == null || savedInstanceState.getBoolean("unreadShare")) {
-            sharedText = sharedTextFrom(intent)
+    private fun receiveShare(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val mime = intent.type ?: return
+        if (!mime.startsWith("text/") && mime != "application/markdown") return
+        val request = ++shareRequest
+        readingSharedFile = false
+        val uri = runCatching { sharedFile(intent) }.getOrNull()?.takeIf { it.scheme == "content" }
+        if (uri == null) {
+            val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT) }.getOrNull()
+            text?.toString()?.take(SHARED_TEXT_LIMIT)?.let(::deliverShare)
+            return
         }
-        savedInstanceState?.getString("pendingExport")?.let { name ->
-            val file = File(filesDir, name)
-            exportFile = file
-            pickingExportLocation = true
-        }
-        super.onCreate(savedInstanceState)
+        readingSharedFile = true
+        Thread {
+            val text = runCatching {
+                val bytes = ByteArrayOutputStream()
+                val input = contentResolver.openInputStream(uri) ?: throw IOException("Could not open the shared file.")
+                input.use {
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val length = it.read(buffer)
+                        if (length < 0) break
+                        if (length > SHARED_TEXT_LIMIT - bytes.size()) {
+                            throw IOException("The shared text file exceeds 1 MB.")
+                        }
+                        bytes.write(buffer, 0, length)
+                    }
+                }
+                bytes.toString(Charsets.UTF_8.name()).removePrefix("\uFEFF")
+            }
+            runOnUiThread {
+                if (isDestroyed || request != shareRequest) return@runOnUiThread
+                readingSharedFile = false
+                text.onSuccess(::deliverShare).onFailure {
+                    Toast.makeText(this, it.message ?: "Could not read the shared text file.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean("unreadShare", sharedText != null)
-        if (pickingExportLocation) outState.putString("pendingExport", exportFile?.name)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val text = sharedTextFrom(intent) ?: return
+    private fun deliverShare(text: String) {
         val channel = fileChannel
         if (shareReceiverReady && channel != null) {
             sharedText = null
@@ -54,6 +77,41 @@ class MainActivity : FlutterActivity() {
         } else {
             sharedText = text
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null || savedInstanceState.getBoolean("unreadShare")) {
+            receiveShare(intent)
+        }
+        savedInstanceState?.getString("pendingExport")?.let { name ->
+            exportFile = stagedExport(name)
+            pickingExportLocation = exportFile != null
+        }
+        val activeExport = exportFile
+        Thread {
+            val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+            stagingDirectory.listFiles()?.forEach { file ->
+                if (file != activeExport && exportName.matches(file.name) && file.lastModified() < cutoff) {
+                    file.delete()
+                }
+            }
+            filesDir.listFiles()?.forEach { file ->
+                if (legacyExportName.matches(file.name) && file.lastModified() < cutoff) file.delete()
+            }
+        }.start()
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("unreadShare", sharedText != null || readingSharedFile)
+        if (pickingExportLocation) outState.putString("pendingExport", exportFile?.name)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveShare(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -71,12 +129,12 @@ class MainActivity : FlutterActivity() {
                     result.success(text)
                 }
                 "save" -> {
-                    val bytes = call.argument<ByteArray>("bytes")
+                    val file = call.argument<String>("source")?.let(::stagedExport)
                     when {
                         exportFile != null -> result.error("BUSY", "An export is already in progress.", null)
-                        bytes == null -> result.error("DATA", "No file data.", null)
-                        else -> stageExport(
-                            channel, result, bytes,
+                        file == null -> result.error("DATA", "No staged export data.", null)
+                        else -> selectExportLocation(
+                            result, file,
                             call.argument<String>("mime") ?: "application/octet-stream",
                             call.argument<String>("name") ?: "Note.pdf",
                         )
@@ -87,50 +145,40 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun stageExport(
-        channel: MethodChannel,
+    private val stagingDirectory get() = File(cacheDir, "saf-exports")
+
+    private fun stagedExport(name: String): File? {
+        if (!exportName.matches(name)) return null
+        return runCatching {
+            val directory = stagingDirectory.canonicalFile
+            val file = File(directory, name)
+            file.takeIf { it.isFile && it.canonicalFile == it }
+        }.getOrNull()
+    }
+
+    private fun selectExportLocation(
         reply: MethodChannel.Result,
-        bytes: ByteArray,
+        file: File,
         mime: String,
         name: String,
     ) {
-        val file = File(filesDir, "saf-export-${UUID.randomUUID()}")
         exportFile = file
         exportReply = reply
-        Thread {
-            val failure = runCatching {
-                file.outputStream().use { stream ->
-                    stream.write(bytes)
-                    stream.fd.sync()
-                }
-            }.exceptionOrNull()
-            runOnUiThread {
-                if (fileChannel !== channel || exportFile != file || isFinishing || isDestroyed) {
-                    file.delete()
-                    if (exportFile == file) {
-                        exportFile = null
-                        exportReply = null
-                    }
-                    return@runOnUiThread
-                }
-                try {
-                    if (failure != null) throw failure
-                    val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = mime
-                        putExtra(Intent.EXTRA_TITLE, name)
-                    }
-                    pickingExportLocation = true
-                    startActivityForResult(picker, EXPORT_REQUEST)
-                } catch (error: Exception) {
-                    pickingExportLocation = false
-                    exportFile = null
-                    exportReply = null
-                    file.delete()
-                    reply.error("SAVE", error.message, null)
-                }
+        try {
+            val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mime
+                putExtra(Intent.EXTRA_TITLE, name)
             }
-        }.start()
+            pickingExportLocation = true
+            startActivityForResult(picker, EXPORT_REQUEST)
+        } catch (error: Exception) {
+            pickingExportLocation = false
+            exportFile = null
+            exportReply = null
+            file.delete()
+            reply.error("SAVE", error.message, null)
+        }
     }
 
     @Deprecated("Activity result bridge for Flutter")
@@ -207,5 +255,8 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val EXPORT_REQUEST = 701
+        const val SHARED_TEXT_LIMIT = 1024 * 1024
+        val legacyExportName = Regex("saf-export-[a-f0-9-]{36}")
+        val exportName = Regex("""export-[a-z0-9]+-[a-z0-9]+\.tmp""")
     }
 }

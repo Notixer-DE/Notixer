@@ -44,7 +44,9 @@ class _MediaPageState extends State<MediaPage> {
   final _owner = LocalNotebookRepository.newId();
   bool _busy = false, _playing = false, _loaded = false;
   int _playRequest = 0;
-  int _position = 0, _duration = 0;
+  int _position = 0, _duration = 0, _seekRequest = 0;
+  bool _dragging = false, _polling = false;
+  DateTime? _seekDeadline;
   String? _error;
   Timer? _timer;
   late String _name = widget.name;
@@ -72,32 +74,91 @@ class _MediaPageState extends State<MediaPage> {
         };
       }
     }
+  }
 
-    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
-      if (!_loaded || !mounted || !Platform.isAndroid) return;
-      try {
-        final status = await MediaGateway.channel
-            .invokeMapMethod<String, dynamic>('status');
-        if (mounted && status != null && status['owner'] != _owner) {
-          setState(() {
-            _loaded = false;
-            _playing = false;
-            _position = 0;
-            _duration = 0;
-          });
-          return;
-        }
-        if (mounted && status != null) {
-          setState(() {
-            _position = status['position'] as int;
-            _duration = status['duration'] as int;
-            _playing = status['playing'] as bool;
-          });
-        }
-      } catch (_) {
-        /* Playback can be stopped when Android backgrounds the app. */
+  void _trackPlayback() {
+    _timer ??= Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => unawaited(_pollPlayback()),
+    );
+  }
+
+  Future<void> _pollPlayback() async {
+    if (_polling || !_loaded || !mounted) return;
+    final request = _seekRequest;
+    _polling = true;
+    try {
+      final status = await MediaGateway.channel
+          .invokeMapMethod<String, dynamic>('status');
+      if (!mounted || status == null) return;
+      if (status['owner'] != _owner) {
+        _timer?.cancel();
+        _timer = null;
+        setState(() {
+          _loaded = false;
+          _playing = false;
+          _dragging = false;
+          _seekDeadline = null;
+          _position = 0;
+          _duration = 0;
+        });
+        return;
       }
+      final position = status['position'] as int;
+      final duration = status['duration'] as int;
+      final playing = status['playing'] as bool;
+      final deadline = _seekDeadline;
+      final settled =
+          deadline == null ||
+          DateTime.now().isAfter(deadline) ||
+          (status['seeking'] != true && (position - _position).abs() < 750);
+      final updatePosition = !_dragging && request == _seekRequest && settled;
+      if (duration != _duration ||
+          playing != _playing ||
+          (updatePosition && (position != _position || deadline != null))) {
+        setState(() {
+          if (updatePosition) {
+            _position = position;
+            _seekDeadline = null;
+          }
+          _duration = duration;
+          _playing = playing;
+        });
+      }
+    } catch (_) {
+      // Playback can be stopped when Android backgrounds the app.
+    } finally {
+      _polling = false;
+    }
+  }
+
+  void _showSeekPosition(double value) {
+    setState(() {
+      _dragging = true;
+      _position = value.round();
     });
+  }
+
+  Future<void> _seek(double value) async {
+    final request = ++_seekRequest;
+    setState(() {
+      _dragging = false;
+      _position = value.round();
+      _seekDeadline = DateTime.now().add(const Duration(seconds: 2));
+    });
+    try {
+      await MediaGateway.channel.invokeMethod<void>('seek', {
+        'position': value.round(),
+        'owner': _owner,
+      });
+    } catch (error) {
+      if (mounted && request == _seekRequest) {
+        setState(() {
+          _error = '$error';
+          _seekDeadline = null;
+        });
+      }
+    }
   }
 
   void _pause() {
@@ -167,6 +228,7 @@ class _MediaPageState extends State<MediaPage> {
             _playing = request == _playRequest;
             _duration = duration ?? 0;
           });
+          _trackPlayback();
         }
       } else {
         if (_playing) {
@@ -230,7 +292,7 @@ class _MediaPageState extends State<MediaPage> {
           OrganizeDialog(note: _note!, repository: widget.repository!),
     );
     if (updated != null && mounted) {
-      final saved = await widget.repository!.save(updated, widget.bytes);
+      final saved = await widget.repository!.saveMediaMetadata(updated);
       if (mounted) _updateNote(saved);
     }
   });
@@ -272,9 +334,8 @@ class _MediaPageState extends State<MediaPage> {
       ),
     );
     if (value != null && mounted && value != _name) {
-      final note = await widget.repository!.save(
+      final note = await widget.repository!.saveMediaMetadata(
         _note!.copy(title: value),
-        widget.bytes,
       );
       if (mounted) _updateNote(note);
     }
@@ -415,12 +476,8 @@ class _MediaPageState extends State<MediaPage> {
                             value: _position.clamp(0, _duration).toDouble(),
                             max: _duration.toDouble(),
                             label: _time(_position),
-                            onChanged: (value) => _action(
-                              () => MediaGateway.channel.invokeMethod<void>(
-                                'seek',
-                                {'position': value.round(), 'owner': _owner},
-                              ),
-                            ),
+                            onChanged: _showSeekPosition,
+                            onChangeEnd: _seek,
                           ),
                           Text('${_time(_position)} / ${_time(_duration)}'),
                         ],
