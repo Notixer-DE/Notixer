@@ -10,7 +10,8 @@ import 'package:noter/editor/operations.dart';
 import 'package:noter/ui/editor.dart';
 import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/study_page.dart';
-import 'package:pdf_document/pdf_document.dart' show PdfRect;
+import 'package:pdf_document/pdf_document.dart'
+    show PdfAnnotationEditing, PdfRect;
 
 Future<void> waitStudyIo(WidgetTester tester, bool Function() done) async {
   for (var i = 0; i < 200; i++) {
@@ -191,6 +192,57 @@ void main() {
       disposed = true;
     },
   );
+
+  testWidgets('legacy cover opacity is repaired and excluded from restyling', (
+    tester,
+  ) async {
+    final tape = session.tapes.single;
+    final editing = session.editing;
+    editing.selectAnnotation(tape.page, tape.index);
+    expect(editing.restyleSelected(opacity: .8), isFalse);
+    editing.clearAnnotationSelection();
+    final original = editing.document.page(tape.page).annotations[tape.index];
+    expect(original.appearanceOpacity, 0);
+    editing.apply(
+      (pdf) => pdf.restyleAnnotation(tape.page, original, opacity: .8),
+    );
+    expect(
+      editing.document
+          .page(tape.page)
+          .annotations[tape.index]
+          .appearanceOpacity,
+      .8,
+    );
+    final key = GlobalKey<EditorPaneState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EditorPane(
+            key: key,
+            session: session,
+            active: true,
+            split: false,
+            onActivate: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    key.currentState!.toggleLearning();
+    await tester.pumpAndSettle();
+    expect(session.tapes.single.id, tape.id);
+    expect(
+      editing.document
+          .page(tape.page)
+          .annotations[tape.index]
+          .appearanceOpacity,
+      0,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    session.dispose();
+    disposed = true;
+  });
 
   testWidgets(
     'due queue opens the exact original note, page and hidden target',

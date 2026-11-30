@@ -389,12 +389,11 @@ class _ToolStyleDialog extends StatefulWidget {
 }
 
 class _ToolStyleDialogState extends State<_ToolStyleDialog> {
-  late final _hex = TextEditingController(
-    text: (widget.preferences.color.toARGB32() & 0xFFFFFF)
-        .toRadixString(16)
-        .padLeft(6, '0')
-        .toUpperCase(),
-  );
+  int get _currentColor => widget.preferences.color.toARGB32() & 0xFFFFFF;
+  late int _shownColor = _currentColor;
+  String _hexValue(int rgb) =>
+      rgb.toRadixString(16).padLeft(6, '0').toUpperCase();
+  late final _hex = TextEditingController(text: _hexValue(_shownColor));
   String? _error, _storageError;
   double? _widthPreview, _opacityPreview;
   Future<void> _changeDrawing(Future<void> change) async {
@@ -406,6 +405,20 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
         setState(() => _storageError = 'Could not save the setting: $e');
       }
     }
+  }
+
+  @override
+  void didUpdateWidget(_ToolStyleDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final color = _currentColor;
+    if (color == _shownColor) return;
+    _shownColor = color;
+    final text = _hexValue(color);
+    _hex.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _error = null;
   }
 
   @override
@@ -430,10 +443,8 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
                     'Color #${(c & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
                 onPressed: () => setState(() {
                   _applyColor(widget.editing, Color(c));
-                  _hex.text = (c & 0xFFFFFF)
-                      .toRadixString(16)
-                      .padLeft(6, '0')
-                      .toUpperCase();
+                  _shownColor = _currentColor;
+                  _hex.text = _hexValue(_shownColor);
                   _error = null;
                 }),
                 isSelected: widget.editing.color.toARGB32() == c,
@@ -458,6 +469,7 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
                 widget.editing,
                 Color(0xFF000000 | int.parse(value, radix: 16)),
               );
+              _shownColor = _currentColor;
               _error = null;
             } else {
               _error = 'Enter six hexadecimal digits.';

@@ -404,6 +404,22 @@ class EditorPaneState extends State<EditorPane> {
   void toggleTape() => _setMode(_Mode.tape);
   void toggleLearning() {
     editing.finishInk();
+    if (!_learning) {
+      editing.clearAnnotationSelection();
+      final opaqueCovers = [
+        for (final tape in widget.session.tapes)
+          if (editing.document.page(tape.page).annotations[tape.index]
+              case final cover when cover.appearanceOpacity != 0)
+            (tape.page, cover),
+      ];
+      if (opaqueCovers.isNotEmpty) {
+        editing.apply((editor) {
+          for (final (page, cover) in opaqueCovers) {
+            editor.restyleAnnotation(page, cover, opacity: 0);
+          }
+        });
+      }
+    }
     setState(() {
       _learning = !_learning;
       _mode = _Mode.normal;

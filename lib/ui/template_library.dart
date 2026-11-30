@@ -249,10 +249,37 @@ class TemplatePreview extends StatefulWidget {
 }
 
 class _TemplatePreviewState extends State<TemplatePreview> {
-  late final _document = PdfDocument.open(widget.bytes);
+  late final _document = _openPreview();
   int _page = 0;
+
+  PdfDocument? _openPreview() {
+    try {
+      final document = PdfDocument.open(widget.bytes);
+      return document.pageCount == 0 ? null : document;
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Dialog(
+  Widget build(BuildContext context) {
+    final document = _document;
+    if (document == null) {
+      return AlertDialog(
+        title: Text(widget.name),
+        content: const Text('Preview unavailable.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      );
+    }
+    return _previewDialog(context, document);
+  }
+
+  Widget _previewDialog(BuildContext context, PdfDocument document) => Dialog(
     child: SizedBox(
       width: 720,
       height: MediaQuery.sizeOf(context).height * .85,
@@ -280,7 +307,7 @@ class _TemplatePreviewState extends State<TemplatePreview> {
               padding: const EdgeInsets.all(8),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final page = _document.page(_page);
+                  final page = document.page(_page);
                   final sideways = page.rotation % 180 != 0;
                   final width = sideways
                       ? page.cropBox.height
@@ -318,13 +345,13 @@ class _TemplatePreviewState extends State<TemplatePreview> {
               ),
               Expanded(
                 child: Text(
-                  'Page ${_page + 1} of ${_document.pageCount}',
+                  'Page ${_page + 1} of ${document.pageCount}',
                   textAlign: TextAlign.center,
                 ),
               ),
               IconButton(
                 tooltip: 'Next template page',
-                onPressed: _page + 1 == _document.pageCount
+                onPressed: _page + 1 == document.pageCount
                     ? null
                     : () => setState(() => _page++),
                 icon: const Icon(Icons.chevron_right),

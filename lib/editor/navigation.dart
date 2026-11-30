@@ -74,6 +74,7 @@ class PaneNavigation extends ChangeNotifier {
     final viewport = viewer.captureViewport();
     if (viewport == null) return;
     final document = editing.document;
+    if (viewport.page < 0 || viewport.page >= document.pageCount) return;
     final ref = document.cos.referenceTo(document.page(viewport.page).dict);
     if (ref == null) return;
     _history.add((page: ref, viewport: viewport));

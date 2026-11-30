@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,34 @@ void main() {
     repository = LocalNotebookRepository(root);
   });
   tearDown(() => root.delete(recursive: true));
+
+  testWidgets('an invalid PDF template shows a dismissible preview error', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) =>
+                    TemplatePreview(name: 'Invalid', bytes: Uint8List(4)),
+              ),
+              child: const Text('Preview'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preview unavailable.'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preview unavailable.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'editor saves the current page and the entire notebook without changing the source',
@@ -239,6 +268,33 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('adding a page jumps to the new page in the editor', (
+    tester,
+  ) async {
+    final bytes = (await tester.runAsync(templateFixture))!;
+    final note = (await tester.runAsync(
+      () => repository.create('Journal', bytes),
+    ))!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: EditorPage(note: note, bytes: bytes, repository: repository),
+      ),
+    );
+    await settleFileIo(
+      tester,
+      () => find.byType(EditorPane).evaluate().isNotEmpty,
+    );
+    final pane = tester.state<EditorPaneState>(find.byType(EditorPane));
+    final newPage = pane.editing.document.pageCount;
+    await tester.tap(find.byTooltip('Tools and export'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add page'));
+    await settleFileIo(tester, () => pane.viewer.currentPage == newPage);
+    expect(pane.editing.document.pageCount, newPage + 1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'page manager inserts all template pages in one undoable operation',
     (tester) async {
@@ -282,6 +338,10 @@ void main() {
       );
       await tester.tap(find.text('Pages'));
       await tester.pumpAndSettle();
+      final before = session.editing.revisionId;
+      await tester.tap(find.byTooltip('Move selection up'));
+      await tester.pumpAndSettle();
+      expect(session.editing.revisionId, before);
       await tester.tap(find.byTooltip('Insert from template'));
       await settleFileIo(
         tester,

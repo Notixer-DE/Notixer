@@ -18,7 +18,10 @@ class _PresetDialogState extends State<PresetDialog> {
         .toUpperCase(),
   );
   late String tool = widget.preset.tool;
-  late double width = widget.preset.width, opacity = widget.preset.opacity;
+  late double width = widget.preset.width,
+      opacity = widget.preset.opacity.isFinite
+          ? widget.preset.opacity.clamp(.05, 1)
+          : 1;
   late bool pressureSensitive = widget.preset.pressureSensitive;
   final form = GlobalKey<FormState>();
   @override
