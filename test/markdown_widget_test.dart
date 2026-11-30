@@ -659,6 +659,85 @@ void main() {
     },
   );
 
+  testWidgets('wiki completion creates a Markdown note from a closed link', (
+    tester,
+  ) async {
+    await open(tester, const Size(1024, 1000));
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('markdown-source'));
+    final controller = tester.widget<TextField>(field).controller!;
+    await tester.enterText(field, 'Next step: [[Project Outline]]');
+    final create = find.text('Create note: Project Outline');
+    await markdownIo(tester, () => create.evaluate().isNotEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await markdownIo(tester, () => controller.text.contains('](<'));
+    final notes = (await tester.runAsync(repository.list))!;
+    final created = notes.singleWhere(
+      (note) => note.title == 'Project Outline',
+    );
+    expect(created.isMarkdown, isTrue);
+    expect(
+      controller.text,
+      'Next step: [Project Outline](<${MarkdownLibrary.linkTo(a, created)}>)',
+    );
+    await tester.tap(find.byKey(const ValueKey('markdown-save')));
+    await markdownIo(
+      tester,
+      () => find.byTooltip('Saved locally').evaluate().isNotEmpty,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('note navigation shows headings and backlinks in Read and Edit', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => repository.save(
+        b,
+        MarkdownDocument(
+          '[Study source](${MarkdownLibrary.linkTo(b, a)})',
+        ).encode(),
+      ),
+    );
+    await open(tester, const Size(390, 844));
+    Future<void> openNavigation() async {
+      await tester.tap(find.byTooltip('Note actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Outline and backlinks'));
+      await tester.pumpAndSettle();
+    }
+
+    await openNavigation();
+    final dialog = find.byType(AlertDialog);
+    Finder panelText(String text) =>
+        find.descendant(of: dialog, matching: find.text(text));
+    await markdownIo(
+      tester,
+      () => panelText('Study plan').evaluate().isNotEmpty,
+    );
+    await tester.tap(panelText('Backlinks'));
+    await tester.pumpAndSettle();
+    expect(panelText('Other note'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    await openNavigation();
+    expect(dialog, findsOneWidget);
+    await tester.tap(panelText('Backlinks'));
+    await tester.pumpAndSettle();
+    await tester.tap(panelText('Other note'));
+    await markdownIo(
+      tester,
+      () =>
+          dialog.evaluate().isEmpty &&
+          find.text('Study source').evaluate().isNotEmpty,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('preview headings retain selectable links and bold spans', (
     tester,
   ) async {
