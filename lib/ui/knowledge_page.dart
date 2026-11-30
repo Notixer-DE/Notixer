@@ -120,6 +120,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   final _journalPreviewScroll = ScrollController();
   String _projectFilter = '';
   final _query = TextEditingController();
+  final _inlineTask = TextEditingController();
   final _searchFocus = FocusNode();
   final _hubFocus = FocusNode();
   String _tag = '', _folder = '', _kind = 'all';
@@ -232,6 +233,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     _midnight?.cancel();
     _generation++;
     _query.dispose();
+    _inlineTask.dispose();
     _searchFocus.dispose();
     _hubFocus.dispose();
     _journalPreviewScroll.dispose();
@@ -529,6 +531,122 @@ class KnowledgePageState extends State<KnowledgePage> {
     });
   }
 
+  Future<void> _addInlineTask() async {
+    final text = _inlineTask.text.trim();
+    if (_busy || text.isEmpty) return;
+    await _work(() async {
+      final project =
+          _taskView == _TaskView.projects && _projectFilter.isNotEmpty
+          ? _projectFilter
+          : null;
+      await _store.addQuickTodo(
+        text,
+        projectId: project,
+        due: _taskView == _TaskView.today ? DateTime.now() : null,
+      );
+      if (!mounted) return;
+      _inlineTask.clear();
+      if (_taskView == _TaskView.completed) {
+        setState(() => _taskView = _TaskView.all);
+      }
+    });
+    if (!mounted || _error != null) return;
+    unawaited(_syncQuickTaskChanges());
+    await _search(keepResults: true);
+  }
+
+  Future<void> _removeTask(KnowledgeTask task) async {
+    if (_busy) return;
+    Future<void> Function()? restore;
+    await _work(() async {
+      if (task.quickTodo case final todo?) {
+        final deletion = await _store.deleteQuickTodo(todo);
+        restore = () async {
+          final restored = await _store.restoreQuickTodo(todo, deletion);
+          FileGateway.taskTimerChanged?.call(
+            task,
+            task.afterQuickTodoTimerEdit(restored),
+          );
+
+          unawaited(_syncQuickTaskChanges());
+        };
+        unawaited(_syncQuickTaskChanges());
+      } else {
+        restore = await _removeDocumentTask(task);
+      }
+    });
+    if (!mounted || _error != null) return;
+    FileGateway.taskTimerChanged?.call(task, null);
+    final undo = restore;
+    if (undo != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('To-do deleted.'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => unawaited(_undoTaskDeletion(undo)),
+          ),
+        ),
+      );
+    }
+    await _search(keepResults: true);
+  }
+
+  Future<Future<void> Function()?> _removeDocumentTask(
+    KnowledgeTask task,
+  ) async {
+    if (!await FileGateway.prepareClose()) {
+      throw const FormatException('Save open files before deleting a task.');
+    }
+    final repository = widget.repository;
+    final before = await repository.snapshotForSync(task.note.id);
+    if (before == null) {
+      throw const FormatException('The task no longer exists.');
+    }
+    final (_, bytes) = await LocalNotebookRepository.decodeValidated(
+      before.archive,
+    );
+    final original = await decodeMarkdownAsync(bytes);
+    final deletion = task.forDeletion();
+    final expected = deletion.editDocument(original.source);
+    await (widget.onChangeTask ?? _store.changeTask)(deletion);
+    final after = await repository.snapshotForSync(task.note.id);
+    if (after == null) return null;
+    final (note, currentBytes, ink) =
+        await LocalNotebookRepository.decodeInkValidated(after.archive);
+    final document = await decodeMarkdownAsync(currentBytes);
+    if (document.source != expected) return null;
+    return () async {
+      if (!await FileGateway.prepareClose()) {
+        throw const FormatException(
+          'Save open files before restoring the task.',
+        );
+      }
+      final revived = MarkdownDocument(original.source, {
+        ...original.assets,
+        ...document.assets,
+      });
+      final archive = await LocalNotebookRepository.encodeAsync(
+        note.copy(modified: DateTime.now()),
+        revived.encode(),
+        ink: ink,
+      );
+      await repository.applySync(note.id, after.raw, archive);
+      await FileGateway.refreshOpenDocuments?.call();
+      await widget.onTaskPlanned?.call(note);
+    };
+  }
+
+  Future<void> _undoTaskDeletion(Future<void> Function() undo) async {
+    if (!mounted) return;
+    while (mounted && _operation != null) {
+      await _operation!.future;
+    }
+    if (!mounted) return;
+    await _work(undo);
+    if (mounted && _error == null) await _search(keepResults: true);
+  }
+
   Future<bool> _changeTask(KnowledgeTask task) async {
     if (_busy) return false;
     await _work(() async {
@@ -550,7 +668,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     return saved;
   }
 
-  Future<void> _syncTimerEdit() async {
+  Future<void> _syncQuickTaskChanges() async {
     try {
       await widget.onQuickTodosChanged?.call();
     } catch (error) {
@@ -578,7 +696,7 @@ class KnowledgePageState extends State<KnowledgePage> {
           countdown: countdown,
         );
         current = current.afterQuickTodoTimerEdit(updated);
-        if (mounted) unawaited(_syncTimerEdit());
+        if (mounted) unawaited(_syncQuickTaskChanges());
       } else {
         if (!await FileGateway.prepareClose()) {
           throw const FormatException(
@@ -786,6 +904,26 @@ class KnowledgePageState extends State<KnowledgePage> {
                 child: Column(
                   children: [
                     if (_taskSection) ...[
+                      TextField(
+                        controller: _inlineTask,
+                        enabled: !_busy,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _addInlineTask(),
+                        decoration: InputDecoration(
+                          labelText: 'Quick add task',
+                          suffixIcon: ValueListenableBuilder(
+                            valueListenable: _inlineTask,
+                            builder: (context, value, _) => IconButton(
+                              tooltip: 'Add task',
+                              onPressed: _busy || value.text.trim().isEmpty
+                                  ? null
+                                  : _addInlineTask,
+                              icon: const Icon(Icons.add),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       Align(
                         alignment: Alignment.centerLeft,
                         child: _taskViews(),
@@ -1145,7 +1283,7 @@ class KnowledgePageState extends State<KnowledgePage> {
                               onSelected: (action) => switch (action) {
                                 'source' => _open(hit.note, hit.anchor),
                                 'plan' => unawaited(_planTodo(task)),
-                                _ => unawaited(_changeTask(task.forDeletion())),
+                                _ => unawaited(_removeTask(task)),
                               },
                               itemBuilder: (_) => [
                                 if (task.quickTodo == null)
@@ -1183,9 +1321,7 @@ class KnowledgePageState extends State<KnowledgePage> {
                   ? row
                   : TaskRowActions(
                       key: ValueKey((hit.note.id, hit.anchor)),
-                      onDelete: _busy
-                          ? null
-                          : () => _changeTask(task.forDeletion()),
+                      onDelete: _busy ? null : () => _removeTask(task),
                       child: row,
                     );
             },

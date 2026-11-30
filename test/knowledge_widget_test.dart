@@ -13,6 +13,7 @@ import 'package:noter/ui/journal_calendar.dart';
 import 'package:noter/ui/library.dart';
 import 'package:noter/ui/noter_theme.dart';
 import 'package:noter/ui/todo_timer.dart';
+import 'package:noter/ui/task_row_actions.dart';
 
 Future<void> waitKnowledge(WidgetTester tester, bool Function() ready) async {
   for (var i = 0; i < 200; i++) {
@@ -68,6 +69,66 @@ void main() {
   });
   tearDown(() async {
     await directory.delete(recursive: true);
+  });
+
+  testWidgets('Tasks adds a quick to-do inline and undoes swipe deletion', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NoterTheme.light,
+        home: KnowledgePage(repository: repository, initialSection: 'Tasks'),
+      ),
+    );
+    await waitKnowledge(
+      tester,
+      () => find.text('Read the chapter').evaluate().isNotEmpty,
+    );
+    final input = find.widgetWithText(TextField, 'Quick add task');
+    await tester.ensureVisible(input);
+    await tester.enterText(input, 'Inline task');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    final task = find.widgetWithText(TaskRowActions, 'Inline task');
+    await waitKnowledge(tester, () => task.evaluate().isNotEmpty);
+    final store = KnowledgeStore(repository);
+    final original = (await tester.runAsync(
+      store.quickTodos.read,
+    ))!.values.single;
+    await tester.ensureVisible(task);
+    await tester.drag(task, const Offset(310, 0));
+    await tester.pump(const Duration(milliseconds: 600));
+    await waitKnowledge(tester, () => find.text('Undo').evaluate().isNotEmpty);
+    expect(task, findsNothing);
+    await tester.tap(find.text('Undo'));
+    await waitKnowledge(tester, () => task.evaluate().isNotEmpty);
+    final restored = (await tester.runAsync(
+      store.quickTodos.read,
+    ))![original.id];
+    expect(restored?.text, original.text);
+    expect(restored?.modified.isAfter(original.modified), isTrue);
+
+    final markdown = find.widgetWithText(TaskRowActions, 'Read the chapter');
+    await tester.ensureVisible(markdown);
+    await tester.drag(markdown, const Offset(310, 0));
+    await tester.pump(const Duration(milliseconds: 600));
+    await waitKnowledge(
+      tester,
+      () =>
+          markdown.evaluate().isEmpty &&
+          find.text('Undo').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Undo'));
+    await waitKnowledge(tester, () => markdown.evaluate().isNotEmpty);
+    final source = await tester.runAsync(
+      () async =>
+          (await decodeMarkdownAsync(await repository.load(note.id))).source,
+    );
+    expect(source, contains('- [ ] Read the chapter'));
+    expect(source, contains('- [x] Finished'));
   });
 
   testWidgets('desktop focus countdown makes the remaining time prominent', (

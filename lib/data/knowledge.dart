@@ -777,10 +777,29 @@ class KnowledgeStore {
     );
   });
 
-  Future<void> changeTaskStatus(QuickTodo todo, bool done) =>
-      _changeQuickTodo(todo, complete: done);
+  Future<void> changeTaskStatus(QuickTodo todo, bool done) async {
+    await _changeQuickTodo(todo, complete: done);
+  }
 
-  Future<void> _changeQuickTodo(
+  Future<QuickTodo> deleteQuickTodo(QuickTodo todo) =>
+      _changeQuickTodo(todo, delete: true);
+
+  Future<QuickTodo> restoreQuickTodo(QuickTodo original, QuickTodo deletion) =>
+      quickTodos.change((tasks) {
+        final current = tasks[original.id];
+        if (current == null ||
+            !current.deleted ||
+            current.revision != deletion.revision) {
+          throw const FormatException('The to-do changed after deletion.');
+        }
+        return tasks[original.id] = original.update(
+          current.modified.add(const Duration(microseconds: 1)),
+          project: original.project,
+          due: original.due,
+        );
+      });
+
+  Future<QuickTodo> _changeQuickTodo(
     QuickTodo expected, {
     String? project,
     String? due,
@@ -797,12 +816,9 @@ class KnowledgeStore {
         current.revision != expected.revision) {
       throw const FormatException('The to-do changed. Reload the task list.');
     }
-    if (delete) {
-      tasks[current.id] = current.delete(DateTime.now());
-      return;
-    }
+    if (delete) return tasks[current.id] = current.delete(DateTime.now());
     final preservePlan = complete != null || timer != null || workTime != null;
-    tasks[current.id] = current.update(
+    return tasks[current.id] = current.update(
       DateTime.now(),
       project: preservePlan ? current.project : project,
       due: preservePlan ? current.due : due,
