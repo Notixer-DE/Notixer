@@ -5,11 +5,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../data/notebook.dart';
 import 'live_canvas.dart';
+import 'live_canvas_storage.dart';
 import 'live_channel.dart';
 
 class LiveViewerPage extends StatefulWidget {
-  const LiveViewerPage({super.key, required this.join});
+  const LiveViewerPage({
+    super.key,
+    required this.join,
+    this.repository,
+    this.onSaved,
+  });
+  final LocalNotebookRepository? repository;
+  final ValueChanged<Notebook>? onSaved;
   final Future<({LiveChannel channel, String token})> Function() join;
 
   @override
@@ -29,6 +38,8 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
   int _attempts = 0;
   bool _finished = true;
   String _status = 'Connecting…';
+  Notebook? _saved;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -77,6 +88,7 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
                 _snapshot.reset();
                 _waitForSnapshot(socket);
                 _model.cancel(send: false);
+                _model.pointLaser(null, send: false);
                 setState(() => _status = 'Recovering the drawing…');
                 return;
               case 'host-offline':
@@ -84,6 +96,7 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
                 _snapshot.reset();
                 _waitForSnapshot(socket);
                 _model.cancel(send: false);
+                _model.pointLaser(null, send: false);
                 setState(() => _status = 'Waiting for the host to reconnect…');
                 return;
               case 'ended':
@@ -150,6 +163,7 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
     if (_socket != socket || !mounted || _finished) return;
     _closeConnection();
     _model.cancel(send: false);
+    _model.pointLaser(null, send: false);
     if (++_attempts > 12) {
       _end('The Live Canvas broadcast is unavailable or has expired.');
       return;
@@ -164,6 +178,7 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
     _retry?.cancel();
     _closeConnection();
     _model.cancel(send: false);
+    _model.pointLaser(null, send: false);
     if (mounted) setState(() => _status = status);
   }
 
@@ -176,6 +191,38 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
     _snapshot.reset();
     if (subscription != null) unawaited(subscription.cancel());
     if (socket != null) unawaited(socket.sink.close());
+  }
+
+  Future<void> _save() async {
+    final repository = widget.repository;
+    if (_saving || repository == null || _sequence == null) return;
+    setState(() => _saving = true);
+    final now = DateTime.now();
+    final date = MaterialLocalizations.of(context).formatShortDate(now);
+    try {
+      final note = await saveLiveCanvas(
+        repository,
+        _model,
+        now: now,
+        date: date,
+        existing: _saved,
+      );
+      _saved = note;
+      widget.onSaved?.call(note);
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Saved to your library')));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save the canvas: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   void _fullscreen() => setState(() => _presentation = !_presentation);
@@ -203,6 +250,12 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
             : AppBar(
                 title: const Text('Live Canvas'),
                 actions: [
+                  if (widget.repository != null)
+                    IconButton(
+                      tooltip: 'Save to library',
+                      icon: const Icon(Icons.save_outlined),
+                      onPressed: _sequence == null || _saving ? null : _save,
+                    ),
                   IconButton(
                     tooltip: 'Presentation mode',
                     icon: const Icon(Icons.fullscreen),
