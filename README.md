@@ -174,3 +174,9 @@ Images open in a zoomable viewer. Android plays voice/audio in the app with paus
 Media is stored in version-5 notebook archives and participates in tags, folders, sync, backups, history and trash recovery. Existing PDF/Markdown archives retain their previous formats. Update every connected device to a media-aware version before using the expanded library sync.
 
 Sync reuses local winners instead of downloading unchanged payloads, transfers up to four encrypted blocks concurrently, validates and reuses downloaded blocks, and shares one revision-list snapshot across the document and preference phases. Attachment archives have deterministic timestamps so unchanged source/attachments do not create false revisions. Automatic preference sync checks a local fingerprint before processing payloads or discovering revisions; explicit full sync always checks remote changes.
+
+## License
+
+Copyright (c) 2026 Notixer-DE.
+
+Notixer is licensed under the [GNU General Public License, version 3 only (GPL-3.0-only)](LICENSE). Third-party components retain their respective licenses. Versions previously released under the MIT License remain available under their original license.
