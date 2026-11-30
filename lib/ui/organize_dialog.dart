@@ -3,6 +3,7 @@ import '../data/catalog.dart';
 import '../data/file_gateway.dart';
 import '../data/notebook.dart';
 import 'busy_progress.dart';
+import 'action_error.dart';
 
 class OrganizeDialog extends StatefulWidget {
   const OrganizeDialog({
@@ -228,37 +229,39 @@ class _FolderManagerState extends State<FolderManager> {
     var name = initial;
     return showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(initial.isEmpty ? 'Create folder' : 'Rename folder'),
-        content: Form(
-          key: form,
-          child: TextFormField(
-            initialValue: initial,
-            onChanged: (value) => name = value,
-            autofocus: true,
-            maxLength: 80,
-            validator: (value) => value == null || value.trim().isEmpty
-                ? 'Please enter a folder name.'
-                : null,
-            decoration: const InputDecoration(labelText: 'Folder name'),
+      builder: (context) {
+        void submit() {
+          if (form.currentState!.validate()) {
+            Navigator.pop(context, name.trim());
+          }
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          title: Text(initial.isEmpty ? 'Create folder' : 'Rename folder'),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              initialValue: initial,
+              onChanged: (value) => name = value,
+              onFieldSubmitted: (_) => submit(),
+              autofocus: true,
+              maxLength: 80,
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Please enter a folder name.'
+                  : null,
+              decoration: const InputDecoration(labelText: 'Folder name'),
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (form.currentState!.validate()) {
-                Navigator.pop(context, name.trim());
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(onPressed: submit, child: const Text('Save')),
+          ],
+        );
+      },
     );
   }
 
@@ -271,7 +274,7 @@ class _FolderManagerState extends State<FolderManager> {
     try {
       await operation();
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = actionErrorMessage(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }

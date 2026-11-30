@@ -7,6 +7,7 @@ import '../data/media.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'note_picker.dart';
 import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridLayout;
 import 'package:path/path.dart' as p;
@@ -331,7 +332,7 @@ class _LibraryPageState extends State<LibraryPage> {
       (_settingsSync &&
           note.isSettingsConflict &&
           !note.isArchivedSettingsConflict) ||
-      note.id.startsWith('conflict_');
+      note.isUnresolvedFileConflict;
 
   void _updateConflicts(List<Notebook> notes) {
     final conflicts = widget.workspaceController?.conflicts;
@@ -1275,23 +1276,10 @@ class _LibraryPageState extends State<LibraryPage> {
   Future<void> _findHistory() async {
     final notes = await widget.repository.list();
     if (!mounted) return;
-    final note = await showDialog<Notebook>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Version history'),
-        children: [
-          if (notes.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(20),
-              child: Text('No notes available.'),
-            ),
-          for (final note in notes)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, note),
-              child: Text(note.title),
-            ),
-        ],
-      ),
+    final note = await showNotePicker(
+      context,
+      title: 'Version history',
+      notes: notes.where(_sync.includesNote).toList(),
     );
     if (mounted && note != null) await _recovery(note: note);
   }
@@ -1303,7 +1291,16 @@ class _LibraryPageState extends State<LibraryPage> {
       ),
     );
     await _refresh();
-    if (restored != null) await _open(restored);
+    if (restored != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            note == null ? 'Restored from Trash.' : 'Restored as a new note.',
+          ),
+        ),
+      );
+      await _open(restored);
+    }
   });
 
   @override
@@ -2588,6 +2585,9 @@ class _TitleDialogState extends State<_TitleDialog> {
       maxLength: 120,
       decoration: InputDecoration(labelText: widget.label),
       onChanged: (_) => setState(() {}),
+      onSubmitted: (value) {
+        if (value.trim().isNotEmpty) Navigator.pop(context, value.trim());
+      },
     ),
     actions: [
       TextButton(

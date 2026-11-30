@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'note_picker.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
@@ -11,6 +12,7 @@ import '../sync/sync_controller.dart';
 import '../sync/sync_crypto.dart';
 import '../sync/server_remote.dart';
 import 'busy_progress.dart';
+import 'action_error.dart';
 
 class SyncPage extends StatefulWidget {
   const SyncPage({
@@ -56,51 +58,53 @@ class _SyncPageState extends State<SyncPage> {
     final wantsKey = pairing.needsKey && key.isEmpty;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: const Text('Connect to this sync server?'),
-        content: Form(
-          key: form,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SelectableText(pairing.server.origin),
-              const SizedBox(height: 8),
-              Text(
-                sync.enabled
-                    ? 'This will replace the current connection. The next sync merges your local notes with the new account.'
-                    : 'The next sync merges your local notes with this account.',
-              ),
-              if (wantsKey)
-                TextFormField(
-                  decoration: const InputDecoration(labelText: 'Recovery key'),
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  onChanged: (value) => key = value.trim(),
-                  validator: (value) => (value?.trim().isEmpty ?? true)
-                      ? 'Enter the existing recovery key.'
-                      : null,
+      builder: (context) {
+        void submit() {
+          if (form.currentState!.validate()) Navigator.pop(context, true);
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          title: const Text('Connect to this sync server?'),
+          content: Form(
+            key: form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SelectableText(pairing.server.origin),
+                const SizedBox(height: 8),
+                Text(
+                  sync.enabled
+                      ? 'This will replace the current connection. The next sync merges your local notes with the new account.'
+                      : 'The next sync merges your local notes with this account.',
                 ),
-            ],
+                if (wantsKey)
+                  TextFormField(
+                    decoration: const InputDecoration(
+                      labelText: 'Recovery key',
+                    ),
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    onChanged: (value) => key = value.trim(),
+                    onFieldSubmitted: (_) => submit(),
+                    validator: (value) => (value?.trim().isEmpty ?? true)
+                        ? 'Enter the existing recovery key.'
+                        : null,
+                  ),
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (form.currentState?.validate() == true) {
-                Navigator.pop(context, true);
-              }
-            },
-            child: const Text('Pair device'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(onPressed: submit, child: const Text('Pair device')),
+          ],
+        );
+      },
     );
     if (!mounted || confirmed != true) return;
     final generated = key.isEmpty;
@@ -242,7 +246,7 @@ class _SyncPageState extends State<SyncPage> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('$e')));
+        ).showSnackBar(SnackBar(content: Text(actionErrorMessage(e))));
       }
     } finally {
       if (mounted) setState(() => _validating = false);
@@ -256,27 +260,10 @@ class _SyncPageState extends State<SyncPage> {
           .where(sync.includesNote)
           .toList();
       if (!mounted) return;
-      final selected = await showDialog<Notebook>(
-        context: context,
-        builder: (context) => SimpleDialog(
-          title: const Text('Select a single note'),
-          children: [
-            if (notes.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('No local notes available.'),
-              ),
-            for (final note in notes)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, note),
-                child: Text(note.title),
-              ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-          ],
-        ),
+      final selected = await showNotePicker(
+        context,
+        title: 'Select a single note',
+        notes: notes,
       );
       if (!mounted || selected == null) return;
       setState(() => _selectedNote = selected);
@@ -517,6 +504,14 @@ class _SyncPageState extends State<SyncPage> {
                                         child: const Text('Cancel'),
                                       ),
                                       FilledButton(
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: Theme.of(
+                                            context,
+                                          ).colorScheme.error,
+                                          foregroundColor: Theme.of(
+                                            context,
+                                          ).colorScheme.onError,
+                                        ),
                                         onPressed: () =>
                                             Navigator.pop(context, true),
                                         child: const Text(

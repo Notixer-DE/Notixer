@@ -147,12 +147,16 @@ class _RecoveryPageState extends State<RecoveryPage> {
             _RecoveryPreview(repository: widget.repository, entry: entry),
       ),
     );
-    if (restore != true || !mounted) return;
-    await _run(() async {
-      final note = await widget.repository.restore(entry);
-      if (mounted) Navigator.pop(context, note);
-    });
+    if (restore == true && mounted) await _restore(entry);
   }
+
+  Future<void> _restore(RecoveryEntry entry) => _run(() async {
+    final note = await widget.repository.restore(
+      entry,
+      removeFromTrash: entry.revision == null,
+    );
+    if (mounted) Navigator.pop(context, note);
+  });
 
   Future<void> _history(RecoveryEntry entry) async {
     final note = await Navigator.of(context).push<Notebook>(
@@ -269,7 +273,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
                 subtitle: Text(
                   '${history ? 'Saved' : 'Last edited'}: '
                   '${_date(context, history ? entry.recorded : entry.note.modified)}\n'
-                  'Open a preview and restore as a new note',
+                  '${history ? 'Open a preview and restore as a new note' : 'Open a preview or restore from Trash'}',
                 ),
                 isThreeLine: true,
                 onTap: _busy ? null : () => _preview(entry),
@@ -278,10 +282,16 @@ class _RecoveryPageState extends State<RecoveryPage> {
                     : PopupMenuButton<String>(
                         enabled: !_busy,
                         tooltip: 'Trash actions',
-                        onSelected: (value) => value == 'history'
-                            ? _history(entry)
-                            : _purge(entry),
+                        onSelected: (value) => switch (value) {
+                          'restore' => _restore(entry),
+                          'history' => _history(entry),
+                          _ => _purge(entry),
+                        },
                         itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'restore',
+                            child: Text('Restore from trash'),
+                          ),
                           PopupMenuItem(
                             value: 'history',
                             child: Text('Version history'),

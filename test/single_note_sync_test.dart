@@ -195,7 +195,10 @@ void main() {
   testWidgets('manual selection is forwarded and can be cleared', (
     tester,
   ) async {
-    final selected = (await tester.runAsync(() => a.create('My note', paper)))!;
+    final selected = (await tester.runAsync(() async {
+      await a.create('Unrelated note', paper);
+      return a.create('My note', paper);
+    }))!;
     final controller = _RecordingController(a)..enabled = true;
     await tester.pumpWidget(
       MaterialApp(home: SyncPage(controller: controller)),
@@ -204,7 +207,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.selections, [null]);
     await tester.tap(find.text('Sync note (optional)'));
-    final option = find.widgetWithText(SimpleDialogOption, selected.title);
+    final option = find.widgetWithText(ListTile, selected.title);
+    final picker = find.widgetWithText(TextField, 'Find a note by title');
     for (var i = 0; i < 150; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 15)),
@@ -213,6 +217,9 @@ void main() {
       if (option.evaluate().isNotEmpty) break;
     }
     await tester.pumpAndSettle();
+    await tester.enterText(picker, 'my');
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Unrelated note'), findsNothing);
     await tester.tap(option);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sync selected note'));
