@@ -20,6 +20,10 @@ class DesktopLiveBroadcasts extends StatefulWidget {
 class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
   final _client = http.Client();
   Timer? _timer;
+  late final AppLifecycleListener _lifecycle;
+  bool _foreground = true;
+  bool get _canPoll =>
+      mounted && _foreground && !_opening && widget.sync.enabled;
   LiveCredentials? _credentials;
   List<({String id, String device})> _sessions = [];
   bool _checking = false, _opening = false;
@@ -27,12 +31,34 @@ class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
   @override
   void initState() {
     super.initState();
+    _foreground = _isForeground(WidgetsBinding.instance.lifecycleState);
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        _foreground = _isForeground(state);
+        _syncChanged();
+      },
+    );
     widget.sync.addListener(_syncChanged);
     _syncChanged();
   }
 
+  static bool _isForeground(AppLifecycleState? state) =>
+      state == null ||
+      state == AppLifecycleState.resumed ||
+      state == AppLifecycleState.inactive;
+
+  @override
+  void didUpdateWidget(DesktopLiveBroadcasts oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sync == widget.sync) return;
+    oldWidget.sync.removeListener(_syncChanged);
+    widget.sync.addListener(_syncChanged);
+    _update(null, []);
+    _syncChanged();
+  }
+
   void _syncChanged() {
-    if (widget.sync.enabled) {
+    if (_canPoll) {
       if (_timer == null) {
         _timer = Timer.periodic(const Duration(seconds: 5), (_) => _check());
         unawaited(_check());
@@ -40,28 +66,28 @@ class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
     } else {
       _timer?.cancel();
       _timer = null;
-      _update(null, []);
+      if (mounted && !widget.sync.enabled) _update(null, []);
     }
   }
 
   Future<void> _check() async {
-    if (_checking) return;
+    if (_checking || !_canPoll) return;
     _checking = true;
     try {
       final credentials = await widget.sync.liveCredentials();
-      if (!mounted || credentials == null) return;
+      if (!_canPoll || credentials == null) return;
       if (_credentials != credentials) _update(credentials, []);
       final sessions = await LiveSessions(
         credentials,
         client: _client,
       ).active();
-      if (mounted &&
+      if (_canPoll &&
           await widget.sync.liveCredentials() == credentials &&
-          mounted) {
+          _canPoll) {
         _update(credentials, sessions);
       }
     } catch (_) {
-      if (mounted) _update(null, []);
+      if (_canPoll) _update(null, []);
     } finally {
       _checking = false;
     }
@@ -78,6 +104,7 @@ class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
   Future<void> _watch() async {
     if (_opening) return;
     _opening = true;
+    _syncChanged();
     final sessions = _sessions;
     final credentials = _credentials;
     try {
@@ -115,11 +142,13 @@ class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
       );
     } finally {
       _opening = false;
+      if (mounted) _syncChanged();
     }
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     widget.sync.removeListener(_syncChanged);
     _timer?.cancel();
     _client.close();

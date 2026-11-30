@@ -5,7 +5,6 @@ import 'media_acquisition.dart';
 import 'media_page.dart';
 import '../data/media.dart';
 import 'dart:convert';
-import 'dart:io' show Platform;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
@@ -130,7 +129,7 @@ class _LibraryPageState extends State<LibraryPage> {
       workspace.addQuickTodo = _quickTodo;
       workspace.actions = {
         LibraryWorkspaceAction.capture: _captureInbox,
-        if (Platform.isAndroid) LibraryWorkspaceAction.liveCanvas: _liveCanvas,
+        LibraryWorkspaceAction.liveCanvas: _liveCanvas,
         LibraryWorkspaceAction.conflicts: _showConflicts,
         LibraryWorkspaceAction.recoverMedia: _recoverCapture,
         LibraryWorkspaceAction.searchPdfs: _searchPdfs,
@@ -1897,8 +1896,11 @@ class _LibraryPageState extends State<LibraryPage> {
   Future<void> _liveCanvas() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            LiveHostPage(repository: widget.repository, sync: _sync),
+        builder: (_) => LiveHostPage(
+          repository: widget.repository,
+          sync: _sync,
+          onSaved: (note) => unawaited(_syncChangedNote(note)),
+        ),
       ),
     );
     if (mounted) await _refresh();
@@ -1908,12 +1910,11 @@ class _LibraryPageState extends State<LibraryPage> {
     tooltip: 'Library actions',
     onSelected: (action) => action(),
     itemBuilder: (_) => [
-      if (Platform.isAndroid)
-        PopupMenuItem(
-          value: _liveCanvas,
-          enabled: !_busy,
-          child: const Text('Live Canvas'),
-        ),
+      PopupMenuItem(
+        value: _liveCanvas,
+        enabled: !_busy,
+        child: const Text('Live Canvas'),
+      ),
       PopupMenuItem(
         value: _searchPdfs,
         enabled: !_busy && _notes.any((n) => n.isPdf),

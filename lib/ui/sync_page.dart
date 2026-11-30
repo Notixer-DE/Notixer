@@ -553,7 +553,12 @@ class _SyncPageState extends State<SyncPage> {
                       ),
                     if (!sync.enabled || _editConnection) ...[
                       const Divider(height: 28),
-                      if (defaultTargetPlatform == TargetPlatform.android) ...[
+                      if (switch (defaultTargetPlatform) {
+                        TargetPlatform.android ||
+                        TargetPlatform.iOS ||
+                        TargetPlatform.macOS => true,
+                        _ => false,
+                      }) ...[
                         const SizedBox(height: 12),
                         OutlinedButton.icon(
                           onPressed: sync.busy ? null : _scanPairing,

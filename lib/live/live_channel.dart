@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../sync/sync_crypto.dart';
@@ -30,14 +31,23 @@ class LiveChannel {
     String token, {
     bool relayRouting = false,
   }) async {
-    final socket = WebSocketChannel.connect(
-      server.replace(
-        scheme: server.scheme == 'https' ? 'wss' : 'ws',
-        path: '/api/v1/live/$id',
-      ),
+    final address = server.replace(
+      scheme: server.scheme == 'https' ? 'wss' : 'ws',
+      path: '/api/v1/live/$id',
     );
+    final client = HttpClient();
+    final WebSocket connection;
     try {
-      await socket.ready.timeout(const Duration(seconds: 8));
+      connection = await WebSocket.connect(
+        address.toString(),
+        customClient: client,
+      ).timeout(const Duration(seconds: 8));
+    } finally {
+      client.close(force: true);
+    }
+    final socket = IOWebSocketChannel(connection);
+    try {
+      await socket.ready;
       socket.sink.add(
         jsonEncode({
           'role': role,

@@ -38,9 +38,11 @@ class SelectionTransformOverlay extends StatefulWidget {
     required this.onUpdate,
     required this.onFinish,
     this.moveEnabled = true,
+    this.constrain,
   });
   final Rect bounds;
   final bool moveEnabled;
+  final SelectionTransform Function(SelectionTransform)? constrain;
   final Offset Function(Offset) toLocal, toPage;
   final VoidCallback onStart;
   final ValueChanged<SelectionTransform> onUpdate;
@@ -107,8 +109,9 @@ class _SelectionTransformOverlayState extends State<SelectionTransformOverlay> {
             : (to.dy / from.dy).clamp(.05, 20),
       );
     }
-    setState(() => _value = value);
-    widget.onUpdate(value);
+    final constrained = widget.constrain?.call(value) ?? value;
+    setState(() => _value = constrained);
+    widget.onUpdate(constrained);
   }
 
   void _finish(bool cancel) {
