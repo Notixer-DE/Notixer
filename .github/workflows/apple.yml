@@ -15,13 +15,13 @@ concurrency:
 
 jobs:
   macos:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26.5
+      - name: Select Xcode 26.3
         run: |
-          sudo xcode-select --switch /Applications/Xcode_26.5.app
+          sudo xcode-select --switch /Applications/Xcode_26.3.app
           xcodebuild -version
       - uses: subosito/flutter-action@v2
         with:
@@ -66,13 +66,13 @@ jobs:
           if-no-files-found: error
 
   ios:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26.5
+      - name: Select Xcode 26.3
         run: |
-          sudo xcode-select --switch /Applications/Xcode_26.5.app
+          sudo xcode-select --switch /Applications/Xcode_26.3.app
           xcodebuild -version
       - uses: subosito/flutter-action@v2
         with:
@@ -84,7 +84,7 @@ jobs:
           set -euo pipefail
           simulator="$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
-          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-5"]
+          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-2"]
           print(next(item["udid"] for item in devices if item["name"] == "iPhone 17"))
           ')"
           xcrun simctl boot "$simulator"
