@@ -133,11 +133,14 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     bool done, {
     String? excludeNoteId,
   }) async {
-    await syncLinkedTaskStatus(
+    final updated = await syncLinkedTaskStatus(
       widget.repository,
       linkId,
       done: done,
       excludeNoteId: excludeNoteId,
+      onFailures: (failures) => _message(
+        'Could not update ${failures.length} files with linked tasks. ${failures.first}',
+      ),
       updateOpenNote: (noteId, id, checked) async {
         final tab = _tabs.where((t) => t.note.id == noteId).firstOrNull;
         final handler = tab?.controller.syncLinkedTask;
@@ -145,8 +148,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
         return handler(id, checked);
       },
     );
-    if (mounted) {
-      setState(() => _homeRevision++);
+    if (mounted) setState(() => _homeRevision++);
+    if (updated.isNotEmpty) {
+      unawaited(_library.syncFiles?.call(updated.map((note) => note.id)));
     }
   }
 
@@ -483,6 +487,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     onQuickTodosChanged: () => _action(_library.syncQuickTodos),
     onJournalChanged: (note) =>
         _action(() async => _library.syncJournal?.call(note)),
+    onTagsChanged: (ids) async {
+      await _library.syncFiles?.call(ids, preferences: true);
+    },
     onTaskPlanned: (note) =>
         _action(() async => _library.syncJournal?.call(note)),
     onOpenViews: () => _openArea(WorkspaceArea.views),

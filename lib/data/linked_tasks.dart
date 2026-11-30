@@ -105,36 +105,51 @@ Future<List<Notebook>> syncLinkedTaskStatus(
   Future<bool> Function(String noteId, String linkId, bool done)?
   updateOpenNote,
   DateTime? now,
+  void Function(List<String>)? onFailures,
 }) async {
   if (!validTaskLinkId(linkId)) return const [];
   final updatedNotes = <Notebook>[];
+  final failures = <String>[];
   for (final note in await repository.list()) {
     if (!note.isMarkdown || note.id == excludeNoteId) continue;
-    if (updateOpenNote != null && await updateOpenNote(note.id, linkId, done)) {
-      continue;
+    try {
+      if (updateOpenNote != null &&
+          await updateOpenNote(note.id, linkId, done)) {
+        continue;
+      }
+      final snapshot = await repository.snapshotForSync(note.id);
+      if (snapshot == null) continue;
+      final (current, bytes) = await LocalNotebookRepository.decodeValidated(
+        snapshot.archive,
+      );
+      final document = await decodeMarkdownAsync(bytes);
+      if (!document.source.contains('<!-- notixer-task ')) continue;
+      final updatedSource = syncDocumentTasksByLinkId(
+        document.source,
+        linkId,
+        done: done,
+        previousModified: current.modified,
+        now: now,
+      );
+      if (updatedSource == document.source) continue;
+      final updatedNote = current.copy(modified: now ?? DateTime.now());
+      final archive = await LocalNotebookRepository.encodeAsync(
+        updatedNote,
+        document.copy(source: updatedSource).encode(),
+      );
+      await repository.applySync(current.id, snapshot.raw, archive);
+      updatedNotes.add(updatedNote);
+    } catch (error) {
+      failures.add('${note.title}: $error');
     }
-    final snapshot = await repository.snapshotForSync(note.id);
-    if (snapshot == null) continue;
-    final (current, bytes) = await LocalNotebookRepository.decodeValidated(
-      snapshot.archive,
-    );
-    final document = await decodeMarkdownAsync(bytes);
-    if (!document.source.contains('<!-- notixer-task ')) continue;
-    final updatedSource = syncDocumentTasksByLinkId(
-      document.source,
-      linkId,
-      done: done,
-      previousModified: current.modified,
-      now: now,
-    );
-    if (updatedSource == document.source) continue;
-    final updatedNote = current.copy(modified: now ?? DateTime.now());
-    final archive = await LocalNotebookRepository.encodeAsync(
-      updatedNote,
-      document.copy(source: updatedSource).encode(),
-    );
-    await repository.applySync(current.id, snapshot.raw, archive);
-    updatedNotes.add(updatedNote);
+  }
+  if (failures.isNotEmpty) {
+    if (onFailures == null) {
+      throw FormatException(
+        'Could not update every linked task. ${failures.join('. ')}',
+      );
+    }
+    onFailures(List.unmodifiable(failures));
   }
   return updatedNotes;
 }

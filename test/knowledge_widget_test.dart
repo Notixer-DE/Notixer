@@ -714,6 +714,12 @@ void main() {
   testWidgets('renaming a selected tag leaves search filters valid', (
     tester,
   ) async {
+    await tester.runAsync(() async {
+      await repository.save(
+        note.copy(tags: [...note.tags, 'Research']),
+        await repository.load(note.id),
+      );
+    });
     await tester.pumpWidget(
       MaterialApp(
         theme: NoterTheme.light,
@@ -728,10 +734,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('All tags'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Inbox').last);
-    await waitKnowledge(tester, () => find.text('Inbox').evaluate().isNotEmpty);
+    await tester.tap(find.text('Research').last);
+    await waitKnowledge(
+      tester,
+      () => find.text('Research').evaluate().isNotEmpty,
+    );
     await openSection(tester, 'Tags');
-    await tester.tap(find.text('#Inbox'));
+    await tester.tap(find.text('#Research'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Captured');
     await tester.tap(find.text('Save'));

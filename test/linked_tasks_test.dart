@@ -62,6 +62,23 @@ Future<String> _waitForPersistedSource(
 
 void main() {
   group('document_task linked helpers', () {
+    test('deleting a checklist parent removes only its nested block', () {
+      const source =
+          '- [ ] Keep\r\n- [ ] Parent\r\n'
+          '  Description\r\n  - [ ] Child\r\n\r\n'
+          '  More child content\r\n- [ ] Sibling\r\n';
+      final parent = markdownTaskOffsets(source)[1];
+      expect(
+        deleteDocumentTaskLine(source, parent),
+        '- [ ] Keep\r\n- [ ] Sibling\r\n',
+      );
+      const quote = '> - [ ] Parent\n>   - [ ] Child\n> - [ ] Sibling\n';
+      expect(
+        deleteDocumentTaskLine(quote, markdownTaskOffsets(quote).first),
+        '> - [ ] Sibling\n',
+      );
+    });
+
     test(
       'preserves link ID, timer and planning on the source task during a linked copy',
       () {
@@ -296,6 +313,41 @@ void main() {
           MarkdownDocument.decode(await repository.load(noteC.id)).source,
           contains('- [ ] Write tests'),
         );
+      },
+    );
+
+    test(
+      'one failed linked file does not prevent updating the remaining copies',
+      () async {
+        final healthy = await library.create('Other linked note');
+        final broken = await library.create('Unavailable note');
+        final source = setDocumentTaskLinkId(
+          '- [ ] Shared\n',
+          3,
+          'shared-resilient',
+        );
+        await repository.save(healthy, MarkdownDocument(source).encode());
+        await repository.save(broken, MarkdownDocument(source).encode());
+        final attempted = <String>[];
+        final failures = <String>[];
+        final updated = await syncLinkedTaskStatus(
+          repository,
+          'shared-resilient',
+          done: true,
+          onFailures: failures.addAll,
+          updateOpenNote: (id, _, _) async {
+            attempted.add(id);
+            if (id == broken.id) throw const FileSystemException('Unavailable');
+            return false;
+          },
+        );
+        expect(attempted, [broken.id, healthy.id]);
+        expect(failures.single, contains('Unavailable note'));
+        expect(updated.single.id, healthy.id);
+        final checked = MarkdownDocument.decode(
+          await repository.load(healthy.id),
+        );
+        expect(checked.source, startsWith('- [x]'));
       },
     );
 

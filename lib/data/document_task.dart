@@ -138,12 +138,45 @@ QuickTodo documentTask(
 
 String deleteDocumentTaskLine(String source, int offset) {
   final start = source.lastIndexOf('\n', offset - 1) + 1;
-  final newline = source.indexOf('\n', offset);
-  return source.replaceRange(
-    start,
-    newline < 0 ? source.length : newline + 1,
-    '',
+  final prefix = source.substring(start, offset - 1);
+  final quoteDepth = '>'.allMatches(prefix).length;
+  final indent = _markdownColumns(
+    prefix.substring(prefix.lastIndexOf('>') + 1),
   );
+  var next = source.indexOf('\n', offset);
+  if (next < 0) return source.replaceRange(start, source.length, '');
+  var end = next + 1;
+  next = end;
+  final quote = RegExp(r'^[ \t]*>');
+  final whitespace = RegExp(r'^[ \t]*');
+  while (next < source.length) {
+    final newline = source.indexOf('\n', next);
+    final stop = newline < 0 ? source.length : newline;
+    var line = source.substring(next, stop);
+    var depth = 0;
+    while (depth < quoteDepth) {
+      final marker = quote.firstMatch(line);
+      if (marker == null) break;
+      line = line.substring(marker.end);
+      depth++;
+    }
+    if (depth != quoteDepth) break;
+    if (line.trim().isNotEmpty) {
+      final leading = whitespace.firstMatch(line)!.end;
+      if (_markdownColumns(line.substring(0, leading)) < indent) break;
+      end = newline < 0 ? stop : stop + 1;
+    }
+    next = newline < 0 ? stop : stop + 1;
+  }
+  return source.replaceRange(start, end, '');
+}
+
+int _markdownColumns(String prefix) {
+  var columns = 0;
+  for (final code in prefix.codeUnits) {
+    columns += code == 9 ? 4 - columns % 4 : 1;
+  }
+  return columns;
 }
 
 String setDocumentTaskLinkId(String source, int offset, String linkId) {

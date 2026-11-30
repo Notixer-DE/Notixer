@@ -42,6 +42,7 @@ class KnowledgePage extends StatefulWidget {
     this.onTaskPlanned,
     this.onQuickTodosChanged,
     this.onJournalChanged,
+    this.onTagsChanged,
     this.embedded = false,
     this.active = true,
     this.onOpenDestination,
@@ -74,6 +75,7 @@ class KnowledgePage extends StatefulWidget {
   final Future<void> Function(Notebook)? onTaskPlanned;
   final Future<void> Function()? onQuickTodosChanged;
   final Future<void> Function(Notebook?)? onJournalChanged;
+  final Future<void> Function(Iterable<String>)? onTagsChanged;
   final bool embedded, active, addJournalEntry, showToday;
   final Future<void> Function(KnowledgeDestination)? onOpenDestination;
   final String? taskView;
@@ -134,7 +136,9 @@ class KnowledgePageState extends State<KnowledgePage> {
   KnowledgeScan? _scan;
   List<Notebook> _notes = [];
   List<File> _backups = [];
-  DateTime _date = DateUtils.dateOnly(DateTime.now());
+  DateTime _today = DateUtils.dateOnly(DateTime.now());
+  late DateTime _date = _today;
+  Timer? _midnight;
   late DateTime _journalMonth = DateTime(_date.year, _date.month);
   bool get _taskSection => _section == 'Tasks';
   bool get _showCompletedTasks =>
@@ -146,6 +150,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   @override
   void initState() {
     super.initState();
+    _watchMidnight();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final savedView = widget.savedView;
@@ -161,6 +166,24 @@ class KnowledgePageState extends State<KnowledgePage> {
       }
       if (_autoSearch || savedView != null) await _search();
       if (mounted && widget.addJournalEntry) await _appendJournal();
+    });
+  }
+
+  void _watchMidnight() {
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(tomorrow.difference(now), () {
+      if (!mounted) return;
+      final day = DateUtils.dateOnly(DateTime.now());
+      final showingToday = _date == _today;
+      _today = day;
+      if (showingToday) {
+        setState(() {
+          _date = day;
+          _journalMonth = DateTime(day.year, day.month);
+        });
+      }
+      _watchMidnight();
     });
   }
 
@@ -206,6 +229,7 @@ class KnowledgePageState extends State<KnowledgePage> {
 
   @override
   void dispose() {
+    _midnight?.cancel();
     _generation++;
     _query.dispose();
     _searchFocus.dispose();
@@ -1220,7 +1244,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   }
 
   Future<void> _journalSettings() async {
-    final selection = await showDialog<(String, String)>(
+    final selection = await showDialog<(String, String, bool)>(
       context: context,
       builder: (_) => JournalTemplateDialog(
         templates: _store.templates,
@@ -1230,27 +1254,8 @@ class KnowledgePageState extends State<KnowledgePage> {
     );
     if (selection == null || !mounted) return;
     await _work(() async {
-      await _store.updateSettings((settings) {
-        final (id, source) = selection;
-        if (source.trim().isEmpty) {
-          settings.journalTemplate = null;
-        } else {
-          final template = settings.templates
-              .where((entry) => entry.id == id)
-              .firstOrNull;
-          final updated = MarkdownTemplate(
-            template?.id ?? LocalNotebookRepository.newId(),
-            template?.name ?? 'Custom journal',
-            source,
-          );
-          settings.templates = [
-            for (final entry in settings.templates)
-              entry.id == updated.id ? updated : entry,
-            if (template == null) updated,
-          ];
-          settings.journalTemplate = updated.id;
-        }
-      });
+      final (id, source, edited) = selection;
+      await _store.selectJournalTemplate(id, source, edited: edited);
       if (mounted) await widget.onJournalChanged?.call(null);
     });
   }
@@ -1454,7 +1459,15 @@ class KnowledgePageState extends State<KnowledgePage> {
       key: ValueKey(note.id),
       future: _journalPreview,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return const Text('Could not load the entry.');
+        if (snapshot.hasError) {
+          return ListTile(
+            title: const Text('Could not load the entry.'),
+            trailing: TextButton(
+              onPressed: () => setState(() => _journalPreviewKey = null),
+              child: const Text('Retry preview'),
+            ),
+          );
+        }
         final document = snapshot.data;
         if (document == null) return const LinearProgressIndicator();
         final source = document.source;
@@ -1599,8 +1612,10 @@ class KnowledgePageState extends State<KnowledgePage> {
           ListTile(
             title: Text('#${entry.value.$1}'),
             subtitle: Text('${entry.value.$2} files'),
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: _busy
+            trailing: isSystemTag(entry.value.$1)
+                ? null
+                : const Icon(Icons.edit_outlined),
+            onTap: _busy || isSystemTag(entry.value.$1)
                 ? null
                 : () async {
                     final value = await _name(
@@ -1615,17 +1630,41 @@ class KnowledgePageState extends State<KnowledgePage> {
                           'Could not save open files.',
                         );
                       }
-                      await _store.renameTag(entry.value.$1, value);
+                      final changed = await _store.renameTag(
+                        entry.value.$1,
+                        value,
+                      );
                       await FileGateway.refreshOpenDocuments?.call();
                       _notes = await widget.repository.list();
                       if (_tag.toLowerCase() == entry.value.$1.toLowerCase()) {
-                        _tag = value;
+                        _tag = value.trim();
+                      }
+                      if (mounted) {
+                        unawaited(_syncRenamedTags(changed));
                       }
                     });
                   },
           ),
       ],
     );
+  }
+
+  Future<void> _syncRenamedTags(List<Notebook> changed) async {
+    try {
+      if (widget.onTagsChanged case final sync?) {
+        await sync(changed.map((note) => note.id));
+      } else {
+        await widget.onJournalChanged?.call(null);
+        for (final note in changed) {
+          if (!mounted) break;
+          await widget.onJournalChanged?.call(note);
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Could not sync renamed tags: $error');
+      }
+    }
   }
 
   void _applySavedView(KnowledgeView view) {

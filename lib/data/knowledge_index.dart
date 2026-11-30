@@ -141,7 +141,7 @@ void _searchIndexedMarkdown(
         if (lineNumber > 1) preview.write('\n');
         if (preview.length < 180) {
           preview.write(
-            line.substring(0, line.length.clamp(0, 180 - preview.length)),
+            _sliceText(line, 0, line.length.clamp(0, 180 - preview.length)),
           );
         }
       }
@@ -156,7 +156,8 @@ void _searchIndexedMarkdown(
       matches.add(
         KnowledgeHit(
           note,
-          line.substring(
+          _sliceText(
+            line,
             start,
             (offset + query.length + 120).clamp(start, line.length),
           ),

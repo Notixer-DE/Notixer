@@ -116,6 +116,7 @@ class _LibraryPageState extends State<LibraryPage> {
       workspace.refresh = _refresh;
       workspace.syncQuickTodos = _syncQuickTodos;
       workspace.syncJournal = _syncChangedNote;
+      workspace.syncFiles = _syncFiles;
       workspace.addQuickTodo = _quickTodo;
       workspace.actions = {
         LibraryWorkspaceAction.capture: _captureInbox,
@@ -192,19 +193,7 @@ class _LibraryPageState extends State<LibraryPage> {
         for (final id in {...before.keys, ...after.keys})
           if (before[id] != after[id]) id,
       };
-      unawaited(
-        _enqueueAutoSync(() async {
-          for (final id in changed) {
-            if (!mounted) return;
-            if (!(widget.isNotebookOpen?.call(id) ?? false)) {
-              await _sync.synchronize(noteId: id, onlyIfChanged: true);
-              // Preserve the first failure instead of clearing it on the next ID.
-              if (_sync.error != null) return;
-            }
-          }
-          if (mounted) await _sync.synchronizePreferences();
-        }),
-      );
+      unawaited(_syncFiles(changed, preferences: true));
     }
   }
 
@@ -255,13 +244,21 @@ class _LibraryPageState extends State<LibraryPage> {
         });
   }
 
-  Future<void> _syncChangedNote(Notebook? note) => _enqueueAutoSync(() async {
-    if (note == null) {
-      await _sync.synchronizePreferences();
-    } else if (!_isOpen(note)) {
-      await _sync.synchronize(noteId: note.id, onlyIfChanged: true);
-    }
-  });
+  Future<void> _syncFiles(Iterable<String> ids, {bool preferences = false}) =>
+      _enqueueAutoSync(() async {
+        for (final id in ids) {
+          if (!mounted) return;
+          if (!(widget.isNotebookOpen?.call(id) ?? false)) {
+            await _sync.synchronize(noteId: id, onlyIfChanged: true);
+            // Preserve the first failure instead of clearing it on the next ID.
+            if (_sync.error != null) return;
+          }
+        }
+        if (mounted && preferences) await _sync.synchronizePreferences();
+      });
+
+  Future<void> _syncChangedNote(Notebook? note) =>
+      _syncFiles([if (note != null) note.id], preferences: note == null);
 
   Future<void> _syncSettings() async {
     await _perform(() async {
@@ -859,6 +856,7 @@ class _LibraryPageState extends State<LibraryPage> {
           onQuickTodo: _quickTodo,
           onQuickTodosChanged: _syncQuickTodos,
           onJournalChanged: _syncChangedNote,
+          onTagsChanged: (ids) => _syncFiles(ids, preferences: true),
           onTaskPlanned: _syncChangedNote,
         ),
       ),
