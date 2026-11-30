@@ -24,15 +24,11 @@ if [[ ! "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Invalid package version: $app_version" >&2
   exit 1
 fi
+build_tools="$(bash tools/find-android-build-tools.sh apksigner)"
+source_apk="build/app/outputs/flutter-apk/app-release.apk"
+"$build_tools/apksigner" verify --print-certs "$source_apk"
 mkdir -p dist
 artifact="dist/notixer_${app_version}_preview.apk"
-cp build/app/outputs/flutter-apk/app-release.apk "$artifact"
-sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-if [[ -z "$sdk_root" && -f android/local.properties ]]; then
-  sdk_root="$(sed -n 's/^sdk.dir=//p' android/local.properties | head -n 1)"
-fi
-if [[ -x "$sdk_root/build-tools/36.0.0/apksigner" ]]; then
-  "$sdk_root/build-tools/36.0.0/apksigner" verify --print-certs "$artifact"
-fi
+cp "$source_apk" "$artifact"
 sha256sum "$artifact"
 echo "Android-Preview created: $artifact"
