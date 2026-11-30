@@ -737,15 +737,41 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
           ),
     onSelected: _action,
     icon: const Icon(Icons.add_circle_outline),
+    itemBuilder: (_) => _createMenuItems(),
+  );
+
+  List<PopupMenuEntry<ShortcutAction>> _createMenuItems() => [
+    if (_library.commands[AppShortcut.newNote] case final create?)
+      PopupMenuItem(value: create, child: const Text('New file')),
+    if (_library.commands[AppShortcut.importFile] case final import?)
+      PopupMenuItem(value: import, child: const Text('Import file')),
+    if (_library.commands[AppShortcut.quickTodo] case final todo?)
+      PopupMenuItem(value: todo, child: const Text('Quick to-do')),
+    if (_library.actions[LibraryWorkspaceAction.capture] case final capture?)
+      PopupMenuItem(value: capture, child: const Text('Capture to Inbox')),
+  ];
+
+  Widget _compactTabActions() => PopupMenuButton<ShortcutAction>(
+    tooltip: 'Document tab actions',
+    onSelected: _action,
     itemBuilder: (_) => [
-      if (_library.commands[AppShortcut.newNote] case final create?)
-        PopupMenuItem(value: create, child: const Text('New file')),
-      if (_library.commands[AppShortcut.importFile] case final import?)
-        PopupMenuItem(value: import, child: const Text('Import file')),
-      if (_library.commands[AppShortcut.quickTodo] case final todo?)
-        PopupMenuItem(value: todo, child: const Text('Quick to-do')),
-      if (_library.actions[LibraryWorkspaceAction.capture] case final capture?)
-        PopupMenuItem(value: capture, child: const Text('Capture to Inbox')),
+      PopupMenuItem(
+        enabled: !_busy,
+        value: () => _openArea(WorkspaceArea.files),
+        child: const Text('Open library and another note'),
+      ),
+      PopupMenuItem(
+        value: () => setState(() => _showTabs = false),
+        child: const Text('Hide document tabs'),
+      ),
+      if (_selected >= 0) ...[
+        PopupMenuItem(
+          value: () => _openArea(WorkspaceArea.search),
+          child: const Text('Search'),
+        ),
+        const PopupMenuDivider(),
+        ..._createMenuItems(),
+      ],
     ],
   );
 
@@ -1173,34 +1199,49 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 child: SizedBox(
                   key: const ValueKey('document-tabs-bar'),
                   height: 44,
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Open library and another note',
-                        onPressed: _busy
-                            ? null
-                            : () => _openArea(WorkspaceArea.files),
-                        icon: const Icon(Icons.library_books_outlined),
-                      ),
-                      IconButton(
-                        tooltip: 'Hide document tabs',
-                        onPressed: () => setState(() => _showTabs = false),
-                        icon: const Icon(Icons.tab_unselected),
-                      ),
-                      if (_selected >= 0) _syncStatus(),
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, bounds) => ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              for (var i = 0; i < _tabs.length; i++)
-                                _documentTab(i, bounds.maxWidth),
-                            ],
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compact =
+                          constraints.maxWidth < 360 ||
+                          (constraints.maxWidth < 480 &&
+                              MediaQuery.textScalerOf(context).scale(14) >= 24);
+                      return Row(
+                        children: [
+                          if (!compact) ...[
+                            IconButton(
+                              tooltip: 'Open library and another note',
+                              onPressed: _busy
+                                  ? null
+                                  : () => _openArea(WorkspaceArea.files),
+                              icon: const Icon(Icons.library_books_outlined),
+                            ),
+                            IconButton(
+                              tooltip: 'Hide document tabs',
+                              onPressed: () =>
+                                  setState(() => _showTabs = false),
+                              icon: const Icon(Icons.tab_unselected),
+                            ),
+                          ],
+                          if (_selected >= 0) _syncStatus(),
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, bounds) => ListView.builder(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: _tabs.length,
+                                itemBuilder: (context, index) =>
+                                    _documentTab(index, bounds.maxWidth),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      if (_selected >= 0) ...[_globalSearch(), _createMenu()],
-                    ],
+                          if (compact)
+                            _compactTabActions()
+                          else if (_selected >= 0) ...[
+                            _globalSearch(),
+                            _createMenu(),
+                          ],
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),

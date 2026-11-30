@@ -95,11 +95,20 @@ class _TodoListEditorState extends State<_TodoListEditor> {
   late final Future<bool> Function() _closeHandler = _session.save;
   TodoListPage get _page => widget.page;
   String get _source => _session.document.source;
-  double get _rowHeight {
+  bool get _stackTaskActions {
+    final width = MediaQuery.sizeOf(context).width;
+    return width < 360 ||
+        (width < 620 && MediaQuery.textScalerOf(context).scale(14) >= 24);
+  }
+
+  double get _taskContentHeight {
     final style = Theme.of(context).textTheme.bodyMedium!;
     final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
-    return math.max(44.0, fontSize * (style.height ?? 1.4) * 2 + 3);
+    final lines = _stackTaskActions ? 3 : 2;
+    return math.max(44.0, fontSize * (style.height ?? 1.4) * lines + 3);
   }
+
+  double get _rowHeight => _taskContentHeight + (_stackTaskActions ? 48 : 0);
 
   @override
   void initState() {
@@ -645,8 +654,49 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                                       context,
                                     ).formatMediumDate(due),
                                 ];
-                                return ListTile(
-                                  key: _rowKeys[index],
+                                final stacked = _stackTaskActions;
+                                final actions = Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _timerFor(item, todo),
+                                    PopupMenuButton<String>(
+                                      tooltip: 'Task actions',
+                                      enabled: !_leaving,
+                                      onSelected: (action) {
+                                        switch (action) {
+                                          case 'copy':
+                                            _copyItem(item);
+                                          case 'plan':
+                                            _plan(item);
+                                          case 'delete':
+                                            _delete(item);
+                                        }
+                                      },
+                                      itemBuilder: (_) => const [
+                                        PopupMenuItem(
+                                          value: 'plan',
+                                          child: Text('Plan to-do'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'copy',
+                                          child: Text('Copy linked to-do'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'delete',
+                                          child: Text('Delete task'),
+                                        ),
+                                      ],
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Edit task',
+                                      onPressed: _leaving
+                                          ? null
+                                          : () => _edit(item),
+                                      icon: const Icon(Icons.edit_outlined),
+                                    ),
+                                  ],
+                                );
+                                final tile = ListTile(
                                   selected: _selectedLine == item.line,
                                   selectedTileColor: NoterTheme.active,
                                   contentPadding: EdgeInsets.zero,
@@ -665,7 +715,9 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                                     item.text.isEmpty
                                         ? '(Empty task)'
                                         : item.text,
-                                    maxLines: details.isEmpty ? 2 : 1,
+                                    maxLines: stacked || details.isEmpty
+                                        ? 2
+                                        : 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: Theme.of(context)
                                         .textTheme
@@ -683,47 +735,25 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _timerFor(item, todo),
-                                      PopupMenuButton<String>(
-                                        tooltip: 'Task actions',
-                                        enabled: !_leaving,
-                                        onSelected: (action) {
-                                          switch (action) {
-                                            case 'copy':
-                                              _copyItem(item);
-                                            case 'plan':
-                                              _plan(item);
-                                            case 'delete':
-                                              _delete(item);
-                                          }
-                                        },
-                                        itemBuilder: (_) => const [
-                                          PopupMenuItem(
-                                            value: 'plan',
-                                            child: Text('Plan to-do'),
-                                          ),
-                                          PopupMenuItem(
-                                            value: 'copy',
-                                            child: Text('Copy linked to-do'),
-                                          ),
-                                          PopupMenuItem(
-                                            value: 'delete',
-                                            child: Text('Delete task'),
-                                          ),
-                                        ],
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Edit task',
-                                        onPressed: _leaving
-                                            ? null
-                                            : () => _edit(item),
-                                        icon: const Icon(Icons.edit_outlined),
-                                      ),
-                                    ],
-                                  ),
+                                  trailing: stacked ? null : actions,
+                                );
+                                return KeyedSubtree(
+                                  key: _rowKeys[index],
+                                  child: stacked
+                                      ? Column(
+                                          children: [
+                                            Expanded(child: tile),
+                                            SizedBox(
+                                              height: 48,
+                                              child: Align(
+                                                alignment: AlignmentDirectional
+                                                    .centerEnd,
+                                                child: actions,
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      : tile,
                                 );
                               },
                             ),

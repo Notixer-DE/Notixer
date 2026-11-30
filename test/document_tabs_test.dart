@@ -136,6 +136,23 @@ void main() {
           NoterTheme.headerHeight(tester.element(header)),
         );
         expect(tester.getTopLeft(header).dy, tester.getBottomLeft(tabsBar).dy);
+        final normalSize = tester.view.physicalSize;
+        tester.view.physicalSize = const Size(320, 640);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pump();
+        final tabTitles = find.descendant(
+          of: tabsBar,
+          matching: find.byType(ListView),
+        );
+        expect(tester.getSize(tabTitles).width, greaterThan(200));
+        await tester.tap(find.byTooltip('Document tab actions'));
+        await tester.pumpAndSettle();
+        expect(find.text('Hide document tabs'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        tester.view.physicalSize = normalSize;
+        await io();
         await tester.tap(find.byTooltip('Hide document tabs'));
         await tester.pump();
         expect(find.byKey(ValueKey('document-tab-${a.id}')), findsNothing);

@@ -940,6 +940,16 @@ void main() {
     await tester.pump();
     expect(tester.getSize(first).height, greaterThan(60));
     expect(tester.takeException(), isNull);
+    final wideView = tester.view.physicalSize;
+    tester.view.physicalSize = const Size(320, 720);
+    await tester.pump();
+    expect(tester.getSize(find.text('Buy [tea]')).width, greaterThan(180));
+    expect(
+      tester.getTopLeft(find.byTooltip('Edit task').first).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(first).dy),
+    );
+    expect(tester.takeException(), isNull);
+    tester.view.physicalSize = wideView;
     tester.platformDispatcher.clearTextScaleFactorTestValue();
     await tester.pump();
     await tester.tap(
