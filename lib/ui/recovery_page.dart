@@ -261,6 +261,9 @@ class _RecoveryPageState extends State<RecoveryPage> {
               }
               final entry = _entries[index - 1];
               return ListTile(
+                key: ValueKey(
+                  'recovery-entry-${entry.revision ?? entry.note.id}',
+                ),
                 leading: const Icon(Icons.restore_page_outlined),
                 title: Text(entry.note.title),
                 subtitle: Text(
