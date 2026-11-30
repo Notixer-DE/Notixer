@@ -22,10 +22,16 @@ enum ShortcutSection {
 }
 
 enum AppShortcut {
+  quickSwitcher(
+    ShortcutSection.navigation,
+    'Open quick switcher',
+    LogicalKeyboardKey.keyK,
+  ),
   knowledgeSearch(
     ShortcutSection.navigation,
     'Open global search',
     LogicalKeyboardKey.keyK,
+    shift: true,
   ),
   importFile(
     ShortcutSection.navigation,
@@ -311,6 +317,7 @@ class KeyboardShortcuts extends ChangeNotifier {
   KeyboardShortcuts(this.file);
 
   static const fileName = '.keyboard-shortcuts.json';
+  static const defaultsVersion = 3;
   final File file;
   Map<AppShortcut, SingleActivator> _bindings = _defaults();
   Future<void>? _loading;
@@ -403,6 +410,12 @@ class KeyboardShortcuts extends ChangeNotifier {
       final row = data[action.name];
       final binding = _decodeActivator(row);
       if (binding == null) continue;
+      final version = data['defaultsVersion'];
+      if ((version is! int || version < defaultsVersion) &&
+          action == AppShortcut.knowledgeSearch &&
+          binding.keys == AppShortcut.quickSwitcher.defaultBinding.keys) {
+        continue;
+      }
       final key = binding.trigger;
       if (data['defaultsVersion'] == null &&
           key == LogicalKeyboardKey.keyF &&
@@ -528,7 +541,7 @@ class KeyboardShortcuts extends ChangeNotifier {
       final temporary = File('${file.path}.tmp');
       await temporary.writeAsString(
         jsonEncode({
-          'defaultsVersion': 2,
+          'defaultsVersion': defaultsVersion,
           for (final action in AppShortcut.values)
             action.name: bindings[action]?.toJson(),
         }),

@@ -29,6 +29,7 @@ import 'knowledge_page.dart';
 import 'study_page.dart';
 import 'sync_page.dart';
 import 'workspace_navigation.dart';
+import 'quick_switcher.dart';
 import 'workspace_today.dart';
 
 class _OpenDocument {
@@ -1046,6 +1047,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       AppShortcut.settings => _openSettings,
       AppShortcut.syncSettings => _openSync,
       AppShortcut.showLibrary => () => _openArea(WorkspaceArea.files),
+      AppShortcut.quickSwitcher => _openQuickSwitcher,
       AppShortcut.knowledgeSearch => () => _openArea(WorkspaceArea.search),
       AppShortcut.knowledgeTasks => () => _openArea(WorkspaceArea.tasks),
       AppShortcut.knowledgeJournal => () => _openArea(WorkspaceArea.journal),
@@ -1085,6 +1087,65 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       _ =>
         _library.commands[action] ?? tab?.controller.commandFor?.call(action),
     };
+  }
+
+  Future<void> _openQuickSwitcher() async {
+    final create = _library.commands[AppShortcut.newNote];
+    final synchronize = _library.commands[AppShortcut.syncNow];
+    final selected = await showDialog<QuickSwitchEntry>(
+      context: context,
+      builder: (context) => QuickSwitcher(
+        commands: [
+          QuickSwitchEntry(
+            'Today’s journal',
+            Icons.calendar_today_outlined,
+            () => _openArea(WorkspaceArea.journal, showToday: true),
+          ),
+          if (create != null)
+            QuickSwitchEntry('New file', Icons.note_add_outlined, () async {
+              if (await saveAll() && _routeCurrent) await create();
+            }),
+          if (synchronize != null && _sync.enabled)
+            QuickSwitchEntry('Sync now', Icons.sync, synchronize),
+          QuickSwitchEntry(
+            'Global search',
+            Icons.search,
+            () => _openArea(WorkspaceArea.search),
+          ),
+          QuickSwitchEntry('Settings', Icons.settings_outlined, _openSettings),
+        ],
+        loadFiles: () async {
+          final notes = await widget.repository.list();
+          final entries = {
+            for (final note in notes)
+              if (_sync.includesNote(note))
+                note.id: QuickSwitchEntry(
+                  note.title,
+                  note.isTodoList
+                      ? Icons.checklist
+                      : note.isMarkdown
+                      ? Icons.description_outlined
+                      : note.isPdf
+                      ? Icons.picture_as_pdf_outlined
+                      : Icons.perm_media_outlined,
+                  () => openNotebook(note),
+                  detail: note.isTodoList
+                      ? 'To-do'
+                      : note.isMarkdown
+                      ? 'Markdown'
+                      : note.isPdf
+                      ? 'PDF'
+                      : 'Media',
+                ),
+          };
+          return (
+            recent: [for (final id in _recent) ?entries[id]],
+            files: entries.values.toList(),
+          );
+        },
+      ),
+    );
+    if (_routeCurrent) await selected?.run();
   }
 
   void _moveTab(int direction) {
