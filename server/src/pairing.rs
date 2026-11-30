@@ -33,6 +33,7 @@ pub(crate) struct PairingInvitation {
     #[schema(pattern = "^[a-f0-9]{64}$")]
     code: String,
     account: Uuid,
+    /// True when the joining device must supply the account’s existing recovery key.
     needs_key: bool,
     expires_in: i32,
 }

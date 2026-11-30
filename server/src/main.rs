@@ -2,6 +2,7 @@ mod admin;
 mod admin_assets;
 mod api;
 mod app;
+mod blob_cleanup;
 mod live;
 mod migration;
 mod openapi;

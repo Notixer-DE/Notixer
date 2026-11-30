@@ -140,6 +140,8 @@ Disconnecting in the app only removes local credentials; revoke the device on th
 - The server can see account/device identifiers, encrypted block sizes, revision relationships and order, and access/network metadata.
 - PostgreSQL (`postgres_data`) stores accounts, token hashes, the journal and encrypted revision manifests. `noter_files` stores encrypted 4-MiB blocks. Default account quota: 100 GiB and 1,000,000 revisions.
 
+Unused upload blocks expire seven days after their last upload or availability check. The server reclaims their storage quota and clears orphaned files in an hourly background pass. Blocks referenced by revisions remain available.
+
 ## Backups and updates
 
 For a consistent backup, briefly stop the server and back up the database and file volume **together**:
@@ -189,7 +191,7 @@ npm ci --prefix server/admin-ui
 npm run build --prefix server/admin-ui
 ```
 
-Use `npm run dev --prefix server/admin-ui` for frontend development with the sync server running on port 5150. When using an HTTPS reverse proxy, forward `X-Forwarded-Proto: https` so the admin session cookie gets the `Secure` flag.
+Use `npm run dev --prefix server/admin-ui` for frontend development with the sync server running on port 5150. For an HTTPS reverse proxy, preserve the public `Host` and set `X-Forwarded-Proto: https` so origin checks and secure admin cookies use the public address. Have the public proxy replace incoming forwarded protocol headers before adding its own value.
 
 ## Checks
 

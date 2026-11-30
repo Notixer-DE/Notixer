@@ -8,7 +8,7 @@ use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::get,
 };
 use loco_rs::app::AppContext;
@@ -43,10 +43,7 @@ async fn password_work<T: Send + 'static>(
 }
 
 fn secure_cookie(headers: &HeaderMap) -> &'static str {
-    if headers
-        .get("x-forwarded-proto")
-        .is_some_and(|value| value == "https")
-    {
+    if crate::app::forwarded_proto(headers) == Some("https") {
         "; Secure"
     } else {
         ""
@@ -76,6 +73,7 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 pub(crate) fn routes() -> DocumentedRoutes {
     DocumentedRoutes::new()
         .asset("/admin", get(crate::admin_assets::index))
+        .asset("/admin/", get(|| async { Redirect::permanent("/admin") }))
         .asset("/admin/assets/admin.js", get(crate::admin_assets::script))
         .asset(
             "/admin/assets/admin.css",
@@ -127,6 +125,7 @@ struct AdminAccount {
     quota_bytes: i64,
     revision_count: i64,
     max_revisions: i64,
+    /// True when this account already has a recovery key that a joining device must supply.
     needs_key: bool,
     devices: Vec<AdminDevice>,
 }
@@ -586,11 +585,10 @@ async fn delete_account(
         rooms.end_account(&account_id).await;
     }
 
-    if let Some(store) = ctx.shared_store.get::<crate::api::BlobStore>() {
-        store.remove_account(&account_id).await.map_err(|error| {
-            tracing::error!(%error, "could not remove deleted account blobs");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
+    if let Some(store) = ctx.shared_store.get::<crate::api::BlobStore>()
+        && let Err(error) = store.remove_account(&account_id).await
+    {
+        tracing::warn!(%error, "deleted account blob cleanup will be retried");
     }
 
     Ok(Json(ApiStatus { ok: true }))

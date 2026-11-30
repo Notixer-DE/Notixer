@@ -3,7 +3,7 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     extract::{DefaultBodyLimit, Request},
-    http::{HeaderMap, Method, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, Uri, header, uri::Authority},
     middleware,
     response::IntoResponse,
 };
@@ -46,6 +46,60 @@ fn body_access(method: &Method, path: &str) -> Option<BodyAccess> {
         }
         _ => None,
     }
+}
+
+pub(crate) fn forwarded_proto(headers: &HeaderMap) -> Option<&'static str> {
+    let value = headers.get("x-forwarded-proto")?.to_str().ok()?;
+    let external = value.split(',').next()?.trim();
+    if external.eq_ignore_ascii_case("https") {
+        Some("https")
+    } else if external.eq_ignore_ascii_case("http") {
+        Some("http")
+    } else {
+        None
+    }
+}
+
+fn admin_origin_allowed(request: &Request) -> bool {
+    let headers = request.headers();
+    if headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|site| {
+            site.eq_ignore_ascii_case("same-site") || site.eq_ignore_ascii_case("cross-site")
+        })
+    {
+        return false;
+    }
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        // Non-browser clients omit Origin. Browser requests still carry
+        // Fetch Metadata or the Origin header on mutating operations.
+        return true;
+    };
+    if headers.get_all(header::ORIGIN).iter().count() != 1 {
+        return false;
+    }
+    let Ok(origin) = origin.to_str().unwrap_or_default().parse::<Uri>() else {
+        return false;
+    };
+    let scheme = forwarded_proto(headers)
+        .or_else(|| request.uri().scheme_str())
+        .unwrap_or("http");
+    if origin.scheme_str() != Some(scheme) || origin.path() != "/" || origin.query().is_some() {
+        return false;
+    }
+    let expected = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<Authority>().ok())
+        .or_else(|| request.uri().authority().cloned());
+    let (Some(expected), Some(actual)) = (expected, origin.authority()) else {
+        return false;
+    };
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    !actual.as_str().contains('@')
+        && expected.host().eq_ignore_ascii_case(actual.host())
+        && expected.port_u16().unwrap_or(default_port) == actual.port_u16().unwrap_or(default_port)
 }
 
 async fn body_auth_error(
@@ -94,6 +148,9 @@ impl Hooks for App {
         let public_bodies = Arc::new(Semaphore::new(8));
         let protected_bodies = Arc::new(Semaphore::new(16));
         let auth_permits = Arc::new(Semaphore::new(8));
+        if let Some(store) = ctx.shared_store.get::<crate::api::BlobStore>() {
+            crate::blob_cleanup::start(ctx.db.clone(), store.root.clone());
+        }
         let ctx = ctx.clone();
         Ok(router
             .layer(DefaultBodyLimit::max(crate::api::MAX_BLOCK))
@@ -111,10 +168,7 @@ impl Hooks for App {
                                 *request.method(),
                                 Method::GET | Method::HEAD | Method::OPTIONS
                             )
-                            && request
-                                .headers()
-                                .get("sec-fetch-site")
-                                .is_some_and(|site| site == "same-site" || site == "cross-site")
+                            && !admin_origin_allowed(&request)
                         {
                             return StatusCode::FORBIDDEN.into_response();
                         }
@@ -181,5 +235,30 @@ impl Hooks for App {
     }
     async fn seed(_ctx: &AppContext, _path: &Path) -> Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_origin_matches_the_external_authority() {
+        let mut request = Request::builder()
+            .uri("/admin/api/logout")
+            .header(header::HOST, "sync.example.test")
+            .header("x-forwarded-proto", " HTTPS, http ")
+            .header(header::ORIGIN, "https://sync.example.test:443")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(forwarded_proto(request.headers()), Some("https"));
+        assert!(admin_origin_allowed(&request));
+        request.headers_mut().remove(header::ORIGIN);
+        assert!(admin_origin_allowed(&request));
+        request.headers_mut().insert(
+            header::ORIGIN,
+            "https://unrelated.example.test".parse().unwrap(),
+        );
+        assert!(!admin_origin_allowed(&request));
     }
 }

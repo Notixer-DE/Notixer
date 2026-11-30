@@ -27,7 +27,7 @@ const MAX_MANIFEST: usize = 64 * 1024;
 
 #[derive(Clone)]
 pub struct BlobStore {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     uploads: Arc<Semaphore>,
 }
 
@@ -100,7 +100,8 @@ impl From<DbErr> for ApiError {
     }
 }
 impl From<std::io::Error> for ApiError {
-    fn from(_: std::io::Error) -> Self {
+    fn from(error: std::io::Error) -> Self {
+        tracing::error!(kind = ?error.kind(), code = error.raw_os_error(), "blob filesystem operation failed");
         Self(StatusCode::INTERNAL_SERVER_ERROR)
     }
 }
@@ -110,10 +111,10 @@ fn bad() -> ApiError {
 fn missing() -> ApiError {
     ApiError(StatusCode::NOT_FOUND)
 }
-fn stmt(sql: &str, values: Vec<Value>) -> Statement {
+pub(crate) fn stmt(sql: &str, values: Vec<Value>) -> Statement {
     Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
 }
-fn text_array(values: &[String]) -> Value {
+pub(crate) fn text_array(values: &[String]) -> Value {
     Value::Array(
         sea_orm::sea_query::ArrayType::String,
         Some(Box::new(values.iter().cloned().map(Value::from).collect())),
@@ -301,6 +302,7 @@ async fn key_check(
 
 #[derive(Deserialize, ToSchema)]
 struct BlockQuery {
+    /// Lowercase hexadecimal SHA-256 identifiers, each exactly 64 characters.
     #[schema(max_items = 64)]
     ids: Vec<String>,
 }
@@ -324,18 +326,36 @@ async fn missing_blobs(
         return Err(bad());
     }
     let who = authenticate(&ctx.db, &headers).await?;
-    // One query, not one round trip for every block.
-    let rows = ctx
-        .db
+    let store = ctx
+        .shared_store
+        .get::<BlobStore>()
+        .ok_or(ApiError(StatusCode::SERVICE_UNAVAILABLE))?;
+    let tx = lock_account(&ctx.db, &who).await?;
+    // Extend the lease of reused blocks while a client prepares its commit.
+    tx.execute_raw(stmt(
+        "UPDATE blobs SET last_requested_at=now()
+         WHERE account_id=$1::uuid AND id=ANY($2::text[])
+           AND last_requested_at < now() - interval '1 hour'
+           AND NOT EXISTS (
+             SELECT 1 FROM revision_blobs r WHERE r.account_id=blobs.account_id AND r.blob_id=blobs.id
+           )",
+        vec![who.account.clone().into(), text_array(&body.ids)],
+    )).await?;
+    let rows = tx
         .query_all_raw(stmt(
-            "SELECT id FROM blobs WHERE account_id=$1::uuid AND id=ANY($2::text[])",
-            vec![who.account.into(), text_array(&body.ids)],
+            "SELECT id, bytes FROM blobs WHERE account_id=$1::uuid AND id=ANY($2::text[])",
+            vec![who.account.clone().into(), text_array(&body.ids)],
         ))
         .await?;
-    let present = rows
-        .into_iter()
-        .map(|row| row.try_get::<String>("", "id"))
-        .collect::<Result<std::collections::HashSet<_>, _>>()?;
+    let mut present = std::collections::HashSet::new();
+    for row in rows {
+        let id: String = row.try_get("", "id")?;
+        let size = row.try_get::<i64>("", "bytes")? as u64;
+        if expected_file(&store.path(&who.account, &id), size).await? {
+            present.insert(id);
+        }
+    }
+    tx.commit().await?;
     Ok(Json(MissingBlocks {
         missing: body
             .ids
@@ -349,7 +369,7 @@ async fn missing_blobs(
     put, path = "/api/v1/blobs/{id}", tag = "Blocks",
     summary = "Upload an encrypted block",
     security(("device_token" = [])),
-    params(("id" = String, Path, description = "SHA-256 block identifier")),
+    params(("id" = String, Path, description = "64 lowercase hexadecimal SHA-256 characters")),
     request_body(content = EncryptedBlock, content_type = "application/octet-stream", description = "28 to 4194332 bytes"),
     responses((status = 201, description = "Block stored"), (status = 204, description = "Block already present"), (status = 400, body = crate::openapi::ErrorBody), (status = 401, body = crate::openapi::ErrorBody), (status = 429, body = crate::openapi::ErrorBody), (status = 507, description = "Storage quota exceeded", body = crate::openapi::ErrorBody))
 )]
@@ -378,14 +398,25 @@ async fn upload(
     let staged = StagedUpload::write(&store.root, &bytes).await?;
     let path = store.path(&who.account, &id);
     let tx = lock_account(&ctx.db, &who).await?;
-    if tx
+    if let Some(existing) = tx
         .query_one_raw(stmt(
-            "SELECT id FROM blobs WHERE account_id=$1::uuid AND id=$2",
+            "SELECT bytes FROM blobs WHERE account_id=$1::uuid AND id=$2",
             vec![who.account.clone().into(), id.clone().into()],
         ))
         .await?
-        .is_some()
     {
+        let size = existing.try_get::<i64>("", "bytes")? as u64;
+        if size != bytes.len() as u64 {
+            return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE));
+        }
+        if !expected_file(&path, size).await? {
+            publish_block(&store.root, &staged, &path).await?;
+        }
+        tx.execute_raw(stmt(
+            "UPDATE blobs SET last_requested_at=now() WHERE account_id=$1::uuid AND id=$2",
+            vec![who.account.into(), id.into()],
+        ))
+        .await?;
         tx.commit().await?;
         return Ok(StatusCode::NO_CONTENT);
     }
@@ -396,10 +427,33 @@ async fn upload(
     if available != 1 {
         return Err(ApiError(StatusCode::INSUFFICIENT_STORAGE));
     }
+    publish_block(&store.root, &staged, &path).await?;
+    tx.execute_raw(stmt(
+        "INSERT INTO blobs(account_id,id,bytes) VALUES($1::uuid,$2,$3)",
+        vec![who.account.into(), id.into(), (bytes.len() as i64).into()],
+    ))
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::CREATED)
+}
+
+async fn expected_file(path: &std::path::Path, bytes: u64) -> std::io::Result<bool> {
+    match fs::symlink_metadata(path).await {
+        Ok(metadata) => Ok(metadata.is_file() && metadata.len() == bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+async fn publish_block(
+    root: &std::path::Path,
+    staged: &StagedUpload,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
     fs::create_dir_all(path.parent().unwrap()).await?;
     // Only publishing the already durable file needs the account lock.
     fs::rename(&staged.0, &path).await?;
-    let root = store.root.clone();
+    let root = root.to_path_buf();
     let parent = path.parent().unwrap().to_path_buf();
     tokio::task::spawn_blocking(move || {
         // Newly created account/prefix directories must also survive a crash.
@@ -417,20 +471,14 @@ async fn upload(
     })
     .await
     .map_err(std::io::Error::other)??;
-    tx.execute_raw(stmt(
-        "INSERT INTO blobs(account_id,id,bytes) VALUES($1::uuid,$2,$3)",
-        vec![who.account.into(), id.into(), (bytes.len() as i64).into()],
-    ))
-    .await?;
-    tx.commit().await?;
-    Ok(StatusCode::CREATED)
+    Ok(())
 }
 
 #[utoipa::path(
     get, path = "/api/v1/blobs/{id}", tag = "Blocks",
     summary = "Download an encrypted block",
     security(("device_token" = [])),
-    params(("id" = String, Path, description = "SHA-256 block identifier")),
+    params(("id" = String, Path, description = "64 lowercase hexadecimal SHA-256 characters")),
     responses((status = 200, body = EncryptedBlock, content_type = "application/octet-stream"), (status = 400, body = crate::openapi::ErrorBody), (status = 401, body = crate::openapi::ErrorBody), (status = 404, body = crate::openapi::ErrorBody))
 )]
 async fn download(
@@ -474,8 +522,10 @@ async fn download(
 struct Commit {
     #[schema(pattern = "^[a-f0-9]{64}$")]
     id: String,
+    /// Existing unique revision identifiers for this account, each 64 lowercase hexadecimal characters.
     #[schema(max_items = 512)]
     parents: Vec<String>,
+    /// Stored SHA-256 block identifiers, each 64 lowercase hexadecimal characters. Order and repeats are preserved.
     #[schema(max_items = 64)]
     blobs: Vec<String>,
     #[schema(format = Byte, max_length = 65536)]
@@ -501,9 +551,10 @@ impl Commit {
 #[utoipa::path(
     post, path = "/api/v1/commits", tag = "Sync",
     summary = "Publish or replay an encrypted revision",
+    description = "Requires a configured recovery key check, existing unique parents, and referenced blocks already stored for this account. The manifest is standard Base64 for at least 28 encrypted bytes.",
     security(("device_token" = [])),
     request_body = Commit,
-    responses((status = 200, body = Commit), (status = 400, body = crate::openapi::ErrorBody), (status = 401, body = crate::openapi::ErrorBody), (status = 413, body = crate::openapi::ErrorBody), (status = 507, description = "Revision quota exceeded", body = crate::openapi::ErrorBody))
+    responses((status = 200, body = Commit), (status = 400, body = crate::openapi::ErrorBody), (status = 401, body = crate::openapi::ErrorBody), (status = 404, description = "Account no longer exists"), (status = 409, description = "Account recovery key check is not configured", body = crate::openapi::ErrorBody), (status = 413, body = crate::openapi::ErrorBody), (status = 503, description = "Blob storage unavailable"), (status = 507, description = "Account storage or revision quota exceeded", body = crate::openapi::ErrorBody))
 )]
 async fn commit(
     State(ctx): State<AppContext>,
@@ -567,6 +618,17 @@ async fn commit(
     }
     if total > 256 * 1024 * 1024 + 64 * 28 {
         return Err(bad());
+    }
+    let key_ready = tx
+        .query_one_raw(stmt(
+            "SELECT key_check IS NOT NULL AS ready FROM accounts WHERE id=$1::uuid",
+            vec![who.account.clone().into()],
+        ))
+        .await?
+        .ok_or_else(missing)?
+        .try_get::<bool>("", "ready")?;
+    if !key_ready {
+        return Err(ApiError(StatusCode::CONFLICT));
     }
     let row = tx.query_one_raw(stmt(
         "UPDATE accounts SET cursor=cursor+1, revision_count=revision_count+1, used_bytes=used_bytes+$2 WHERE id=$1::uuid AND revision_count<max_revisions AND key_check IS NOT NULL AND used_bytes+$2<=quota_bytes RETURNING cursor",

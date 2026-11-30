@@ -116,6 +116,26 @@ mod tests {
     use loco_rs::controller::AppRoutes;
 
     #[test]
+    fn openapi_distinguishes_key_setup_and_quota() {
+        let doc = serde_json::to_value(super::document()).unwrap();
+        let commit = &doc["paths"]["/api/v1/commits"]["post"];
+        assert!(
+            commit["responses"]["409"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("key")
+        );
+        assert!(
+            commit["responses"]["507"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("quota")
+        );
+        assert!(doc["components"]["schemas"]["PairingInvitation"]["properties"]["needs_key"]
+            ["description"].as_str().unwrap().contains("existing recovery key"));
+    }
+
+    #[test]
     fn openapi_covers_all_loco_api_routes() {
         let routes = AppRoutes::empty()
             .add_route(crate::api::routes().routes)
