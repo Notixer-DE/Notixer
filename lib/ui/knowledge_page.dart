@@ -404,6 +404,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     String title, {
     String initial = '',
     String? helper,
+    bool allowEmpty = false,
   }) async {
     final form = GlobalKey<FormState>();
     var name = initial;
@@ -1852,6 +1853,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       'Rename or merge tag',
       initial: tag,
       helper: 'Empty name removes the tag.',
+      allowEmpty: true,
     );
     if (value == null || !mounted) return;
     await _work(() async {
