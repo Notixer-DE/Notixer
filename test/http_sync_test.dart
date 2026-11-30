@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/services.dart' show PlatformException, SystemChannels;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/notebook.dart';
@@ -205,6 +205,73 @@ void main() {
   });
 
   testWidgets(
+    'connected settings can copy the key and safely close open tabs',
+    (tester) async {
+      final controller = _FormController(repository)
+        ..enabled = true
+        ..serverUrl = 'https://example.org'
+        ..status = 'Ready to sync.';
+      addTearDown(controller.dispose);
+      var closed = 0;
+      String? copied;
+      final messages = tester.binding.defaultBinaryMessenger;
+      messages.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messages.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NoterTheme.light,
+          home: SyncPage(
+            controller: controller,
+            hasOpenDocuments: true,
+            onSaveAndCloseDocuments: () async => ++closed == 2,
+          ),
+        ),
+      );
+
+      expect(find.text('Connected'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Server address'), findsNothing);
+      expect(find.text('Sync now'), findsNothing);
+      final show = find.text('Show recovery key');
+      await tester.scrollUntilVisible(
+        show,
+        140,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(show);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy recovery key'));
+      await tester.pumpAndSettle();
+      expect(copied, 'example-recovery-key');
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      final save = find.text('Save and close all tabs');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Sync now'), findsNothing);
+      expect(
+        find.text(
+          'Could not save all open documents. The tabs are still open.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(closed, 2);
+      expect(save, findsNothing);
+      expect(find.text('Sync now'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'HTTP warning requires confirmation and address changes reset form consent',
     (tester) async {
       final controller = _FormController(repository);
@@ -314,6 +381,9 @@ class _FormController extends SyncController {
     confirmedHttp = allowHttp;
     connectedUrl = url;
   }
+
+  @override
+  Future<String?> recoveryKey() async => 'example-recovery-key';
 
   @override
   Future<void> disableHttp() async {

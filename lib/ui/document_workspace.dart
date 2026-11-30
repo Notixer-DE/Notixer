@@ -483,6 +483,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
           controller: _sync,
           shortcuts: _shortcuts,
           hasOpenDocuments: true,
+          onSaveAndCloseDocuments: _saveAndCloseAll,
         ),
       ),
     );
@@ -890,6 +891,32 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     } catch (error) {
       _message('Could not save changes: $error');
       return false;
+    }
+  }
+
+  Future<bool> _saveAndCloseAll() async {
+    if (_busy) return false;
+    setState(() => _busy = true);
+    try {
+      if (!await saveAll() || !mounted) return false;
+      final tabs = _tabs.toList();
+      if (_selected >= 0) _tabs[_selected].controller.deactivate();
+      setState(() {
+        _tabs.clear();
+        _selected = -1;
+        _homeRevision++;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final tab in tabs) {
+          tab.controller.dispose();
+        }
+        if (mounted) {
+          unawaited(_library.syncFiles?.call(tabs.map((tab) => tab.note.id)));
+        }
+      });
+      return true;
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 

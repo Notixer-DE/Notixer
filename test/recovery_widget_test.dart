@@ -244,11 +244,16 @@ void main() {
         ),
       );
       await tester.tap(find.text('Open history'));
-      await settleFileIo(
-        tester,
-        () => find.byType(ListTile).evaluate().isNotEmpty,
+      final checkpoint = find.byWidgetPredicate(
+        (widget) =>
+            widget is ListTile &&
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith(
+              'recovery-entry-',
+            ),
       );
-      await tester.tap(find.byType(ListTile));
+      await settleFileIo(tester, () => checkpoint.evaluate().isNotEmpty);
+      await tester.tap(checkpoint);
       await settleFileIo(
         tester,
         () => find.byType(PdfViewer).evaluate().isNotEmpty,

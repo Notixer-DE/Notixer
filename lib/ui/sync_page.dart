@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import '../sync/device_pairing.dart';
@@ -17,10 +18,12 @@ class SyncPage extends StatefulWidget {
     required this.controller,
     this.shortcuts,
     this.hasOpenDocuments = false,
+    this.onSaveAndCloseDocuments,
   });
   final SyncController controller;
   final KeyboardShortcuts? shortcuts;
   final bool hasOpenDocuments;
+  final Future<bool> Function()? onSaveAndCloseDocuments;
   @override
   State<SyncPage> createState() => _SyncPageState();
 }
@@ -30,6 +33,8 @@ class _SyncPageState extends State<SyncPage> {
   final _token = TextEditingController();
   final _key = TextEditingController();
   bool _showKey = false;
+  bool _editConnection = false, _closeFailed = false;
+  late bool _hasOpenDocuments = widget.hasOpenDocuments;
   bool _allowHttp = false;
   Notebook? _selectedNote;
   bool _validating = false;
@@ -108,42 +113,109 @@ class _SyncPageState extends State<SyncPage> {
       _server.text = sync.serverUrl;
       _token.clear();
       _key.clear();
-      setState(() => _allowHttp = false);
+      setState(() {
+        _allowHttp = false;
+        _editConnection = false;
+      });
     }
     if (generated) {
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          title: const Text('Back up your recovery key'),
-          content: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                connected
-                    ? 'Keep this key somewhere safe. You can also find it later in Sync settings.'
-                    : 'Pairing did not finish. Save this key in case the server already registered it, then generate a new pairing code.',
-              ),
+      await _showKeyDialog(
+        key,
+        title: 'Back up your recovery key',
+        message: connected
+            ? 'Store this key somewhere safe. You can also find it later in Sync settings.'
+            : 'Pairing did not finish. Keep this key in case the server registered it, then generate a new pairing code.',
+      );
+    }
+  }
 
-              const SizedBox(height: 12),
-              SelectableText(key),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Done'),
-            ),
-          ],
+  Future<void> _copyKey(String key, BuildContext dialogContext) async {
+    await Clipboard.setData(ClipboardData(text: key));
+    if (dialogContext.mounted) {
+      ScaffoldMessenger.of(
+        dialogContext,
+      ).showSnackBar(const SnackBar(content: Text('Recovery key copied.')));
+    }
+  }
+
+  Future<void> _showKeyDialog(
+    String key, {
+    required String title,
+    required String message,
+  }) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: Text(title),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(message),
+          const SizedBox(height: 12),
+          SelectableText(key),
+        ],
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed: () => _copyKey(key, context),
+          icon: const Icon(Icons.copy),
+          label: const Text('Copy recovery key'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _revealSavedKey() async {
+    try {
+      final key = await widget.controller.recoveryKey();
+      if (!mounted) return;
+      if (key == null) {
+        throw const FormatException('There is no recovery key on this device.');
+      }
+      await _showKeyDialog(
+        key,
+        title: 'Keep your recovery key safe',
+        message:
+            'This key unlocks your library. Keep it private and store a copy outside this device.',
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not read the recovery key from the keychain.'),
         ),
       );
     }
   }
 
+  Future<void> _saveAndCloseDocuments() async {
+    final close = widget.onSaveAndCloseDocuments;
+    if (close == null || _validating) return;
+    setState(() {
+      _validating = true;
+      _closeFailed = false;
+    });
+    try {
+      final closed = await close();
+      if (mounted) {
+        setState(() {
+          _hasOpenDocuments = !closed;
+          _closeFailed = !closed;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _validating = false);
+    }
+  }
+
   Future<void> _synchronize() async {
     final sync = widget.controller;
-    if (_validating || sync.busy || widget.hasOpenDocuments) return;
+    if (_validating || sync.busy || _hasOpenDocuments) return;
     setState(() => _validating = true);
     try {
       final noteId = _selection?.id;
@@ -307,37 +379,18 @@ class _SyncPageState extends State<SyncPage> {
                 child: ListView(
                   padding: const EdgeInsets.all(24),
                   children: [
-                    const Text(
-                      'Sync your library',
-                      style: TextStyle(fontSize: 22),
+                    Text(
+                      sync.enabled ? 'Connected' : 'Not connected',
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
+                    if (sync.enabled) Text(sync.serverUrl),
                     const SizedBox(height: 12),
-                    const Text(
-                      'Notes, media, templates and preferences use end-to-end encryption. '
-                      'The server sees technical identifiers, data sizes and access times. '
-                      'Notixer remains fully usable offline.',
-                    ),
-                    const SizedBox(height: 16),
                     Semantics(
                       liveRegion: true,
                       child: Text(sync.error ?? sync.status),
                     ),
                     BusyProgress(busy: sync.busy || _validating),
-                    if (widget.hasOpenDocuments)
-                      const ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.info_outline),
-                        title: Text(
-                          'Close open documents to change sync settings or sync manually.',
-                        ),
-                      ),
-                    if (sync.enabled && widget.hasOpenDocuments)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Connected server'),
-                        subtitle: Text(sync.serverUrl),
-                      ),
-                    if (sync.enabled && !widget.hasOpenDocuments) ...[
+                    if (sync.enabled) ...[
                       const SizedBox(height: 12),
                       if (sync.warnsAboutHttp)
                         Material(
@@ -366,38 +419,62 @@ class _SyncPageState extends State<SyncPage> {
                             ),
                           ),
                         ),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Sync note (optional)'),
-                        subtitle: Text(
-                          selection?.title ??
-                              (sync.settingsSync
-                                  ? 'Entire library, templates and preferences'
-                                  : 'Entire library and templates'),
+                      if (_hasOpenDocuments) ...[
+                        const ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.info_outline),
+                          title: Text(
+                            'Save and close open tabs to sync manually.',
+                          ),
                         ),
-                        onTap: sync.busy ? null : _chooseNote,
-                        trailing: selection == null
-                            ? const Icon(Icons.chevron_right)
-                            : IconButton(
-                                tooltip: 'Clear selection',
-                                onPressed: sync.busy
-                                    ? null
-                                    : () =>
-                                          setState(() => _selectedNote = null),
-                                icon: const Icon(Icons.clear),
-                              ),
-                      ),
-                      const Text(
-                        'This selection only applies to manual sync. '
-                        'Automatic sync rules remain unchanged.',
-                      ),
-                      FilledButton.icon(
-                        onPressed: sync.busy ? null : _synchronize,
-                        icon: const Icon(Icons.sync),
-                        label: Text(
-                          selection == null ? 'Sync now' : 'Sync selected note',
+                        if (widget.onSaveAndCloseDocuments != null)
+                          OutlinedButton.icon(
+                            onPressed: sync.busy
+                                ? null
+                                : _saveAndCloseDocuments,
+                            icon: const Icon(Icons.tab_unselected),
+                            label: const Text('Save and close all tabs'),
+                          ),
+                        if (_closeFailed)
+                          Text(
+                            'Could not save all open documents. The tabs are still open.',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                      ] else ...[
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Sync note (optional)'),
+                          subtitle: Text(
+                            selection?.title ??
+                                (sync.settingsSync
+                                    ? 'Entire library, templates and preferences'
+                                    : 'Entire library and templates'),
+                          ),
+                          onTap: sync.busy ? null : _chooseNote,
+                          trailing: selection == null
+                              ? const Icon(Icons.chevron_right)
+                              : IconButton(
+                                  tooltip: 'Clear selection',
+                                  onPressed: sync.busy
+                                      ? null
+                                      : () => setState(
+                                          () => _selectedNote = null,
+                                        ),
+                                  icon: const Icon(Icons.clear),
+                                ),
                         ),
-                      ),
+                        FilledButton.icon(
+                          onPressed: sync.busy ? null : _synchronize,
+                          icon: const Icon(Icons.sync),
+                          label: Text(
+                            selection == null
+                                ? 'Sync now'
+                                : 'Sync selected note',
+                          ),
+                        ),
+                      ],
                       SwitchListTile.adaptive(
                         title: const Text('Automatic sync'),
                         subtitle: const Text(
@@ -417,31 +494,7 @@ class _SyncPageState extends State<SyncPage> {
                             : sync.setSettingsSync,
                       ),
                       TextButton(
-                        onPressed: sync.busy
-                            ? null
-                            : () async {
-                                final key = await sync.recoveryKey();
-                                if (!context.mounted || key == null) return;
-                                await showDialog<void>(
-                                  context: context,
-                                  builder: (context) => AlertDialog(
-                                    scrollable: true,
-                                    title: const Text(
-                                      'Keep your recovery key safe',
-                                    ),
-                                    content: SelectableText(
-                                      'This key provides access to all notes. '
-                                      'Do not send it to the server operator. Without it or a configured device, the data is lost.\n\n$key',
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () => Navigator.pop(context),
-                                        child: const Text('Close'),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
+                        onPressed: sync.busy ? null : _revealSavedKey,
                         child: const Text('Show recovery key'),
                       ),
                       TextButton(
@@ -485,17 +538,21 @@ class _SyncPageState extends State<SyncPage> {
                         child: const Text('Disconnect this device'),
                       ),
                     ],
-                    if (!widget.hasOpenDocuments) ...[
-                      const Divider(height: 40),
-                      const Text(
-                        'Set up a new connection',
-                        style: TextStyle(fontWeight: FontWeight.w600),
+                    if (sync.enabled)
+                      TextButton(
+                        onPressed: sync.busy
+                            ? null
+                            : () => setState(
+                                () => _editConnection = !_editConnection,
+                              ),
+                        child: Text(
+                          _editConnection
+                              ? 'Hide connection setup'
+                              : 'Set up a different connection',
+                        ),
                       ),
-                      const Text(
-                        'Ask the server operator for a separate access token for each device. '
-                        'Use the same recovery key on all devices belonging to the same account. '
-                        'Only generate new keys for an empty account.',
-                      ),
+                    if (!sync.enabled || _editConnection) ...[
+                      const Divider(height: 28),
                       if (defaultTargetPlatform == TargetPlatform.android) ...[
                         const SizedBox(height: 12),
                         OutlinedButton.icon(
@@ -560,7 +617,7 @@ class _SyncPageState extends State<SyncPage> {
                         ),
                       ),
                       TextButton(
-                        onPressed: sync.busy || sync.enabled
+                        onPressed: sync.busy
                             ? null
                             : () async {
                                 final key =
@@ -591,6 +648,16 @@ class _SyncPageState extends State<SyncPage> {
                                       'The next sync will merge all local notes with this server account.',
                                     ),
                                     actions: [
+                                      if (_key.text.trim().isNotEmpty)
+                                        TextButton(
+                                          onPressed: () => _copyKey(
+                                            _key.text.trim(),
+                                            context,
+                                          ),
+                                          child: const Text(
+                                            'Copy recovery key',
+                                          ),
+                                        ),
                                       TextButton(
                                         onPressed: () =>
                                             Navigator.pop(context, false),
@@ -614,19 +681,45 @@ class _SyncPageState extends State<SyncPage> {
                                 if (mounted && sync.error == null) {
                                   _token.clear();
                                   _key.clear();
-                                  setState(() => _allowHttp = false);
+                                  setState(() {
+                                    _allowHttp = false;
+                                    _editConnection = false;
+                                  });
                                 }
                               },
                         child: const Text('Connect to server'),
                       ),
-                      const SizedBox(height: 24),
-                      const Text(
-                        'Concurrent changes are preserved as conflict copies. '
-                        'Deletions, pen presets and empty folders are also synced. '
-                        'Existing cloud copies are neither imported nor deleted. '
-                        'Create local .noter backups before switching.',
-                      ),
                     ],
+                    const ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: Text('How syncing and recovery work'),
+                      children: [
+                        ListTile(
+                          title: Text('End-to-end encrypted sync'),
+                          subtitle: Text(
+                            'Your files remain available offline. The server can see technical identifiers, sizes and access times.',
+                          ),
+                        ),
+                        ListTile(
+                          title: Text('Device access and recovery'),
+                          subtitle: Text(
+                            'Use a separate access token per device and the same recovery key for one account. Generate a new key only for an empty account.',
+                          ),
+                        ),
+                        ListTile(
+                          title: Text('Switching servers'),
+                          subtitle: Text(
+                            'Export local .noter backups before switching. Notixer preserves concurrent changes as conflict copies.',
+                          ),
+                        ),
+                        ListTile(
+                          title: Text('Automatic sync'),
+                          subtitle: Text(
+                            'The file selection applies to manual sync. Automatic sync follows the library and open tabs sync after closing.',
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
