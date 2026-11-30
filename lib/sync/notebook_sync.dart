@@ -129,6 +129,8 @@ final deletedDigest = sha256
     .toString();
 
 class SyncReport {
+  SyncReport({this.skipped = false});
+  final bool skipped;
   int uploaded = 0, downloaded = 0, deleted = 0, conflicts = 0;
   @override
   String toString() =>

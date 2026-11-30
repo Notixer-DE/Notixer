@@ -401,17 +401,9 @@ class KeyboardShortcuts extends ChangeNotifier {
     final used = <(int, bool, bool, bool, bool)>{};
     for (final action in AppShortcut.values) {
       final row = data[action.name];
-      if (row is! Map || row['key'] is! int) continue;
-      final key = LogicalKeyboardKey.findKeyByKeyId(row['key'] as int);
-      if (key == null || isModifier(key)) continue;
-      final binding = SingleActivator(
-        key,
-        control: row['control'] == true,
-        alt: row['alt'] == true,
-        shift: row['shift'] == true,
-        meta: row['meta'] == true,
-        includeRepeats: false,
-      );
+      final binding = _decodeActivator(row);
+      if (binding == null) continue;
+      final key = binding.trigger;
       if (data['defaultsVersion'] == null &&
           key == LogicalKeyboardKey.keyF &&
           binding.control &&
@@ -435,6 +427,30 @@ class KeyboardShortcuts extends ChangeNotifier {
       if (used.add(binding.keys)) bindings[action] = binding;
     }
     return bindings;
+  }
+
+  static SingleActivator? _decodeActivator(Object? value) {
+    if (value is! Map || value['key'] is! int) return null;
+    final key = LogicalKeyboardKey.findKeyByKeyId(value['key'] as int);
+    if (key == null || isModifier(key)) return null;
+    return SingleActivator(
+      key,
+      control: value['control'] == true,
+      alt: value['alt'] == true,
+      shift: value['shift'] == true,
+      meta: value['meta'] == true,
+      includeRepeats: false,
+    );
+  }
+
+  static bool validSyncBinding(String name, Object? value) {
+    final action = AppShortcut.values
+        .where((action) => action.name == name)
+        .firstOrNull;
+    if (action == null) return false;
+    if (value == null) return true;
+    final binding = _decodeActivator(value);
+    return binding != null && _validateBinding(action, binding) == null;
   }
 
   static bool isModifier(LogicalKeyboardKey key) => const [

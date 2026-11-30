@@ -66,6 +66,7 @@ void main() {
         expect(controller.error, isNull);
         expect(controller.enabled, true);
         expect(controller.usesHttp, true);
+        expect(controller.warnsAboutHttp, isFalse);
         expect(requests, 2);
         final file = File('${directory.path}/.server-sync.json');
         final config =
@@ -88,6 +89,7 @@ void main() {
         await reopened.load();
         expect(reopened.enabled, true);
         expect(reopened.allowInsecureHttp, true);
+        expect(reopened.warnsAboutHttp, isTrue);
         expect(reopened.automatic, true);
         expect(requests, 2);
         await reopened.disableHttp();

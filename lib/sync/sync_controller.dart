@@ -1,5 +1,6 @@
 import 'library_extras_sync.dart';
 import 'device_pairing.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -29,6 +30,11 @@ class SyncController extends ChangeNotifier {
   bool includesNote(Notebook note) => settingsSync || !note.isSettingsConflict;
   bool allowInsecureHttp = false;
   bool get usesHttp => enabled && Uri.tryParse(serverUrl)?.scheme == 'http';
+  bool get warnsAboutHttp {
+    final server = Uri.tryParse(serverUrl);
+    return enabled && server?.scheme == 'http' && !isLoopbackServer(server!);
+  }
+
   String serverUrl = '', status = 'Server sync is disabled.';
   String? error;
   DateTime? lastSyncedAt;
@@ -157,9 +163,18 @@ class SyncController extends ChangeNotifier {
         _notify();
         await action();
       } catch (e) {
-        error = e is SyncFailure
-            ? e.message
-            : 'Sync failed. Check the connection, key and system keychain. Local notes are preserved.';
+        error = switch (e) {
+          SyncFailure() => e.message,
+          FormatException() => e.message,
+          FileSystemException() =>
+            'Could not read or save local sync data. Check free space and file permissions.',
+          PlatformException() =>
+            'The device keychain is unavailable. Unlock it and retry.',
+          TimeoutException() => 'The sync request timed out. Please try again.',
+          SocketException() =>
+            'Could not reach the sync server. Check the network and address.',
+          _ => 'Sync failed unexpectedly. Local notes are preserved.',
+        };
         status = 'Sync did not complete.';
       } finally {
         _pending--;
@@ -325,12 +340,14 @@ class SyncController extends ChangeNotifier {
     final report = await LibraryExtrasSync(
       repository,
       SyncSessionRemote(_remote!),
+      cachedAccountId: _remote!.cacheIdentity,
       syncSettings: settingsSync,
       onProgress: (value) {
         status = value;
         _notify();
       },
     ).run(onlyIfChanged: true);
+    if (report.skipped) return;
     lastSyncedAt = DateTime.now();
     status = settingsSync
         ? 'Quick to-dos, templates and preferences synced: $report'

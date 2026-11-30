@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../data/catalog.dart';
 import '../data/drawing_preferences.dart';
 import '../data/ink.dart';
+import '../data/keyboard_shortcuts.dart';
 import '../data/knowledge.dart';
 import '../data/markdown_document.dart';
 import '../data/notebook.dart';
@@ -23,15 +24,18 @@ class LibraryExtrasSync {
     this.repository,
     this.remote, {
     this.onProgress,
+    this.cachedAccountId,
     this.syncSettings = true,
   });
   final LocalNotebookRepository repository;
   final RevisionRemote remote;
+  final String? cachedAccountId;
   final void Function(String)? onProgress;
   final bool syncSettings;
   static final _epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   static String _id(String kind, String key) => libraryExtraId(kind, key);
   static const _preferenceFiles = [
+    KeyboardShortcuts.fileName,
     '.drawing-preferences.json',
     '.reading-positions.json',
     '.display-preferences.json',
@@ -161,6 +165,23 @@ class LibraryExtrasSync {
               value as bool,
             );
         }
+      case KeyboardShortcuts.fileName:
+        final file = File(
+          p.join(repository.directory.path, KeyboardShortcuts.fileName),
+        );
+        final before = await _readLocalFile(file);
+        final existing = before == null
+            ? <String, dynamic>{}
+            : jsonDecode(utf8.decode(before)) as Map<String, dynamic>;
+        final updated = _shortcutSettings({
+          ...existing,
+          key.substring('values.'.length): value,
+        });
+        await _ExtrasChanges().replace(
+          file,
+          before,
+          Uint8List.fromList(utf8.encode(jsonEncode(updated))),
+        );
       case '.reading-positions.json':
         if (key.startsWith('pages.')) {
           await catalog.readingPositions.save({
@@ -192,6 +213,14 @@ class LibraryExtrasSync {
   }
 
   Future<SyncReport> run({bool onlyIfChanged = false}) async {
+    final cached = cachedAccountId;
+    if (onlyIfChanged && cached != null) {
+      await repository.catalog.load();
+      await repository.flush();
+      if (!repository.catalog.needsSyncRestore && await _unchanged(cached)) {
+        return SyncReport(skipped: true);
+      }
+    }
     final directory = Directory(
       p.join(repository.directory.path, '.sync-extras'),
     );
@@ -236,6 +265,23 @@ class LibraryExtrasSync {
         // Staging history can be removed after the next sync or disconnect.
       }
     }
+  }
+
+  File _fingerprintFile(String accountId) {
+    final account = sha256.convert(utf8.encode(accountId));
+    return File(
+      p.join(
+        repository.directory.path,
+        '.sync-extras',
+        '.local-fingerprint-$account',
+      ),
+    );
+  }
+
+  Future<bool> _unchanged(String accountId) async {
+    final file = _fingerprintFile(accountId);
+    return await file.exists() &&
+        await file.readAsString() == await _fingerprint();
   }
 
   Future<String> _fingerprint() async {
@@ -294,17 +340,13 @@ class LibraryExtrasSync {
     final sessionRemote = remote is SyncSessionRemote
         ? remote
         : SyncSessionRemote(remote);
-    final account = sha256.convert(
-      utf8.encode(await sessionRemote.accountId()),
-    );
-    final fingerprintFile = File(
-      p.join(staging.directory.path, '.local-fingerprint-$account'),
-    );
+    final account = await sessionRemote.accountId();
+    final fingerprintFile = _fingerprintFile(account);
     if (onlyIfChanged &&
         !catalogRecovering &&
-        await fingerprintFile.exists() &&
-        await fingerprintFile.readAsString() == await _fingerprint()) {
-      return SyncReport();
+        cachedAccountId == null &&
+        await _unchanged(account)) {
+      return SyncReport(skipped: true);
     }
     final remoteIds = (await sessionRemote.list()).map((r) => r.noteId).toSet();
     final expected = <String>{};
@@ -485,10 +527,21 @@ class LibraryExtrasSync {
         );
       }
     }
+    final shortcutSettings = _readShortcutSettings(
+      before[KeyboardShortcuts.fileName],
+    );
     for (final name in _preferenceFiles) {
       final bytes = before[name];
-      if (bytes == null) continue;
+      if (bytes == null ||
+          (name == KeyboardShortcuts.fileName && shortcutSettings == null)) {
+        continue;
+      }
       final json = switch (name) {
+        KeyboardShortcuts.fileName => {
+          'version': 1,
+          'values': shortcutSettings,
+        },
+
         '.drawing-preferences.json' =>
           repository.catalog.drawingPreferences.toJson(),
         '.reading-positions.json' =>
@@ -628,7 +681,8 @@ class LibraryExtrasSync {
       final remoteTodos = <String, QuickTodo>{};
       final settings = <String, Map<String, dynamic>>{
         for (final name in _preferenceFiles)
-          if (before[name] != null)
+          if (before[name] != null &&
+              (name != KeyboardShortcuts.fileName || shortcutSettings != null))
             name: name == '.reading-positions.json'
                 ? {
                     'version': 1,
@@ -776,12 +830,14 @@ class LibraryExtrasSync {
             p.join(repository.directory.path, '.trash', '$conflictId.noter'),
           ).exists();
           if (current == null && !trashed) {
+            final now = DateTime.now();
             final archive = await LocalNotebookRepository.encodeAsync(
               Notebook(
                 id: conflictId,
-                title: 'Settings conflict: ${record.note.title}',
-                created: _epoch,
-                modified: _epoch,
+                title:
+                    'Settings conflict · ${_settingName(record.kind, record.key)}',
+                created: now,
+                modified: now,
                 paper: 'markdown',
                 tags: const ['Sync conflict'],
               ),
@@ -851,9 +907,10 @@ class LibraryExtrasSync {
       }
       for (final entry in settings.entries) {
         final file = File(p.join(repository.directory.path, entry.key));
-        final encoded = Uint8List.fromList(
-          utf8.encode(jsonEncode(entry.value)),
-        );
+        final data = entry.key == KeyboardShortcuts.fileName
+            ? _shortcutSettings(entry.value['values'] as Map)
+            : entry.value;
+        final encoded = Uint8List.fromList(utf8.encode(jsonEncode(data)));
         await changes.replace(file, before[entry.key], encoded);
       }
       // Finish restoring the catalog once both folders and presets are applied.
@@ -883,6 +940,57 @@ class LibraryExtrasSync {
   File _templateFile(String id) =>
       File(p.join(repository.templates.directory.path, '$id.template'));
 
+  static Map<String, dynamic>? _readShortcutSettings(Uint8List? bytes) {
+    if (bytes == null) return null;
+    try {
+      final json = jsonDecode(utf8.decode(bytes));
+      if (json is! Map) return null;
+      final active = json['defaultsVersion'] == null
+          ? KeyboardShortcuts.decodeBindings(json)
+          : null;
+      return {
+        for (final action in AppShortcut.values)
+          if (json.containsKey(action.name) &&
+              KeyboardShortcuts.validSyncBinding(
+                action.name,
+                json[action.name],
+              ))
+            action.name: active == null || json[action.name] == null
+                ? json[action.name]
+                : active[action]?.toJson(),
+      };
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static Map<String, dynamic> _shortcutSettings(Map data) => {
+    'defaultsVersion': 2,
+    for (final entry in data.entries)
+      if (entry.key is String &&
+          KeyboardShortcuts.validSyncBinding(entry.key as String, entry.value))
+        entry.key as String: entry.value,
+  };
+
+  static String _settingName(String kind, String key) {
+    final name = key.split('.').last;
+    final readable = name.replaceAllMapped(
+      RegExp(r'[A-Z]'),
+      (match) => ' ${match[0]!.toLowerCase()}',
+    );
+    return switch (kind) {
+      KeyboardShortcuts.fileName =>
+        AppShortcut.values.where((action) => action.name == name).first.label,
+      'preset' => 'Pen preset ${int.parse(name) + 1}',
+      'knowledge' =>
+        name == 'journalTemplate' ? 'Journal template' : 'Automatic backups',
+      '.drawing-preferences.json' => 'Drawing · $readable',
+      '.display-preferences.json' => 'Display · $readable',
+      '.reading-positions.json' => 'Reading position',
+      _ => readable,
+    };
+  }
+
   static void _validate(String kind, String key, dynamic data) {
     if (kind == 'folder') {
       if (data is! String || data.trim().isEmpty || data.length > 1024) {
@@ -903,6 +1011,14 @@ class LibraryExtrasSync {
       if (!(key == 'journalTemplate' && (data == null || data is String) ||
           key == 'automaticBackups' && data is bool)) {
         throw const FormatException('Invalid knowledge setting.');
+      }
+    } else if (kind == KeyboardShortcuts.fileName) {
+      if (!key.startsWith('values.') ||
+          !KeyboardShortcuts.validSyncBinding(
+            key.substring('values.'.length),
+            data,
+          )) {
+        throw const FormatException('Invalid keyboard shortcut.');
       }
     } else if (kind == '.drawing-preferences.json') {
       if (key == 'values.lastTool') {

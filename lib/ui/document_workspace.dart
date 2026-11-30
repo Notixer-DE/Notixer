@@ -119,6 +119,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
   }
 
   Future<void> _refreshOpenDocuments() async {
+    await _shortcuts.reload();
     for (final tab in _tabs.toList()) {
       await tab.controller.refreshMetadata?.call();
     }
@@ -223,6 +224,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
             _settingsSync == _sync.settingsSync)) {
       return;
     }
+    final settingsApplied =
+        _sync.settingsSync && _sync.lastSyncedAt != _lastSyncedAt;
+    if (settingsApplied) unawaited(_shortcuts.reload());
     setState(() {
       _lastSyncedAt = _sync.lastSyncedAt;
       _settingsSync = _sync.settingsSync;
@@ -807,6 +811,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       ),
     );
     if (mounted) setState(() {});
+    if (mounted) await _action(_library.syncQuickTodos);
   }
 
   KeyEventResult _handleShortcut(FocusNode node, KeyEvent event) {
