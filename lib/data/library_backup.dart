@@ -12,6 +12,11 @@ import 'quick_todos.dart';
 import 'knowledge.dart';
 import 'templates.dart';
 import 'catalog.dart';
+import 'document_task.dart';
+import 'ink.dart';
+import 'drawing_preferences.dart';
+import 'display_preferences.dart';
+import 'keyboard_shortcuts.dart';
 
 /// Complete, checksummed snapshots, separate from bounded per-note history.
 /// Restore creates a namespaced collection of copies, never overwrites notes.
@@ -21,6 +26,11 @@ class LibraryBackup {
   Directory get directory =>
       Directory(p.join(repository.directory.path, '.backups'));
   static const maxBytes = 512 * 1024 * 1024;
+  static const _preferences = [
+    KeyboardShortcuts.fileName,
+    '.drawing-preferences.json',
+    '.display-preferences.json',
+  ];
 
   Future<Uint8List> snapshot() async {
     await repository.flush();
@@ -47,6 +57,7 @@ class LibraryBackup {
       '.knowledge.json',
       '.library.json',
       QuickTodoStore.fileName,
+      ..._preferences,
     ]) {
       final file = File(p.join(repository.directory.path, name));
       if (await file.exists()) {
@@ -86,17 +97,35 @@ class LibraryBackup {
     final temporary = File('${file.path}.tmp');
     await temporary.writeAsBytes(bytes, flush: true);
     await temporary.rename(file.path);
-    final backups = await list();
-    for (final old in backups.skip(7)) {
-      await old.delete();
-    }
+    await _prune(DateTime.now().toUtc());
     return file;
+  }
+
+  Future<void> _prune(DateTime now) async {
+    final daily = <int>{}, weekly = <int>{};
+    final today = now.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+    var recent = 0;
+    for (final file in await list()) {
+      if (!RegExp(
+        r'^library-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d+Z\.zip$',
+      ).hasMatch(p.basename(file.path))) {
+        continue;
+      }
+      final modified = (await file.lastModified()).toUtc();
+      final day =
+          modified.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+      final age = today - day;
+      final week = (day + 3) ~/ 7; // UTC weeks start on Monday.
+      final keepDaily = age < 7 && daily.add(day);
+      final keepWeekly = age >= 7 && age < 56 && weekly.add(week);
+      if (recent++ >= 8 && !keepDaily && !keepWeekly) await file.delete();
+    }
   }
 
   Future<List<File>> list() async {
     if (!await directory.exists()) return [];
     final files = await directory
-        .list()
+        .list(followLinks: false)
         .where((file) => file is File && file.path.endsWith('.zip'))
         .cast<File>()
         .toList();
@@ -114,47 +143,18 @@ class LibraryBackup {
     if (bytes.length > maxBytes) {
       throw const FormatException('Backup exceeds 512 MB.');
     }
-    final archive = ZipDecoder().decodeBytes(bytes, verify: true);
-    if (archive.files.length > 10000) {
-      throw const FormatException('Too many backup entries.');
-    }
-    final files = <String, Uint8List>{};
-    var total = 0;
-    for (final file in archive.files) {
-      if (!file.isFile) continue;
-      if (!MarkdownDocument.safePath(file.name) ||
-          files.containsKey(file.name)) {
-        throw const FormatException('Unsafe or duplicate backup path.');
-      }
-      total += file.size;
-      if (total > maxBytes) {
-        throw const FormatException('Extracted backup exceeds 512 MB.');
-      }
-      files[file.name] = Uint8List.fromList(file.content);
-    }
-    final manifestBytes = files.remove('backup.json');
-    if (manifestBytes == null) {
-      throw const FormatException('Not a Notixer library backup.');
-    }
-    final manifest =
-        jsonDecode(utf8.decode(manifestBytes)) as Map<String, dynamic>;
-    if (manifest['version'] != 1) {
-      throw const FormatException('Unsupported backup version.');
-    }
-    final hashes = manifest['files'] as Map<String, dynamic>;
-    if (hashes.length != files.length ||
-        files.entries.any(
-          (entry) =>
-              hashes[entry.key] != sha256.convert(entry.value).toString(),
-        )) {
-      throw const FormatException('Backup checksum mismatch.');
-    }
+    final transfer = TransferableTypedData.fromList([bytes]);
+    final files = await Isolate.run(
+      () => _decodeSnapshot(transfer.materialize().asUint8List()),
+      debugName: 'noter:backup-restore',
+    );
     // Validate the entire collection before writing the first restored note.
+    final linkIds = <String, String>{};
     final decoded = [
       for (final entry in files.entries.where(
         (entry) => entry.key.startsWith('notes/'),
       ))
-        await LocalNotebookRepository.decodeInkValidated(entry.value),
+        await _decodeNote(entry.value, linkIds),
     ];
     final namespace = 'restored-${LocalNotebookRepository.newId()}';
     final paths = <String>{};
@@ -184,6 +184,7 @@ class LibraryBackup {
         await TemplateRepository.decodeArchive(entry.value),
     ];
     final backupFolders = <NoteFolder>[];
+    final backupPresets = <PenPreset>[];
     final catalogBytes = files['settings/.library.json'];
     if (catalogBytes != null) {
       final catalog =
@@ -205,10 +206,30 @@ class LibraryBackup {
         );
       }
       for (final row in catalog['presets']) {
-        PenPreset.fromJson(Map<String, dynamic>.from(row));
+        backupPresets.add(PenPreset.fromJson(Map<String, dynamic>.from(row)));
       }
     }
+    final preferences = <String, Uint8List>{};
+    for (final name in _preferences) {
+      final bytes = files['settings/$name'];
+      if (bytes == null) continue;
+      final json = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      switch (name) {
+        case '.drawing-preferences.json':
+          DrawingPreferences.decodeValues(json);
+        case '.display-preferences.json':
+          DisplayPreferences.decodeValues(json);
+        case KeyboardShortcuts.fileName:
+          KeyboardShortcuts.decodeBindings(json);
+      }
+      preferences[name] = bytes;
+    }
     final wasEmpty = (await repository.list()).isEmpty;
+    final catalog = repository.catalog;
+    await repository.flush();
+    await catalog.load();
+    final restorePresets =
+        !await catalog.file.exists() || catalog.needsSyncRestore;
     final store = KnowledgeStore(repository);
     await store.load();
     final result = <Notebook>[];
@@ -243,6 +264,9 @@ class LibraryBackup {
             ? await repository.save(copy, payload)
             : await repository.saveWithInk(copy, payload, ink),
       );
+    }
+    if (restorePresets && backupPresets.isNotEmpty) {
+      await catalog.restorePresets(backupPresets);
     }
     if (backupTodos.isNotEmpty) {
       await QuickTodoStore(repository.directory).change((tasks) {
@@ -321,15 +345,63 @@ class LibraryBackup {
       await store.save();
     }
     for (final (template, bytes, ink) in pdfTemplates) {
-      await repository.templates.save(
-        template.name,
-        bytes,
-        page: template.kind == TemplateKind.page ? 0 : null,
-        ink: ink,
-      );
+      await repository.templates.restore(template, bytes, ink);
     }
+    var restoredPreferences = false;
+    for (final entry in preferences.entries) {
+      final file = File(p.join(repository.directory.path, entry.key));
+      if (await file.exists()) continue;
+      await file.parent.create(recursive: true);
+      final temporary = File(
+        '${file.path}.${LocalNotebookRepository.newId()}.tmp',
+      );
+      try {
+        await temporary.writeAsBytes(entry.value, flush: true);
+        if (!await file.exists()) {
+          await temporary.rename(file.path);
+          restoredPreferences = true;
+        }
+      } finally {
+        if (await temporary.exists()) await temporary.delete();
+      }
+    }
+    if (restoredPreferences) await catalog.reload();
     return result;
   }
+}
+
+Future<(Notebook, Uint8List, InkDocument?)> _decodeNote(
+  Uint8List entry,
+  Map<String, String> linkIds,
+) async {
+  final (note, payload, ink) = await LocalNotebookRepository.decodeInkValidated(
+    entry,
+  );
+  if (!note.isMarkdown) return (note, payload, ink);
+  final document = await decodeMarkdownAsync(payload);
+  if (!document.source.contains('<!-- notixer-task ')) {
+    return (note, payload, ink);
+  }
+  final edits = await Isolate.run(() {
+    final source = document.source;
+    return [
+      for (final offset in markdownTaskOffsets(source))
+        if (documentTaskLinkId(source, offset) case final id?) (offset, id),
+    ];
+  }, debugName: 'noter:backup-task-links');
+  if (edits.isEmpty) return (note, payload, ink);
+  final replacements = [
+    for (final (offset, id) in edits)
+      (offset, linkIds.putIfAbsent(id, LocalNotebookRepository.newId)),
+  ];
+  final restored = await Isolate.run(() {
+    var source = document.source;
+    for (final (offset, id) in replacements.reversed) {
+      source = setDocumentTaskLinkId(source, offset, id);
+    }
+    return document.copy(source: source).encode();
+  }, debugName: 'noter:backup-task-remap');
+  return (note, restored, ink);
 }
 
 /// Runs only while the app is alive; no unsupported background-service promise.
@@ -386,6 +458,10 @@ class AutomaticBackupScheduler {
       final todos = await todosFile.exists()
           ? await todosFile.readAsString()
           : '';
+      final preferences = [
+        for (final name in LibraryBackup._preferences)
+          File(p.join(repository.directory.path, name)),
+      ];
       final fingerprint = sha256
           .convert(
             utf8.encode(
@@ -401,6 +477,11 @@ class AutomaticBackupScheduler {
                 catalog,
                 templates,
                 todos,
+                for (final preference in preferences)
+                  if (await preference.exists())
+                    await preference.readAsString()
+                  else
+                    null,
               ]),
             ),
           )
@@ -450,6 +531,57 @@ class AutomaticBackupScheduler {
     _initial?.cancel();
     _periodic?.cancel();
   }
+}
+
+Map<String, Uint8List> _decodeSnapshot(Uint8List bytes) {
+  if (bytes.length > LibraryBackup.maxBytes) {
+    throw const FormatException('Backup exceeds 512 MB.');
+  }
+  final paths = <String>{};
+  var total = 0;
+  final archive = ZipDecoder().decodeBytes(
+    bytes,
+    verify: true,
+    callback: (file) {
+      if (!paths.add(file.name) || paths.length > 10000) {
+        throw const FormatException('Too many or duplicate backup entries.');
+      }
+      if (!file.isFile) return;
+      if (file.isSymbolicLink || !MarkdownDocument.safePath(file.name)) {
+        throw const FormatException('Unsafe backup path.');
+      }
+      total += file.size;
+      if (file.size < 0 || total > LibraryBackup.maxBytes) {
+        throw const FormatException('Extracted backup exceeds 512 MB.');
+      }
+    },
+  );
+  final files = <String, Uint8List>{};
+  for (final file in archive.files) {
+    if (!file.isFile) continue;
+    final content = file.content;
+    if (content.length != file.size) {
+      throw const FormatException('Backup entry size mismatch.');
+    }
+    files[file.name] = content;
+  }
+  final manifestBytes = files.remove('backup.json');
+  if (manifestBytes == null) {
+    throw const FormatException('Not a Notixer library backup.');
+  }
+  final manifest =
+      jsonDecode(utf8.decode(manifestBytes)) as Map<String, dynamic>;
+  if (manifest['version'] != 1) {
+    throw const FormatException('Unsupported backup version.');
+  }
+  final hashes = manifest['files'] as Map<String, dynamic>;
+  if (hashes.length != files.length ||
+      files.entries.any(
+        (entry) => hashes[entry.key] != sha256.convert(entry.value).toString(),
+      )) {
+    throw const FormatException('Backup checksum mismatch.');
+  }
+  return files;
 }
 
 Future<Uint8List> _encodeSnapshot(Map<String, Uint8List> files) =>

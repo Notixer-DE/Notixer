@@ -205,6 +205,58 @@ class TemplateRepository {
     );
   }
 
+  Future<void> restore(NoteTemplate template, Uint8List pdf, InkDocument? ink) {
+    final directoryPath = directory.path;
+    final templatePath = _path(template.id);
+    final transfer = TransferableTypedData.fromList([pdf]);
+    return _serialize(
+      () => Isolate.run(() {
+        final bytes = transfer.materialize().asUint8List();
+        final directory = Directory(directoryPath);
+        if (directory.existsSync()) {
+          for (final file in directory.listSync(followLinks: false)) {
+            if (file is! File || !file.path.endsWith('.template')) continue;
+            final (NoteTemplate entry, Uint8List? content, InkDocument? layer)
+            existing;
+            try {
+              final entry = _readTemplate(file.path, metadataOnly: true).$1;
+              if (entry.name != template.name ||
+                  entry.kind != template.kind ||
+                  entry.pageCount != template.pageCount) {
+                continue;
+              }
+              existing = _readTemplate(file.path);
+            } on Exception {
+              // Do not overwrite a damaged local template.
+              continue;
+            } on TypeError {
+              continue;
+            }
+            if (listEquals(existing.$2, bytes) &&
+                listEquals(existing.$3?.encode(), ink?.encode())) {
+              return;
+            }
+          }
+        }
+        final collision = File(templatePath).existsSync();
+        final entry = collision
+            ? NoteTemplate(
+                id: LocalNotebookRepository.newId(),
+                name: template.name,
+                kind: template.kind,
+                pageCount: template.pageCount,
+              )
+            : template;
+        _writeTemplate(
+          p.join(directoryPath, '${entry.id}.template'),
+          entry,
+          bytes,
+          ink: ink,
+        );
+      }, debugName: 'noter:template-restore'),
+    );
+  }
+
   /// Preview does not mutate the template. Instantiation below renews PDF-local
   /// annotation identities every time, even when inserting twice in one note.
   Future<Uint8List> preview(String id) async {

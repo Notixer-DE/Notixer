@@ -301,6 +301,12 @@ class LibraryCatalog extends ChangeNotifier {
         ..removeWhere((_, folderId) => folderId == id),
     );
   });
+  Future<void> restorePresets(List<PenPreset> presets) => _change(
+    () => _persist(_folders, [
+      for (final preset in presets) PenPreset.fromJson(preset.toJson()),
+    ]),
+  );
+
   Future<void> setPreset(int index, PenPreset preset) => _change(() async {
     // Reuse the parser's validation for values entered by the app, too.
     PenPreset.fromJson(preset.toJson());

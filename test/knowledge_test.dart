@@ -3,10 +3,16 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/widgets.dart' show SingleActivator;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noter/data/catalog.dart';
+import 'package:noter/data/keyboard_shortcuts.dart';
+import 'package:noter/data/library_graph.dart';
 import 'package:noter/data/document_task.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/library_backup.dart';
+import 'package:noter/data/linked_tasks.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/markdown_library.dart';
 import 'package:noter/data/notebook.dart';
@@ -1036,6 +1042,143 @@ void main() {
         'A useful passage & evidence',
       );
       expect(note.tags, containsAll(['Source', 'Inbox']));
+    },
+  );
+
+  test(
+    'restore isolates task links and wiki titles from the live library',
+    () async {
+      final a = await store.capture('Origin', '- [ ] Focus\n[[Destination]]');
+      final b = await store.capture('Destination', '- [ ] Focus');
+      for (final note in [a, b]) {
+        final document = await decodeMarkdownAsync(
+          await repository.load(note.id),
+        );
+        await repository.save(
+          note,
+          document
+              .copy(
+                source: setDocumentTaskLinkId(
+                  document.source,
+                  3,
+                  'shared-task',
+                ),
+              )
+              .encode(),
+        );
+      }
+      final backup = LibraryBackup(repository);
+      final copies = await backup.restore(await backup.snapshot());
+      final origin = copies.singleWhere((note) => note.title == 'Origin');
+      final destination = copies.singleWhere(
+        (note) => note.title == 'Destination',
+      );
+      Future<String> source(Notebook note) async =>
+          (await decodeMarkdownAsync(await repository.load(note.id))).source;
+      final link = markdownLinks(await source(origin)).single.href;
+      final all = await repository.list();
+      expect(MarkdownLibrary.target(all, a, link)?.id, b.id);
+      expect(MarkdownLibrary.target(all, origin, link)?.id, destination.id);
+      final graph = await LibraryGraph.load(repository);
+      expect(
+        graph.edges,
+        containsAll([
+          (from: 'note:${a.id}', to: 'note:${b.id}'),
+          (from: 'note:${origin.id}', to: 'note:${destination.id}'),
+        ]),
+      );
+      final restoredLinkId = documentTaskLinkId(await source(origin), 3);
+      expect(restoredLinkId, isNotNull);
+      expect(restoredLinkId, isNot('shared-task'));
+      expect(documentTaskLinkId(await source(destination), 3), restoredLinkId);
+      await syncLinkedTaskStatus(repository, restoredLinkId!, done: true);
+      expect(await source(a), startsWith('- [ ]'));
+      expect(await source(b), startsWith('- [ ]'));
+      expect(await source(origin), startsWith('- [x]'));
+      expect(await source(destination), startsWith('- [x]'));
+    },
+  );
+
+  test(
+    'restore recovers preferences and avoids duplicate PDF templates',
+    () async {
+      final shortcuts = KeyboardShortcuts(
+        File('${directory.path}/${KeyboardShortcuts.fileName}'),
+      );
+      addTearDown(shortcuts.dispose);
+      const binding = SingleActivator(
+        LogicalKeyboardKey.keyY,
+        control: true,
+        alt: true,
+      );
+      await shortcuts.assign(AppShortcut.searchLibrary, binding);
+      await repository.catalog.drawingPreferences.setStraightStrokes(true);
+      await repository.catalog.displayPreferences.set('markdownZoom', 1.5);
+      const preset = PenPreset('Blue pen', 'ink', 0xff0000ff, 3, 1);
+      await repository.catalog.setPreset(0, preset);
+      await repository.templates.save(
+        'Backup template',
+        await createPaper('blank'),
+      );
+      final bytes = await LibraryBackup(repository).snapshot();
+      final targetDirectory = await Directory.systemTemp.createTemp(
+        'noter-backup-preferences-',
+      );
+      addTearDown(() => targetDirectory.delete(recursive: true));
+      final target = LocalNotebookRepository(targetDirectory);
+      final backup = LibraryBackup(target);
+      await backup.restore(bytes);
+      final restored = KeyboardShortcuts(
+        File('${targetDirectory.path}/${KeyboardShortcuts.fileName}'),
+      );
+      addTearDown(restored.dispose);
+      await restored.load();
+      expect(restored[AppShortcut.searchLibrary]?.keys, binding.keys);
+      expect(target.catalog.drawingPreferences.straightStrokes, isTrue);
+      expect(target.catalog.displayPreferences.zoom('markdownZoom'), 1.5);
+      expect(target.catalog.presets.first.toJson(), preset.toJson());
+      await target.catalog.displayPreferences.set('markdownZoom', 1.2);
+      await backup.restore(bytes);
+      expect(target.catalog.displayPreferences.zoom('markdownZoom'), 1.2);
+      expect(
+        (await target.templates.list()).where((template) => !template.builtIn),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'snapshot retention preserves recent, daily and weekly points',
+    () async {
+      final backup = LibraryBackup(repository);
+      await backup.directory.create(recursive: true);
+      final now = DateTime.now().toUtc();
+      final today = DateTime.utc(now.year, now.month, now.day);
+      Future<File> seed(DateTime date) async {
+        final stamp = date.toIso8601String().replaceAll(':', '-');
+        final file = File('${backup.directory.path}/library-$stamp.zip');
+        await file.writeAsBytes([]);
+        await file.setLastModified(date);
+        return file;
+      }
+
+      final frequent = [
+        for (var i = 1; i <= 12; i++)
+          await seed(now.subtract(Duration(seconds: i))),
+      ];
+      final daily = await seed(today.subtract(const Duration(days: 3)));
+      final weekly = await seed(today.subtract(const Duration(days: 15)));
+      final expired = await seed(today.subtract(const Duration(days: 80)));
+      final manual = await File(
+        '${backup.directory.path}/manually-added.zip',
+      ).create();
+      await backup.create();
+      expect(await frequent.first.exists(), isTrue);
+      expect(await daily.exists(), isTrue);
+      expect(await weekly.exists(), isTrue);
+      expect(await expired.exists(), isFalse);
+      expect(await manual.exists(), isTrue);
+      expect((await backup.list()).length, lessThan(15));
     },
   );
 

@@ -310,6 +310,7 @@ extension ShortcutBinding on SingleActivator {
 class KeyboardShortcuts extends ChangeNotifier {
   KeyboardShortcuts(this.file);
 
+  static const fileName = '.keyboard-shortcuts.json';
   final File file;
   Map<AppShortcut, SingleActivator> _bindings = _defaults();
   Future<void>? _loading;
@@ -379,51 +380,61 @@ class KeyboardShortcuts extends ChangeNotifier {
       if (!await file.exists()) return;
       final data = jsonDecode(await file.readAsString());
       if (data is! Map) return;
-      final bindings = <AppShortcut, SingleActivator>{};
-      final used = <(int, bool, bool, bool, bool)>{};
-      for (final action in AppShortcut.values) {
-        final row = data[action.name];
-        if (row is! Map || row['key'] is! int) continue;
-        final key = LogicalKeyboardKey.findKeyByKeyId(row['key'] as int);
-        if (key == null || isModifier(key)) continue;
-        final binding = SingleActivator(
-          key,
-          control: row['control'] == true,
-          alt: row['alt'] == true,
-          shift: row['shift'] == true,
-          meta: row['meta'] == true,
-          includeRepeats: false,
-        );
-        if (data['defaultsVersion'] == null &&
-            key == LogicalKeyboardKey.keyF &&
-            binding.control &&
-            !binding.alt &&
-            !binding.meta &&
-            ((action == AppShortcut.importFile && !binding.shift) ||
-                (action == AppShortcut.searchLibrary && binding.shift))) {
-          continue;
-        }
-        if (_validateBinding(action, binding) == null &&
-            used.add(binding.keys)) {
-          bindings[action] = binding;
-        }
-      }
-      // An upgrade can add defaults that overlap existing custom bindings.
-      for (final action in AppShortcut.values) {
-        if (bindings.containsKey(action) ||
-            (data.containsKey(action.name) && data[action.name] == null)) {
-          continue;
-        }
-        final binding = action.defaultBinding;
-        if (used.add(binding.keys)) bindings[action] = binding;
-      }
-      _bindings = bindings;
+      _bindings = decodeBindings(data);
       if (!_disposed) notifyListeners();
     } on IOException {
       // Shortcuts should remain available when local preferences cannot load.
     } on FormatException {
       // Use the defaults until the user saves a new assignment.
     }
+  }
+
+  Future<void> reload() async {
+    await _writes;
+    _bindings = _defaults();
+    _loading = null;
+    await load();
+  }
+
+  static Map<AppShortcut, SingleActivator> decodeBindings(Map data) {
+    final bindings = <AppShortcut, SingleActivator>{};
+    final used = <(int, bool, bool, bool, bool)>{};
+    for (final action in AppShortcut.values) {
+      final row = data[action.name];
+      if (row is! Map || row['key'] is! int) continue;
+      final key = LogicalKeyboardKey.findKeyByKeyId(row['key'] as int);
+      if (key == null || isModifier(key)) continue;
+      final binding = SingleActivator(
+        key,
+        control: row['control'] == true,
+        alt: row['alt'] == true,
+        shift: row['shift'] == true,
+        meta: row['meta'] == true,
+        includeRepeats: false,
+      );
+      if (data['defaultsVersion'] == null &&
+          key == LogicalKeyboardKey.keyF &&
+          binding.control &&
+          !binding.alt &&
+          !binding.meta &&
+          ((action == AppShortcut.importFile && !binding.shift) ||
+              (action == AppShortcut.searchLibrary && binding.shift))) {
+        continue;
+      }
+      if (_validateBinding(action, binding) == null && used.add(binding.keys)) {
+        bindings[action] = binding;
+      }
+    }
+    // An upgrade can add defaults that overlap existing custom bindings.
+    for (final action in AppShortcut.values) {
+      if (bindings.containsKey(action) ||
+          (data.containsKey(action.name) && data[action.name] == null)) {
+        continue;
+      }
+      final binding = action.defaultBinding;
+      if (used.add(binding.keys)) bindings[action] = binding;
+    }
+    return bindings;
   }
 
   static bool isModifier(LogicalKeyboardKey key) => const [
