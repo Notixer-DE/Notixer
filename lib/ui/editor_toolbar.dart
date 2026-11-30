@@ -106,10 +106,12 @@ class EditorToolbar extends StatelessWidget {
         isSelected: selected,
         onPressed: session.toolsReady ? action : null,
         style: IconButton.styleFrom(
-          backgroundColor: selected ? NoterTheme.active : null,
+          backgroundColor: selected
+              ? Theme.of(context).colorScheme.primaryContainer
+              : null,
           foregroundColor: selected
-              ? NoterTheme.accentStrong
-              : NoterTheme.muted,
+              ? Theme.of(context).colorScheme.onPrimaryContainer
+              : Theme.of(context).colorScheme.onSurfaceVariant,
         ),
         icon: Icon(icon, size: 18),
       );
@@ -205,12 +207,16 @@ class EditorToolbar extends StatelessWidget {
                           child: Ink(
                             decoration: BoxDecoration(
                               color: presetIndex == i
-                                  ? NoterTheme.active
+                                  ? Theme.of(
+                                      context,
+                                    ).colorScheme.primaryContainer
                                   : null,
                               borderRadius: BorderRadius.circular(5),
                               border: Border.all(
                                 color: presetIndex == i
-                                    ? NoterTheme.accentStrong
+                                    ? Theme.of(
+                                        context,
+                                      ).colorScheme.onPrimaryContainer
                                     : Colors.transparent,
                               ),
                             ),
@@ -233,13 +239,15 @@ class EditorToolbar extends StatelessWidget {
                                       size: 18,
                                     ),
                                     if (presetIndex == i)
-                                      const Positioned(
+                                      Positioned(
                                         top: 2,
                                         right: 2,
                                         child: Icon(
                                           Icons.check,
                                           size: 12,
-                                          color: NoterTheme.accentStrong,
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onPrimaryContainer,
                                         ),
                                       ),
                                   ],

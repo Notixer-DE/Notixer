@@ -1666,10 +1666,12 @@ class _LibraryPageState extends State<LibraryPage> {
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const Icon(
+                                      Icon(
                                         Icons.edit_note,
                                         size: 64,
-                                        color: NoterTheme.accent,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.primary,
                                       ),
                                       const SizedBox(height: 12),
                                       Text(
@@ -2080,20 +2082,26 @@ class _LibraryPageState extends State<LibraryPage> {
         : 'Blank';
     return Card(
       key: ValueKey('library-row-${note.id}'),
-      color: _selectedNotes.contains(note.id) ? NoterTheme.active : null,
+      color: _selectedNotes.contains(note.id)
+          ? Theme.of(context).colorScheme.primaryContainer
+          : null,
       shape: const RoundedRectangleBorder(),
       child: InkWell(
         onTap: _noteTap(note),
         onLongPress: _busy || _isOpen(note)
             ? null
             : () => _toggleSelection(note),
-        hoverColor: NoterTheme.workspace,
-        focusColor: NoterTheme.active,
+        hoverColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+        focusColor: Theme.of(context).colorScheme.primaryContainer,
         child: Container(
           constraints: BoxConstraints(minHeight: compact ? 76 : 64),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: NoterTheme.border)),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
+            ),
           ),
           child: Row(
             children: [
@@ -2101,7 +2109,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 width: 36,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: NoterTheme.workspace,
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Icon(
@@ -2113,7 +2121,7 @@ class _LibraryPageState extends State<LibraryPage> {
                       ? Icons.description_outlined
                       : Icons.picture_as_pdf_outlined,
                   size: 20,
-                  color: NoterTheme.muted,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: 12),
@@ -2177,7 +2185,9 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget _noteCard(Notebook note, {required bool compact}) {
     final date = note.modified.toLocal();
     return Card(
-      color: _selectedNotes.contains(note.id) ? NoterTheme.active : null,
+      color: _selectedNotes.contains(note.id)
+          ? Theme.of(context).colorScheme.primaryContainer
+          : null,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _noteTap(note),
@@ -2199,7 +2209,7 @@ class _LibraryPageState extends State<LibraryPage> {
                   top: 4,
                   right: 4,
                   child: Material(
-                    color: NoterTheme.background,
+                    color: Theme.of(context).colorScheme.surface,
                     shape: const StadiumBorder(),
                     child: _noteControl(note),
                   ),
@@ -2234,7 +2244,7 @@ class _LibraryPageState extends State<LibraryPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: NoterTheme.muted,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                     const SizedBox(height: 6),

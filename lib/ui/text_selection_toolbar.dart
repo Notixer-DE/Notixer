@@ -139,10 +139,12 @@ class NoterTextSelectionToolbar extends StatelessWidget {
         child: Material(
           key: const ValueKey('noter-text-selection-toolbar'),
           elevation: 2,
-          color: Colors.white,
+          color: Theme.of(context).colorScheme.surface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(6),
-            side: const BorderSide(color: NoterTheme.border),
+            side: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
           ),
           clipBehavior: Clip.antiAlias,
           child: WorkspaceToolbar(
@@ -182,7 +184,11 @@ class NoterTextSelectionToolbar extends StatelessWidget {
                                 decoration: BoxDecoration(
                                   color: color.withValues(alpha: .8),
                                   shape: BoxShape.circle,
-                                  border: Border.all(color: NoterTheme.border),
+                                  border: Border.all(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.outlineVariant,
+                                  ),
                                 ),
                                 child: Icon(
                                   icon,

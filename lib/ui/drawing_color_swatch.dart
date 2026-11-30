@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'noter_theme.dart';
-
 class DrawingColorSwatch extends StatelessWidget {
   const DrawingColorSwatch(this.color, {super.key, required this.selected});
 
@@ -16,14 +14,17 @@ class DrawingColorSwatch extends StatelessWidget {
     decoration: BoxDecoration(
       shape: BoxShape.circle,
       border: selected
-          ? Border.all(color: NoterTheme.accentStrong, width: 2)
+          ? Border.all(
+              color: Theme.of(context).colorScheme.onPrimaryContainer,
+              width: 2,
+            )
           : null,
     ),
     child: DecoratedBox(
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: color,
-        border: Border.all(color: NoterTheme.ink),
+        border: Border.all(color: Theme.of(context).colorScheme.onSurface),
       ),
     ),
   );

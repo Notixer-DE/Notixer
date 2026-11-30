@@ -62,6 +62,12 @@ class DisplayPreferences {
     await load();
   }
 
+  String get appearance => switch (_values['appearance']) {
+    'light' => 'light',
+    'dark' => 'dark',
+    _ => 'system',
+  };
+
   bool flag(String key, bool fallback) =>
       _values[key] is bool ? _values[key] as bool : fallback;
   double zoom(String key) =>

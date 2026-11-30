@@ -6,7 +6,6 @@ import 'package:pdf_document/pdf_document.dart' as pdf;
 import '../data/notebook.dart';
 import '../data/markdown_document.dart';
 import 'notebook_cover.dart';
-import 'noter_theme.dart';
 import 'pdf_thumbnail.dart';
 
 Future<Uint8List?> _extractFirstPage(Uint8List bytes) => Isolate.run(() {
@@ -175,7 +174,7 @@ class _NotebookPreviewState extends State<NotebookPreview> {
               child: ExcludeSemantics(
                 child: Container(
                   height: widget.height,
-                  color: NoterTheme.workspace,
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   padding: const EdgeInsets.fromLTRB(28, 12, 28, 0),
                   child: Stack(
                     children: [
@@ -191,7 +190,7 @@ class _NotebookPreviewState extends State<NotebookPreview> {
                         alignment: Alignment.topLeft,
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: Theme.of(context).colorScheme.surface,
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Padding(
@@ -255,7 +254,7 @@ class _MarkdownPreviewState extends State<_MarkdownPreview> {
   @override
   Widget build(BuildContext context) => Container(
     height: widget.height,
-    color: NoterTheme.workspace,
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
     padding: const EdgeInsets.fromLTRB(16, 14, 42, 12),
     child: FutureBuilder(
       future: _preview,
@@ -264,9 +263,9 @@ class _MarkdownPreviewState extends State<_MarkdownPreview> {
         children: [
           Text(
             widget.note.isTodoList ? 'TO-DO LIST' : 'MARKDOWN',
-            style: Theme.of(
-              context,
-            ).textTheme.labelSmall?.copyWith(color: NoterTheme.muted),
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: 6),
           Expanded(

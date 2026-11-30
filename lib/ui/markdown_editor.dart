@@ -1882,11 +1882,13 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
         const Divider(),
         Text('Linked from', style: Theme.of(context).textTheme.titleSmall),
         if (_backlinks.isEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 8),
             child: Text(
               'No backlinks yet.',
-              style: TextStyle(color: NoterTheme.muted),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         for (final note in _backlinks)
@@ -1913,7 +1915,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                             ? Icons.check_box_outlined
                             : Icons.check_box_outline_blank,
                         size: 16,
-                        color: NoterTheme.muted,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -2105,17 +2107,17 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     );
     return WorkspaceSidebar(
       child: Material(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         child: Column(
           children: [
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(16),
               child: Text(
                 'Files',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
-                  color: NoterTheme.muted,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
@@ -2139,7 +2141,9 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                   for (final note in notes)
                     ListTile(
                       selected: note.id == _session.note.id,
-                      selectedTileColor: NoterTheme.active,
+                      selectedTileColor: Theme.of(
+                        context,
+                      ).colorScheme.primaryContainer,
                       dense: NoterTheme.desktopControls(context),
                       leading: Icon(
                         note.isMedia
@@ -2190,7 +2194,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
   Widget _rail({VoidCallback? refresh, bool closeOnCreate = false}) =>
       WorkspaceSidebar(
         child: Material(
-          color: Colors.white,
+          color: Theme.of(context).colorScheme.surface,
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -2298,7 +2302,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 760),
                   child: ColoredBox(
-                    color: Colors.white,
+                    color: Theme.of(context).colorScheme.surface,
                     child: CustomScrollView(
                       controller: _scroll,
                       slivers: [
@@ -2423,7 +2427,9 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                                           fontFamily: 'monospace',
                                           height: 1.7,
                                           fontSize: 14 * _sourceZoom,
-                                          color: NoterTheme.ink,
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurface,
                                         ),
                                       ),
                                     ),
@@ -2486,7 +2492,9 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
               ),
             );
             return Scaffold(
-              backgroundColor: phone ? Colors.white : NoterTheme.workspace,
+              backgroundColor: phone
+                  ? Theme.of(context).colorScheme.surface
+                  : Theme.of(context).colorScheme.surfaceContainerHighest,
               appBar: !_showChrome
                   ? null
                   : AppBar(
