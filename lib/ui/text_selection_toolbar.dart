@@ -1,5 +1,6 @@
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
+import '../editor/operations.dart' show addTapes;
 import 'noter_theme.dart';
 import 'workspace_chrome.dart';
 
@@ -96,6 +97,14 @@ class NoterTextSelectionToolbar extends StatelessWidget {
   final PdfEditingController editing;
   final VoidCallback? onCreateSourceNote;
 
+  void _coverText() {
+    final added = addTapes(editing, {
+      for (final page in viewer.selectionPages)
+        page: viewer.selectionRectsOn(page),
+    });
+    if (added) viewer.clearSelection();
+  }
+
   void _mark(PdfMarkupKind kind, Color color) {
     // Capture before the document mutation clears the viewer's selection.
     final quads = {
@@ -190,6 +199,11 @@ class NoterTextSelectionToolbar extends StatelessWidget {
                       ],
                     ),
                   ),
+                ),
+                IconButton(
+                  tooltip: 'Cover selected text',
+                  onPressed: _coverText,
+                  icon: const Icon(Icons.layers_outlined, size: 20),
                 ),
                 if (onCreateSourceNote != null)
                   IconButton(
