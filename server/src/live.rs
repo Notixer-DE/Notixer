@@ -164,6 +164,7 @@ pub(crate) struct LiveBroadcast {
 pub(crate) struct LiveSession {
     id: String,
     host_device: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     host_name: Option<String>,
 }
 
