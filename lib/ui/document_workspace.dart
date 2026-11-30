@@ -1239,13 +1239,16 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: TextButton(
-                    key: ValueKey('document-tab-${tab.note.id}'),
-                    onPressed: _busy ? null : () => _select(index),
-                    child: Text(
-                      '${tab.controller.dirty ? '• ' : ''}${tab.controller.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  child: Semantics(
+                    selected: index == _selected,
+                    child: TextButton(
+                      key: ValueKey('document-tab-${tab.note.id}'),
+                      onPressed: _busy ? null : () => _select(index),
+                      child: Text(
+                        '${tab.controller.dirty ? '• ' : ''}${tab.controller.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                 ),
@@ -1298,7 +1301,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 top: _activeTimer == null,
                 child: SizedBox(
                   key: const ValueKey('document-tabs-bar'),
-                  height: 44,
+                  height: 52,
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final compact =

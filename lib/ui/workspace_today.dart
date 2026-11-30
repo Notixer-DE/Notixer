@@ -263,9 +263,12 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
               key: const PageStorageKey('workspace-today'),
               padding: const EdgeInsets.all(16),
               children: [
-                Text(
-                  'Today',
-                  style: Theme.of(context).textTheme.headlineMedium,
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Today',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
                 ),
                 Text(
                   MaterialLocalizations.of(context).formatFullDate(now),

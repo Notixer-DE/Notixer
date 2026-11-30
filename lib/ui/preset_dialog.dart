@@ -104,6 +104,8 @@ class _PresetDialogState extends State<PresetDialog> {
             Text('Stroke width: ${width.toStringAsFixed(1)} pt'),
             Slider(
               value: width.clamp(.5, 30),
+              semanticFormatterCallback: (value) =>
+                  'Stroke width, ${value.toStringAsFixed(1)} points',
               min: .5,
               max: 30,
               onChanged: (v) => setState(() => width = v),
@@ -111,6 +113,8 @@ class _PresetDialogState extends State<PresetDialog> {
             Text('Opacity: ${(opacity * 100).round()} %'),
             Slider(
               value: opacity,
+              semanticFormatterCallback: (value) =>
+                  'Opacity, ${(value * 100).round()} percent',
               min: .05,
               max: 1,
               onChanged: (v) => setState(() => opacity = v),

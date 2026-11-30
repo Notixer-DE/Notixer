@@ -459,7 +459,9 @@ void main() {
     expect(viewer.ink.index.strokes.single.points, moved.points);
 
     final resize = await tester.startGesture(
-      tester.getCenter(find.bySemanticsLabel('Resize selection 1,0')),
+      tester.getCenter(
+        find.bySemanticsLabel('Resize selection from right edge'),
+      ),
     );
     await resize.moveBy(const Offset(56, 0));
     await tester.pump();
@@ -500,7 +502,9 @@ void main() {
     expect(viewer.ink.index.strokes.single.points, rotated.points);
 
     final cancel = await tester.startGesture(
-      tester.getCenter(find.bySemanticsLabel('Resize selection 1,0')),
+      tester.getCenter(
+        find.bySemanticsLabel('Resize selection from right edge'),
+      ),
     );
     await cancel.moveBy(const Offset(56, 0));
     await cancel.cancel();
