@@ -545,6 +545,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       await (widget.onChangeTask ?? _store.changeTask)(task);
     });
     final saved = _error == null;
+    if (saved) FileGateway.taskTimerChanged?.call(task, null);
     if (mounted && saved) await _search(keepResults: true);
     return saved;
   }
@@ -567,6 +568,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       Duration? workTime,
       Duration? countdown,
     }) async {
+      final previous = current;
       QuickTodo? updated;
       if (current.quickTodo case final quickTodo?) {
         updated = await _store.changeQuickTodoTimer(
@@ -596,6 +598,7 @@ class KnowledgePageState extends State<KnowledgePage> {
         current = documentTask;
         updated = current.todo;
       }
+      FileGateway.taskTimerChanged?.call(previous, current);
       if (mounted) setState(() => _scan?.tasksByLocation[location] = current);
       return updated;
     }

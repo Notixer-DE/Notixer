@@ -323,6 +323,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
       ),
     );
     if (!mounted || confirmed != true || source != _source) return;
+    _removeActiveTimer(item);
     _replace(deleteDocumentTaskLine(source, item.offset));
   }
 
@@ -380,7 +381,32 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     _message('Copied linked to-do.');
   }
 
+  void _removeActiveTimer(TodoListItem item) {
+    final notify = FileGateway.taskTimerChanged;
+    if (notify == null) return;
+    final todo = documentTask(
+      _source,
+      item.offset,
+      item.text,
+      fallback: _session.note.modified,
+    );
+    if (todo.timerStartedAt != null) {
+      notify(
+        KnowledgeTask(
+          _session.note,
+          item.offset,
+          item.line,
+          item.text,
+          _sourceRevision,
+          documentTodo: todo,
+        ),
+        null,
+      );
+    }
+  }
+
   void _toggleItem(TodoListItem item, bool done) {
+    if (done) _removeActiveTimer(item);
     final linkId = documentTaskLinkId(_source, item.offset);
     var updated = item.check(_source, done);
     if (linkId != null) {
@@ -422,9 +448,11 @@ class _TodoListEditorState extends State<_TodoListEditor> {
         );
       }
     }
-    return task.timerAction != null || task.workTime != null
+    final current = task.timerAction != null || task.workTime != null
         ? task.afterDocumentTimerEdit(updated, _session.note.modified)
         : null;
+    FileGateway.taskTimerChanged?.call(task, current);
+    return current;
   }
 
   TodoTimer _timerFor(TodoListItem item, QuickTodo todo) {

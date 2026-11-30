@@ -1229,6 +1229,31 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     _insert('\n$fence\n', '\n$fence\n', 'Code');
   }
 
+  void _removeActiveTimer(int offset) {
+    final notify = FileGateway.taskTimerChanged;
+    if (notify == null) return;
+    final source = _text.text;
+    final todo = documentTask(
+      source,
+      offset,
+      '',
+      fallback: _session.note.modified,
+    );
+    if (todo.timerStartedAt == null) return;
+    final line = '\n'.allMatches(source.substring(0, offset)).length + 1;
+    notify(
+      KnowledgeTask(
+        _session.note,
+        offset,
+        line,
+        todo.text,
+        markdownRevision(source),
+        documentTodo: todo,
+      ),
+      null,
+    );
+  }
+
   Future<KnowledgeTask?> _applyTask(KnowledgeTask task) async {
     if (task.note.id != _session.note.id) {
       throw const FormatException('The task changed. Reload the list first.');
@@ -2343,6 +2368,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                               onCopyTask: _copyPreviewTask,
                               onToggle: (offset, checked) {
                                 if (_busy || _leaving) return;
+                                if (checked) _removeActiveTimer(offset);
                                 final linkId = documentTaskLinkId(
                                   _text.text,
                                   offset,

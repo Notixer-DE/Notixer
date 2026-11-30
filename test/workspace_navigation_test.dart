@@ -7,6 +7,7 @@ import 'package:noter/data/document_task.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
+import 'package:noter/data/quick_todos.dart';
 import 'package:noter/ui/document_workspace.dart';
 import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/journal_calendar.dart';
@@ -141,6 +142,55 @@ void main() {
     expect(source, findsOneWidget);
     await _disposeWorkspace(tester, repository);
   });
+
+  testWidgets(
+    'a restored countdown can be opened and paused from a document header',
+    (tester) async {
+      final store = KnowledgeStore(repository);
+      final fixture = (await tester.runAsync(() async {
+        final todo = await store.addQuickTodo('Read the next page');
+        await store.changeQuickTodoTimer(
+          todo.id,
+          timer: TodoTimerAction.start,
+          countdown: const Duration(minutes: 20),
+        );
+        final note = await store.capture('Study notes', 'Study the next page.');
+        return (todo, note);
+      }))!;
+      final (todo, note) = fixture;
+      await launch(tester, const Size(390, 844));
+      final workspace = tester.state<DocumentWorkspaceState>(
+        find.byType(DocumentWorkspace),
+      );
+      await tester.runAsync(() => workspace.openNotebook(note));
+      final header = find.byKey(const ValueKey('active-focus-timer'));
+      await settleFileIo(
+        tester,
+        () =>
+            find.byType(MarkdownEditorPage).evaluate().isNotEmpty &&
+            header.evaluate().isNotEmpty,
+      );
+      final active = find.descendant(
+        of: header,
+        matching: find.byType(ActionChip),
+      );
+      expect(tester.widget<ActionChip>(active).tooltip, contains('Remaining'));
+      await tester.tap(active);
+      await tester.pumpAndSettle();
+      expect(find.text('Focus timer'), findsOneWidget);
+      expect(find.text('Read the next page'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Active timer options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pause timer'));
+      await settleFileIo(tester, () => header.evaluate().isEmpty);
+      final paused = (await tester.runAsync(store.quickTodos.read))![todo.id]!;
+      expect(paused.timerStartedAt, isNull);
+      expect(paused.timerPaused, isTrue);
+      await _disposeWorkspace(tester, repository);
+    },
+  );
 
   testWidgets('Today opens the timer and keeps it running in Tasks', (
     tester,

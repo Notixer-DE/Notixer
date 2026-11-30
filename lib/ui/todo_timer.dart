@@ -45,6 +45,7 @@ class TodoTimer extends StatefulWidget {
     required this.todo,
     required this.onChanged,
     this.directStart = false,
+    this.headerIndicator = false,
     this.onTimerClosed,
     this.onComplete,
   });
@@ -52,6 +53,7 @@ class TodoTimer extends StatefulWidget {
   final QuickTodo todo;
   final ChangeTodoTimer? onChanged;
   final bool directStart;
+  final bool headerIndicator;
   final VoidCallback? onTimerClosed;
   final Future<bool> Function()? onComplete;
 
@@ -163,6 +165,39 @@ class _TodoTimerState extends State<TodoTimer> {
     final todo = widget.todo;
     final running = todo.timerStartedAt != null;
     final duration = todo.workTimeAt(DateTime.now());
+    if (widget.headerIndicator) {
+      final countdown = todo.countdownRemainingAt(DateTime.now());
+      final time = _elapsedLabel(
+        countdown == null
+            ? duration
+            : Duration(seconds: (countdown.inMilliseconds + 999) ~/ 1000),
+      );
+      return Row(
+        key: const ValueKey('active-focus-timer'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ActionChip(
+            avatar: const Icon(Icons.timelapse, size: 18),
+            label: Text(time),
+            tooltip:
+                '${todo.text} · ${countdown == null ? 'Elapsed' : 'Remaining'} · Open focus timer',
+            onPressed: widget.onChanged == null ? null : _focus,
+          ),
+          PopupMenuButton<_TimerMenu>(
+            tooltip: 'Active timer options',
+            enabled: widget.onChanged != null,
+            onSelected: _select,
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: _TimerMenu.pause,
+                child: Text('Pause timer'),
+              ),
+              PopupMenuItem(value: _TimerMenu.stop, child: Text('Stop timer')),
+            ],
+          ),
+        ],
+      );
+    }
     final quick = widget.directStart && !todo.done;
     final menu = PopupMenuButton<_TimerMenu>(
       tooltip: quick ? 'Time options' : 'Task timer',
