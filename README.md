@@ -180,3 +180,5 @@ Sync reuses local winners instead of downloading unchanged payloads, transfers u
 Copyright (c) 2026 Notixer-DE.
 
 Notixer is licensed under the [GNU General Public License, version 3 only (GPL-3.0-only)](LICENSE). Third-party components retain their respective licenses. Versions previously released under the MIT License remain available under their original license.
+
+Open **Settings → Open-source licenses** to read the project and dependency notices offline. Release notes link to the exact source commit, including the build scripts used for that release.

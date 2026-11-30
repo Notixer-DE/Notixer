@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'package:dart_pdf_editor_assets/dart_pdf_editor_assets.dart';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -15,6 +17,15 @@ import 'ui/noter_theme.dart';
 void main() {
   NoterBinding();
   registerBundledEditorAssets();
+  LicenseRegistry.addLicense(() async* {
+    final copyright = await rootBundle.loadString('COPYRIGHT');
+    final gpl = await rootBundle.loadString('LICENSE');
+    yield LicenseEntryWithLineBreaks(['Notixer'], '$copyright\n$gpl');
+    final roboto = await rootBundle.loadString(
+      'assets/fonts/roboto/Roboto_LICENSE.txt',
+    );
+    yield LicenseEntryWithLineBreaks(['Roboto'], roboto);
+  });
   FileGateway.initialize();
   runApp(const NoterApp());
 }

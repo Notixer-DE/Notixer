@@ -581,6 +581,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   Icons.dashboard_customize_outlined,
                   () => _openArea(WorkspaceArea.templates),
                 ),
+                entry('Open-source licenses', Icons.info_outline, () {
+                  showLicensePage(context: context, applicationName: 'Notixer');
+                }),
                 const Divider(),
                 SwitchListTile(
                   title: const Text('Show folders in Files'),

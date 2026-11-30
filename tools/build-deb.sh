@@ -37,6 +37,8 @@ cp -a "$bundle/notixer" "$bundle/data" "$bundle/lib" "$stage/opt/notixer/"
 ln -s /opt/notixer/notixer "$stage/usr/bin/notixer"
 install -m 0644 packaging/notixer.desktop "$stage/usr/share/applications/de.noter.noter.desktop"
 install -m 0644 packaging/notixer.svg "$stage/usr/share/icons/hicolor/scalable/apps/notixer.svg"
+install -D -m 0644 LICENSE "$stage/usr/share/doc/notixer/LICENSE"
+install -m 0644 COPYRIGHT "$stage/usr/share/doc/notixer/copyright"
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: notixer
 Version: ${app_version}
