@@ -573,6 +573,19 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
       paddingBuilders: const {},
       listItemCrossAxisAlignment: MarkdownListItemCrossAxisAlignment.baseline,
     );
+    final node = widget.node;
+    final rootHeading =
+        widget.headingKeys.length == 1 &&
+        node is md.Element &&
+        node.tag.length == 2 &&
+        node.tag.startsWith('h');
+    if (rootHeading || widget.headingKeys.isEmpty) {
+      final children = makeBuilder(const {}).build([node]);
+      _children = rootHeading
+          ? [_anchoredHeading(widget.headingKeys.single, children.single)]
+          : children;
+      return;
+    }
     final builder = makeBuilder({
       for (var level = 1; level <= 6; level++)
         'h$level': _HeadingBuilder(
@@ -580,7 +593,7 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
           (element) => makeBuilder(const {}).build([element]).single,
         ),
     });
-    _children = builder.build([widget.node]);
+    _children = builder.build([node]);
   }
 
   @override
@@ -656,12 +669,14 @@ class _HeadingBuilder extends MarkdownElementBuilder {
     md.Element element,
     TextStyle? preferredStyle,
     TextStyle? parentStyle,
-  ) => Padding(
-    key: keyFor(),
-    padding: const EdgeInsets.only(top: 12, bottom: 8),
-    child: buildHeading(element),
-  );
+  ) => _anchoredHeading(keyFor(), buildHeading(element));
 }
+
+Widget _anchoredHeading(GlobalKey key, Widget child) => Padding(
+  key: key,
+  padding: const EdgeInsets.only(top: 12, bottom: 8),
+  child: child,
+);
 
 // Advertise a text baseline without moving or shrinking the 44px hit target.
 class _CheckboxBaseline extends SingleChildRenderObjectWidget {
