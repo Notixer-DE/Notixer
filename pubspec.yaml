@@ -78,6 +78,8 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
+    - LICENSE
+    - COPYRIGHT
     - assets/fonts/roboto/Roboto_LICENSE.txt
   fonts:
     - family: Roboto

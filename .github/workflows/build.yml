@@ -104,18 +104,24 @@ jobs:
           APP_VERSION: ${{ needs.metadata.outputs.version }}
           BUILD_NUMBER: ${{ needs.metadata.outputs.build_number }}
         run: flutter build apk --release --no-pub --build-name "$APP_VERSION" --build-number "$BUILD_NUMBER"
-      - name: Verify signature and app name and prepare download
+      - name: Verify signature, app name and licenses and prepare download
         env:
           APP_VERSION: ${{ needs.metadata.outputs.version }}
           BUILD_NUMBER: ${{ needs.metadata.outputs.build_number }}
         run: |
+          set -euo pipefail
           build_tools="$(bash tools/find-android-build-tools.sh apksigner aapt)"
-          "$build_tools/apksigner" verify --verbose --print-certs build/app/outputs/flutter-apk/app-release.apk
-          badging="$("$build_tools/aapt" dump badging build/app/outputs/flutter-apk/app-release.apk)"
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$build_tools/apksigner" verify --verbose --print-certs "$apk"
+          badging="$("$build_tools/aapt" dump badging "$apk")"
           grep -Fqx "application-label:'Notixer'" <<< "$badging"
           grep -Fq "package: name='de.noter.noter' versionCode='$BUILD_NUMBER'" <<< "$badging"
+          for notice in LICENSE COPYRIGHT assets/fonts/roboto/Roboto_LICENSE.txt; do
+            unzip -p "$apk" "assets/flutter_assets/$notice" | cmp "$notice" -
+          done
+          unzip -p "$apk" assets/flutter_assets/NOTICES.Z | gzip -t
           mkdir -p release-assets
-          cp build/app/outputs/flutter-apk/app-release.apk "release-assets/notixer_${APP_VERSION}_build-${BUILD_NUMBER}.apk"
+          cp "$apk" "release-assets/notixer_${APP_VERSION}_build-${BUILD_NUMBER}.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-package
@@ -156,7 +162,24 @@ jobs:
           $executable = Get-Item -LiteralPath "$bundle/notixer.exe" -ErrorAction Stop
           if ($executable.VersionInfo.ProductName -ne 'noter') { throw 'Windows storage identity changed' }
           if ($executable.VersionInfo.OriginalFilename -ne 'notixer.exe') { throw 'Unexpected Windows executable name in version info' }
-          Compress-Archive -Path "$bundle/*" -DestinationPath "release-assets/notixer_${env:APP_VERSION}_build-${env:BUILD_NUMBER}_windows-x64.zip"
+          Copy-Item -LiteralPath LICENSE,COPYRIGHT -Destination $bundle
+          $zip = "release-assets/notixer_${env:APP_VERSION}_build-${env:BUILD_NUMBER}_windows-x64.zip"
+          Compress-Archive -Path "$bundle/*" -DestinationPath $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP/notixer-package"
+          $unpacked = "$env:RUNNER_TEMP/notixer-package"
+          foreach ($notice in @('LICENSE', 'COPYRIGHT', 'assets/fonts/roboto/Roboto_LICENSE.txt')) {
+            $expected = (Get-FileHash -LiteralPath $notice).Hash
+            $actual = (Get-FileHash -LiteralPath "$unpacked/data/flutter_assets/$notice").Hash
+            if ($expected -ne $actual) { throw "Incorrect bundled notice: $notice" }
+          }
+          foreach ($notice in @('LICENSE', 'COPYRIGHT')) {
+            if ((Get-FileHash -LiteralPath $notice).Hash -ne (Get-FileHash -LiteralPath "$unpacked/$notice").Hash) {
+              throw "Incorrect notice in ZIP root: $notice"
+            }
+          }
+          if ((Get-Item -LiteralPath "$unpacked/data/flutter_assets/NOTICES.Z").Length -eq 0) {
+            throw 'Flutter dependency notice bundle is empty'
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-package
@@ -183,6 +206,19 @@ jobs:
           NOTER_DEB_VERSION: ${{ needs.metadata.outputs.deb_version }}
           NOTER_BUILD_NUMBER: ${{ needs.metadata.outputs.build_number }}
         run: bash tools/build-deb.sh
+      - name: Verify Debian package licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          unpacked="$(mktemp -d)"
+          trap 'rm -rf "$unpacked"' EXIT
+          dpkg-deb -x dist/*.deb "$unpacked"
+          cmp LICENSE "$unpacked/usr/share/doc/notixer/LICENSE"
+          cmp COPYRIGHT "$unpacked/usr/share/doc/notixer/copyright"
+          for notice in LICENSE COPYRIGHT assets/fonts/roboto/Roboto_LICENSE.txt; do
+            cmp "$notice" "$unpacked/opt/notixer/data/flutter_assets/$notice"
+          done
+          gzip -t "$unpacked/opt/notixer/data/flutter_assets/NOTICES.Z"
       - uses: actions/upload-artifact@v4
         with:
           name: debian-package
@@ -228,6 +264,8 @@ jobs:
           notes="$RUNNER_TEMP/release-notes.md"
           cat > "$notes" <<NOTES
           Automatic build from main: $SOURCE_SHA
+
+          License: GPL-3.0-only. [Corresponding source and build scripts](https://github.com/$GH_REPO/archive/$SOURCE_SHA.tar.gz).
 
           - Android: installable release APK signed with the existing preview key, version code $BUILD_NUMBER.
           - Debian: package for Debian 13, amd64.
