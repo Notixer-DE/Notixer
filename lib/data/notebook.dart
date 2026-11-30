@@ -56,6 +56,8 @@ class Notebook {
     this.tags = const [],
     this.learning = const LearningProgress.empty(),
     this.linkPath,
+    this.conflictSourceId,
+    this.fileConflictResolved = false,
   });
   final String id, title, paper;
   final int lineColor;
@@ -63,7 +65,10 @@ class Notebook {
   final String? folderId, folderName;
   final List<String> tags;
   final LearningProgress learning;
-  final String? linkPath;
+  final String? linkPath, conflictSourceId;
+  final bool fileConflictResolved;
+  bool get isUnresolvedFileConflict =>
+      id.startsWith('conflict_') && !fileConflictResolved;
   bool get isMarkdown => paper == 'markdown';
   bool get isTodoList =>
       isMarkdown &&
@@ -89,6 +94,7 @@ class Notebook {
     List<String>? tags,
     LearningProgress? learning,
     bool clearFolder = false,
+    bool? fileConflictResolved,
   }) => Notebook(
     id: id,
     title: title ?? this.title,
@@ -101,6 +107,8 @@ class Notebook {
     tags: List.unmodifiable(tags ?? this.tags),
     learning: learning ?? this.learning,
     linkPath: linkPath,
+    conflictSourceId: conflictSourceId,
+    fileConflictResolved: fileConflictResolved ?? this.fileConflictResolved,
   );
   Map<String, Object?> toJson() => {
     'version': isMedia
@@ -111,6 +119,8 @@ class Notebook {
         ? 2
         : 3,
     if (linkPath != null) 'linkPath': linkPath,
+    if (conflictSourceId != null) 'conflictSourceId': conflictSourceId,
+    if (fileConflictResolved) 'fileConflictResolved': true,
     if (!learning.isEmpty) 'learning': learning.toJson(),
     'folderId': folderId,
     'folderName': folderName,
@@ -159,6 +169,11 @@ class Notebook {
             (json['lineColor'] is! int ||
                 json['lineColor'] < 0 ||
                 json['lineColor'] > 0xFFFFFF)) ||
+        (json['conflictSourceId'] != null &&
+            (json['conflictSourceId'] is! String ||
+                !_notebookId.hasMatch(json['conflictSourceId'] as String))) ||
+        (json['fileConflictResolved'] != null &&
+            json['fileConflictResolved'] is! bool) ||
         json['id'] is! String ||
         !_notebookId.hasMatch(json['id'] as String) ||
         json['created'] is! String ||
@@ -197,6 +212,8 @@ class Notebook {
         (json['tags'] as List? ?? const []).cast<String>(),
       ),
       linkPath: json['linkPath'],
+      conflictSourceId: json['conflictSourceId'],
+      fileConflictResolved: json['fileConflictResolved'] == true,
       learning: learning,
     );
   }
@@ -733,6 +750,23 @@ class LocalNotebookRepository
     _failedInkJournals.remove(id);
   });
 
+  /// Keep an independent copy or replace the original while preserving its ID
+  /// and links. The original can be recovered from Version history.
+  Future<Notebook> resolveFileConflict(String id, {String? replaceId}) =>
+      _serialize(() async {
+        final source = _file(id).path;
+        final target = replaceId == null ? null : _file(replaceId).path;
+        final resolved = await _resolveFileConflict(source, target, _clock());
+        _loadedInk.remove(resolved.id);
+        _failedInkJournals.remove(resolved.id);
+        if (replaceId != null) {
+          await _forgetSearchIndex(id);
+          _loadedInk.remove(id);
+          _failedInkJournals.remove(id);
+        }
+        return resolved;
+      });
+
   Future<void> _forgetSearchIndex(String id) async {
     try {
       await File(
@@ -770,11 +804,15 @@ class LocalNotebookRepository
   });
 
   /// Always create a new identity: an old synchronized deletion stays deleted.
-  /// The source remains available until explicitly purged or history retention.
-  Future<Notebook> restore(RecoveryEntry entry) async {
-    final archive = await _serialize(() async {
-      final file = _recoveryFile(entry.note.id, entry.revision);
-      return file.readAsBytes();
+  /// A finished trash restore can remove the source without purging history.
+  Future<Notebook> restore(
+    RecoveryEntry entry, {
+    bool removeFromTrash = false,
+  }) async {
+    final file = _recoveryFile(entry.note.id, entry.revision);
+    final (archive, recorded) = await _serialize(() async {
+      final stat = await file.stat();
+      return (await file.readAsBytes(), stat);
     });
     final (note, pdf, ink) = await decodeInkValidated(archive);
     if (note.id != entry.note.id) {
@@ -806,7 +844,36 @@ class LocalNotebookRepository
               ),
             ),
     );
-    return ink == null ? save(restored, pdf) : saveWithInk(restored, pdf, ink);
+    if (!removeFromTrash || entry.revision != null) {
+      return ink == null
+          ? save(restored, pdf)
+          : saveWithInk(restored, pdf, ink);
+    }
+    return _serialize(() async {
+      final current = await file.stat();
+      if (current.type != FileSystemEntityType.file ||
+          current.modified != recorded.modified ||
+          current.size != recorded.size) {
+        throw const FormatException(
+          'This trash entry changed. Reload Trash before restoring it.',
+        );
+      }
+      final destination = _file(restored.id);
+      await _saveNotebook(
+        destination.path,
+        restored,
+        TransferableTypedData.fromList([pdf]),
+        ink: ink,
+      );
+      try {
+        await file.delete();
+      } catch (_) {
+        await destination.delete();
+        rethrow;
+      }
+      if (ink != null) _cacheInk(restored.id, (ink, '', ink.sequence));
+      return restored;
+    });
   }
 
   /// Purging a trash item also removes its local history, never server revisions.
@@ -883,6 +950,52 @@ class LocalNotebookRepository
 
 // These top-level isolate entry helpers capture only explicit data, never a
 // repository, controller, widget tree or platform channel.
+Future<Notebook> _resolveFileConflict(
+  String source,
+  String? target,
+  DateTime now,
+) => Isolate.run(() {
+  final conflict = _readNotebookMetadata(File(source)).note;
+  if (!conflict.isUnresolvedFileConflict ||
+      conflict.id != p.basenameWithoutExtension(source)) {
+    throw const FormatException('This file conflict is already resolved.');
+  }
+  final original = target == null
+      ? null
+      : _readNotebookMetadata(File(target)).note;
+  if (original != null &&
+      (original.id != p.basenameWithoutExtension(target!) ||
+          original.id == conflict.id ||
+          original.isUnresolvedFileConflict ||
+          original.extension != conflict.extension ||
+          original.isTodoList != conflict.isTodoList ||
+          (conflict.conflictSourceId != null &&
+              original.id != conflict.conflictSourceId))) {
+    throw const FormatException(
+      'The selected note cannot resolve this conflict.',
+    );
+  }
+  _checkpointInkJournal(source);
+  final (saved, bytes, ink) = LocalNotebookRepository.decodeWithInk(
+    File(source).readAsBytesSync(),
+  );
+  validateNotebookContent(saved, bytes);
+  final destination = target ?? source;
+  if (target != null) _checkpointInkJournal(target);
+  final resolved = original == null
+      ? saved.copy(modified: now, fileConflictResolved: true)
+      : original.copy(
+          modified: now,
+          lineColor: saved.lineColor,
+          learning: original.learning.merge(saved.learning),
+        );
+  _checkpoint(destination, now, force: target != null);
+  _writeNotebook(destination, resolved, bytes, ink: ink, preserveInk: false);
+  _pruneHistory(destination);
+  if (target != null) _moveToTrash(source);
+  return resolved;
+}, debugName: 'noter:resolve-file-conflict');
+
 Future<void> _trashNotebook(String path) =>
     Isolate.run(() => _moveToTrash(path), debugName: 'noter:trash');
 

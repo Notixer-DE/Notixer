@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../data/keyboard_shortcuts.dart';
 import 'busy_progress.dart';
+import 'action_error.dart';
 
 class KeyboardSettingsPage extends StatefulWidget {
   const KeyboardSettingsPage({super.key, required this.shortcuts});
@@ -35,7 +36,12 @@ class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
     try {
       await action();
     } catch (error) {
-      if (mounted) setState(() => _error = 'Could not save shortcuts: $error');
+      if (mounted) {
+        setState(
+          () =>
+              _error = 'Could not save shortcuts. ${actionErrorMessage(error)}',
+        );
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -119,6 +125,31 @@ class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
     }
   }
 
+  Future<void> _restoreDefaults() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Restore default shortcuts?'),
+        content: const Text('This removes all custom keyboard shortcuts.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Restore defaults'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await _save(widget.shortcuts.reset);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Keyboard shortcuts')),
@@ -152,9 +183,7 @@ class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton(
-                    onPressed: _saving
-                        ? null
-                        : () => _save(widget.shortcuts.reset),
+                    onPressed: _saving ? null : _restoreDefaults,
                     child: const Text('Restore defaults'),
                   ),
                 ),

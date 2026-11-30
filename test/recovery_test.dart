@@ -49,6 +49,99 @@ void main() {
   );
 
   test(
+    'restoring from Trash consumes the entry once and keeps its history',
+    () async {
+      final original = await createPaper('blank');
+      final latest = await createPaper('grid', pages: 2);
+      final note = await repository.create('Draft', original);
+      await repository.save(note, latest);
+      await repository.delete(note.id);
+      final entry = (await repository.recovery()).single;
+      final restored = await repository.restore(entry, removeFromTrash: true);
+      expect(await repository.recovery(), isEmpty);
+      expect(await repository.load(restored.id), latest);
+      final history = await repository.recovery(id: note.id);
+      expect(await repository.recoveryPdf(history.single), original);
+      await expectLater(
+        repository.restore(entry, removeFromTrash: true),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect((await repository.list()).single.id, restored.id);
+    },
+  );
+
+  test(
+    'conflict replacement keeps links and archives the previous original',
+    () async {
+      final oldBytes = await createPaper('blank');
+      final newBytes = await createPaper('grid', pages: 2);
+      final original = await repository.save(
+        Notebook(
+          id: 'original',
+          title: 'Original',
+          created: now,
+          modified: now,
+          linkPath: 'notes/original.pdf',
+        ),
+        oldBytes,
+      );
+      final unrelated = await repository.create('Unrelated', oldBytes);
+      final copy = await repository.save(
+        Notebook(
+          id: 'conflict_example',
+          title: 'Conflicting version',
+          created: now,
+          modified: now,
+          conflictSourceId: original.id,
+        ),
+        newBytes,
+      );
+      expect(copy.isUnresolvedFileConflict, isTrue);
+      await expectLater(
+        repository.resolveFileConflict(copy.id, replaceId: unrelated.id),
+        throwsFormatException,
+      );
+      expect(await repository.load(unrelated.id), oldBytes);
+      final resolved = await repository.resolveFileConflict(
+        copy.id,
+        replaceId: original.id,
+      );
+      expect(resolved.id, original.id);
+      expect(resolved.title, original.title);
+      expect(resolved.documentPath, original.documentPath);
+      expect(await repository.load(resolved.id), newBytes);
+      final history = await repository.recovery(id: original.id);
+      expect(await repository.recoveryPdf(history.single), oldBytes);
+      final trash = await repository.recovery();
+      expect(trash.single.note.id, copy.id);
+      expect(await repository.recoveryPdf(trash.single), newBytes);
+    },
+  );
+
+  test(
+    'keeping both versions resolves a legacy conflict across reloads',
+    () async {
+      final bytes = await createPaper('blank');
+      final copy = await repository.save(
+        Notebook(
+          id: 'conflict_legacy',
+          title: 'Older conflict copy',
+          created: now,
+          modified: now,
+        ),
+        bytes,
+      );
+      expect(copy.isUnresolvedFileConflict, isTrue);
+      final resolved = await repository.resolveFileConflict(copy.id);
+      expect(resolved.id, copy.id);
+      final reopened = LocalNotebookRepository(directory);
+      expect((await reopened.list()).single.isUnresolvedFileConflict, isFalse);
+      expect(await reopened.load(copy.id), bytes);
+      expect(await reopened.recovery(), isEmpty);
+    },
+  );
+
+  test(
     'history checkpoints the previous complete archive every five minutes',
     () async {
       final first = await createPaper('blank');
