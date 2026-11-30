@@ -49,6 +49,7 @@ class EditorPane extends StatefulWidget {
     this.initialPage,
     this.initialQuery = '',
     this.onSaveAll,
+    this.onManagePages,
     this.useDefaultSaveShortcut = true,
     this.initialTapeId,
     this.onReviewRated,
@@ -64,7 +65,7 @@ class EditorPane extends StatefulWidget {
   final int? initialPage;
   final String initialQuery;
   final String? initialTapeId;
-  final VoidCallback? onModeChanged;
+  final VoidCallback? onModeChanged, onManagePages;
   final VoidCallback onActivate;
   final Future<void> Function()? onReviewRated;
   final String? reviewProgress;
@@ -591,6 +592,36 @@ class EditorPaneState extends State<EditorPane> {
     }
   }
 
+  void togglePageThumbnails() {
+    final compact =
+        NoterTheme.mobileLayout(MediaQuery.sizeOf(context).width) ||
+        widget.split;
+    _togglePages(_showPages ?? !compact, compact);
+  }
+
+  Future<void> _fitPage() async {
+    final page = viewer.currentPage;
+    final bounds = viewer.globalRectOf(
+      page,
+      editing.document.page(page).cropBox,
+    );
+    final viewport = _pdfKey.currentContext?.findRenderObject();
+    if (bounds == null ||
+        bounds.isEmpty ||
+        viewport is! RenderBox ||
+        !viewport.hasSize) {
+      return;
+    }
+    final factor = math.min(
+      viewport.size.width / bounds.width,
+      viewport.size.height / bounds.height,
+    );
+    if (!factor.isFinite || factor <= 0) return;
+    viewer.setZoom((viewer.zoom * factor).clamp(.001, 20));
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) await viewer.jumpToPage(page);
+  }
+
   Widget _navigationBar(bool pagesVisible, bool compact) => ListenableBuilder(
     listenable: Listenable.merge([
       viewer,
@@ -608,8 +639,13 @@ class EditorPaneState extends State<EditorPane> {
                 children: [
                   IconButton(
                     tooltip: 'Page overview',
-                    onPressed: () => _togglePages(pagesVisible, compact),
-                    isSelected: !compact && pagesVisible,
+                    onPressed:
+                        widget.onManagePages ??
+                        () => _togglePages(pagesVisible, compact),
+                    isSelected:
+                        widget.onManagePages == null &&
+                        !compact &&
+                        pagesVisible,
                     icon: const Icon(Icons.view_module_outlined),
                     selectedIcon: const Icon(Icons.view_module),
                   ),
@@ -667,11 +703,34 @@ class EditorPaneState extends State<EditorPane> {
                         : null,
                     icon: const Icon(Icons.chevron_right),
                   ),
-                  TextButton(
-                    onPressed: () => viewer.setZoom(
-                      viewer.zoom >= 2 ? 1 : viewer.zoom + .25,
+                  IconButton(
+                    tooltip:
+                        widget.shortcuts?.tooltip(
+                          'Zoom out',
+                          AppShortcut.zoomOut,
+                        ) ??
+                        'Zoom out',
+                    icon: const Icon(Icons.remove),
+                    onPressed: () =>
+                        viewer.setZoom((viewer.zoom / 1.2).clamp(.001, 20)),
+                  ),
+                  Tooltip(
+                    message: 'Fit page',
+                    child: TextButton(
+                      onPressed: _fitPage,
+                      child: Text('${(viewer.zoom * 100).round()} %'),
                     ),
-                    child: Text('${(viewer.zoom * 100).round()} %'),
+                  ),
+                  IconButton(
+                    tooltip:
+                        widget.shortcuts?.tooltip(
+                          'Zoom in',
+                          AppShortcut.zoomIn,
+                        ) ??
+                        'Zoom in',
+                    icon: const Icon(Icons.add),
+                    onPressed: () =>
+                        viewer.setZoom((viewer.zoom * 1.2).clamp(.001, 20)),
                   ),
                 ],
               ),

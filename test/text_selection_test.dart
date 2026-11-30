@@ -12,6 +12,7 @@ import 'package:noter/ui/markdown_editor.dart';
 import 'package:noter/ui/editor.dart';
 import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/noter_theme.dart';
+import 'package:noter/ui/page_manager.dart';
 import 'package:noter/ui/text_selection_toolbar.dart';
 import 'package:noter/ui/editor_toolbar.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -56,7 +57,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Select text'));
+    final menu = find.byTooltip('Selection tools');
+    if (menu.evaluate().isNotEmpty) {
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining(RegExp(r'^Select text')));
+    } else {
+      await tester.tap(find.byTooltip('Select text'));
+    }
     await tester.pumpAndSettle();
     return tester.state<EditorPaneState>(find.byType(EditorPane));
   }
@@ -122,9 +130,15 @@ void main() {
         expect(pane.viewer.selectedText, contains('Alpha Beta Gamma'));
         expect(pane.viewer.selectionRectsOn(0).length, greaterThanOrEqualTo(2));
         final before = tester.getRect(find.byType(PdfEditorView));
-        await tester.ensureVisible(find.byTooltip('$label · $name'));
+        final swatch = find.byTooltip('Markup color · $name');
+        final action = find.byTooltip(label);
+        await tester.ensureVisible(swatch);
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('$label · $name'));
+        await tester.tap(swatch);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(action);
+        await tester.pumpAndSettle();
+        await tester.tap(action);
         await tester.pumpAndSettle();
         final annotation = editing.document.page(0).annotations.single;
         expect(annotation.subtype, subtype);
@@ -214,7 +228,7 @@ void main() {
         expect(pane.viewer.selectedText, contains('Beta'));
         expect(pane.viewer.selectedText, isNot(contains('Gamma')));
       }
-      await tester.tap(find.byTooltip('Highlight · Yellow'));
+      await tester.tap(find.byTooltip('Highlight'));
       await tester.pumpAndSettle();
       expect(
         pane.editing.document.page(0).annotations.single.subtype,
@@ -316,14 +330,24 @@ void main() {
       await tester.pumpAndSettle();
       final toolbar = find.byType(NoterTextSelectionToolbar);
       await tester.scrollUntilVisible(
-        find.byTooltip('Strikethrough · Turquoise'),
+        find.byTooltip('Markup color · Turquoise'),
         150,
         scrollable: find.descendant(
           of: toolbar,
           matching: find.byType(Scrollable),
         ),
       );
-      await tester.tap(find.byTooltip('Strikethrough · Turquoise'));
+      await tester.tap(find.byTooltip('Markup color · Turquoise'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byTooltip('Strikethrough'),
+        -120,
+        scrollable: find.descendant(
+          of: toolbar,
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(find.byTooltip('Strikethrough'));
       await tester.pumpAndSettle();
       expect(
         pane.editing.document.page(0).annotations.single.subtype,
@@ -359,6 +383,9 @@ void main() {
       final scale = pane.viewer.zoom;
       await tester.tap(find.byTooltip('Page overview'));
       await tester.pumpAndSettle();
+      expect(find.byType(PageManager), findsOneWidget);
+      await tester.tap(find.byTooltip('Toggle page thumbnails'));
+      await tester.pumpAndSettle();
       expect(sidebar, findsNothing);
       expect(pane.viewer.zoom, closeTo(scale, .01));
       await tester.tap(find.byTooltip('Tool settings'));
@@ -375,6 +402,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Page overview'));
       await tester.pumpAndSettle();
+      expect(find.byType(PageManager), findsOneWidget);
+      await tester.tap(find.byTooltip('Toggle page thumbnails'));
+      await tester.pumpAndSettle();
       expect(sidebar, findsOneWidget);
       await tester.tap(find.byTooltip('Hide toolbars'));
       await tester.pumpAndSettle();
@@ -385,6 +415,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(EditorToolbar), findsOneWidget);
       expect(pane.viewer.zoom, closeTo(scale, .01));
+      await tester.tap(find.byTooltip('Zoom in'));
+      await tester.pumpAndSettle();
+      expect(pane.viewer.zoom, greaterThan(scale));
+      await tester.tap(find.byTooltip('Zoom out'));
+      await tester.pumpAndSettle();
+      expect(pane.viewer.zoom, closeTo(scale, .01));
+      await tester.tap(find.byTooltip('Fit page'));
+      await tester.pumpAndSettle();
+      final fitted = pane.viewer.globalRectOf(
+        0,
+        pane.editing.document.page(0).cropBox,
+      )!;
+      final viewport = tester.getSize(find.byType(PdfEditorView));
+      expect(fitted.width, lessThanOrEqualTo(viewport.width + 1));
+      expect(fitted.height, lessThanOrEqualTo(viewport.height + 1));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
@@ -394,7 +439,7 @@ void main() {
 
   for (final size in [const Size(390, 844), const Size(1100, 900)]) {
     testWidgets(
-      'Android uses a page sheet or sidebar based on available width $size',
+      'Android uses the shared page manager and adaptive thumbnails $size',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
@@ -402,11 +447,18 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         await open(tester);
         final sidebar = find.byKey(const ValueKey('editor-page-sidebar'));
+        final manager = find.byType(PageManager);
         final overview = find.byTooltip('Page overview');
+        final toggle = find.byTooltip('Toggle page thumbnails');
+        expect(sidebar, size.width < 600 ? findsNothing : findsOneWidget);
+        await tester.tap(overview);
+        await tester.pumpAndSettle();
+        expect(manager, findsOneWidget);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(manager, findsNothing);
         if (size.width < 600) {
           expect(sidebar, findsNothing);
-          await tester.tap(overview);
-          await tester.pumpAndSettle();
           final sheet = find.byKey(const ValueKey('editor-page-sheet'));
           expect(sheet, findsOneWidget);
           await tester.tap(
@@ -415,11 +467,10 @@ void main() {
           await tester.pumpAndSettle();
           expect(sheet, findsNothing);
         } else {
-          expect(sidebar, findsOneWidget);
-          await tester.tap(overview);
-          await tester.pumpAndSettle();
           expect(sidebar, findsNothing);
           await tester.tap(overview);
+          await tester.pumpAndSettle();
+          await tester.tap(toggle);
           await tester.pumpAndSettle();
           expect(sidebar, findsOneWidget);
         }
