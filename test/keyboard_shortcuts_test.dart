@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/keyboard_shortcuts.dart';
 import 'package:noter/data/markdown_library.dart';
 import 'package:noter/data/notebook.dart';
+import 'package:noter/data/markdown_document.dart';
+import 'package:noter/data/todo_list.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/ui/document_workspace.dart';
 import 'package:noter/ui/workspace_navigation.dart';
@@ -18,6 +20,7 @@ import 'package:noter/ui/knowledge_page.dart';
 import 'package:noter/ui/library.dart';
 import 'package:noter/ui/quick_switcher.dart';
 import 'package:noter/ui/markdown_editor.dart';
+import 'package:noter/ui/todo_list_page.dart';
 
 import 'widget_test.dart' show settleFileIo;
 
@@ -88,6 +91,32 @@ void main() {
     },
   );
 
+  test(
+    'removing and resetting one shortcut preserves other assignments',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'noter-shortcut-reset-',
+      );
+      addTearDown(() => root.delete(recursive: true));
+      final file = File('${root.path}/shortcuts.json');
+      final shortcuts = KeyboardShortcuts(file);
+      addTearDown(shortcuts.dispose);
+      const custom = SingleActivator(LogicalKeyboardKey.f6);
+      await shortcuts.assign(AppShortcut.pdfHighlighter, custom);
+      await shortcuts.unassign(AppShortcut.quickSwitcher);
+      final reopened = KeyboardShortcuts(file);
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened[AppShortcut.quickSwitcher], isNull);
+      await reopened.resetAction(AppShortcut.quickSwitcher);
+      expect(
+        reopened[AppShortcut.quickSwitcher]?.keys,
+        AppShortcut.quickSwitcher.defaultBinding.keys,
+      );
+      expect(reopened[AppShortcut.pdfHighlighter]?.keys, custom.keys);
+    },
+  );
+
   testWidgets(
     'PDF tools and page navigation honor reassigned shortcuts',
     (tester) async {
@@ -124,7 +153,9 @@ void main() {
 
       Future<void> assign(String label, LogicalKeyboardKey key) async {
         final item = find.widgetWithText(ListTile, label);
-        await tester.scrollUntilVisible(item, 250);
+        final filter = find.widgetWithText(TextField, 'Find a shortcut');
+        await tester.enterText(filter, label);
+        await tester.pump();
         await tester.ensureVisible(item);
         await tester.pumpAndSettle();
         await tester.tap(item);
@@ -270,6 +301,103 @@ void main() {
   );
 
   testWidgets(
+    'default shortcuts support Cmd on macOS and repeated zoom',
+    (tester) async {
+      final shortcuts = KeyboardShortcuts(File('.unused-shortcut-settings'));
+      addTearDown(shortcuts.dispose);
+      final actions = <AppShortcut>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Focus(
+            autofocus: true,
+            onKeyEvent: (_, event) {
+              final action = shortcuts.match(event);
+              if (action == null) return KeyEventResult.ignored;
+              actions.add(action);
+              return KeyEventResult.handled;
+            },
+            child: const SizedBox(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpad0);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.equal);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.equal);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.equal);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(actions, [
+        AppShortcut.quickSwitcher,
+        AppShortcut.resetZoom,
+        AppShortcut.zoomIn,
+        AppShortcut.zoomIn,
+      ]);
+      expect(shortcuts.displayLabel(AppShortcut.quickSwitcher), 'Cmd + K');
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets('Ctrl+F stays in a to-do list and reveals the chosen task', (
+    tester,
+  ) async {
+    final (root, repo, note) = (await tester.runAsync(() async {
+      final root = await Directory.systemTemp.createTemp('noter-task-find-');
+      final repo = LocalNotebookRepository(root);
+      final note = await createTodoList(repo, 'Meeting planning');
+      await repo.save(
+        note,
+        MarkdownDocument('- [ ] Check agenda\n- [ ] Confirm room\n').encode(),
+      );
+      return (root, repo, note);
+    }))!;
+    addTearDown(() => root.delete(recursive: true));
+    await tester.pumpWidget(
+      MaterialApp(home: DocumentWorkspace(repository: repo)),
+    );
+    await settleFileIo(
+      tester,
+      () => find.text('Due tasks').evaluate().isNotEmpty,
+    );
+    final state = tester.state<DocumentWorkspaceState>(
+      find.byType(DocumentWorkspace),
+    );
+    await tester.runAsync(() => state.openNotebook(note));
+    await settleFileIo(
+      tester,
+      () => find.byType(TodoListPage).evaluate().isNotEmpty,
+    );
+    await _control(tester, LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    final picker = find.byType(QuickSwitcher);
+    final field = find.descendant(of: picker, matching: find.byType(TextField));
+    await tester.enterText(field, 'room');
+    await tester.pump();
+    expect(
+      find.descendant(of: picker, matching: find.text('Check agenda')),
+      findsNothing,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(picker, findsNothing);
+    expect(
+      tester
+          .widget<ListTile>(find.widgetWithText(ListTile, 'Confirm room'))
+          .selected,
+      isTrue,
+    );
+    var saved = false;
+    unawaited(state.saveAll().then((value) => saved = value));
+    await settleFileIo(tester, () => saved);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
     'workspace shortcuts open search and import and can be reassigned',
     (tester) async {
       final (root, repository, note) = (await tester.runAsync(() async {
@@ -310,6 +438,10 @@ void main() {
         find.descendant(of: search, matching: find.byType(EditableText)).first,
       );
       expect(field.focusNode.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.text('Search titles, text and tasks'), findsOneWidget);
+      expect(field.focusNode.hasFocus, isFalse);
       await _controlAlt(tester, LogicalKeyboardKey.keyJ);
       await settleFileIo(
         tester,

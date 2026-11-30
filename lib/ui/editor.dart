@@ -950,17 +950,32 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               const SizedBox(width: 8),
               if (mode == _PdfWorkspaceMode.read)
                 IconButton(
-                  tooltip: 'Search PDF',
+                  tooltip:
+                      _shortcuts?.tooltip(
+                        'Search PDF',
+                        AppShortcut.pdfSearch,
+                      ) ??
+                      'Search PDF',
                   onPressed: () => active.key.currentState?.toggleSearch(),
                   icon: const Icon(Icons.search),
                 ),
               if (mode == _PdfWorkspaceMode.pages) ...[
-                TextButton(
-                  onPressed: _busy ? null : _pages,
-                  child: const Text('Manage pages'),
+                Tooltip(
+                  message:
+                      _shortcuts?.tooltip(
+                        'Manage pages',
+                        AppShortcut.pdfPages,
+                      ) ??
+                      'Manage pages',
+                  child: TextButton(
+                    onPressed: _busy ? null : _pages,
+                    child: const Text('Manage pages'),
+                  ),
                 ),
                 IconButton(
-                  tooltip: 'Add page',
+                  tooltip:
+                      _shortcuts?.tooltip('Add page', AppShortcut.pdfAddPage) ??
+                      'Add page',
                   onPressed: _busy ? null : _addPage,
                   icon: const Icon(Icons.note_add_outlined),
                 ),

@@ -8,7 +8,7 @@ The workspace starts on **Today** and uses the same destination order on every s
 | --- | --- |
 | Library and its title search | **Files**, with a local title filter and list/grid control |
 | New note, Import file, Add to-do and Quick capture | **Create → New file**, **Import file**, **Quick to-do** or **Capture to Inbox** |
-| Knowledge Hub Search and Search PDFs | **Search** or **Ctrl+K**. Choose the PDF filter to search just PDF titles and embedded text. |
+| Knowledge Hub Search and Search PDFs | **Search** or **Ctrl+Shift+K**. **Ctrl+K** opens the quick switcher. Choose the PDF filter to search just PDF titles and embedded text. |
 | Knowledge Hub Tasks and Unsorted to-dos | **Tasks** with **Today**, **Unsorted**, **Projects**, **All tasks** and **Completed** |
 | Knowledge Hub Journal and journal template | **Journal**. Select a day, then open its note, add an entry or edit the template. |
 | Knowledge Hub Inbox, Tags and library Trash | **Files → Inbox**, **Tags** and **Trash** |
@@ -53,6 +53,6 @@ Images are written under `build/design-preview/`.
 - **Reading and drawing.** Reopen recent PDF and Markdown files from Today. Inspect the restored position. Switch PDF modes, draw with the pen, select a few strokes with the lasso, and resize the window before undoing the change. On a stylus device, check pressure, side-button erasing and pinch zoom. Confirm that Read still selects text.
 - **Files and recovery.** Select a PDF, a Markdown note and a media file. Move them together, export one file and move the selection to Trash. Restore a file and inspect its version history. Test permanent removal with disposable notes.
 - **Sync and Live Canvas.** In a test vault, simulate a network error and continue editing offline. Inspect the error and retry from the workspace header after restoring connectivity. Verify that a settings conflict can be applied or archived. Start Live Canvas on Android and watch it in the Linux or Windows app. Check page changes, zoom, marker width and a lasso transform.
-- **Keyboard and accessibility.** Use Tab, Shift+Tab, arrow keys, Enter and Esc. Check that selection, running timers and sync errors are announced by TalkBack, Orca or Narrator. Open the file picker with Ctrl+Shift+I, the file title search with Ctrl+F, and global search with Ctrl+K. With touch, repeat deletion through a visible task action and by swiping.
+- **Keyboard and accessibility.** Use Tab, Shift+Tab, arrow keys, Enter and Esc. Check that selection, running timers and sync errors are announced by TalkBack, Orca or Narrator. Open the file picker with Ctrl+Shift+I, the current document or file titles with Ctrl+F, and global search with Ctrl+Shift+K. Open the quick switcher with Ctrl+K. On macOS the default shortcuts use Cmd where the system allows it. With touch, repeat deletion through a visible task action and by swiping.
 
 Record physical device findings by OS and version, logical size and input method. Keep rendering checks and simulated stylus tests separate from device measurements.

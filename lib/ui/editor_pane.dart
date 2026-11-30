@@ -627,7 +627,12 @@ class EditorPaneState extends State<EditorPane> {
                     icon: const Icon(Icons.arrow_back),
                   ),
                   IconButton(
-                    tooltip: 'Bookmarks and table of contents',
+                    tooltip:
+                        widget.shortcuts?.tooltip(
+                          'Bookmarks and table of contents',
+                          AppShortcut.outline,
+                        ) ??
+                        'Bookmarks and table of contents',
                     onPressed: openNavigation,
                     icon: const Icon(Icons.bookmarks_outlined),
                   ),
@@ -685,7 +690,8 @@ class EditorPaneState extends State<EditorPane> {
           Semantics(
             label: widget.session.saveStatus,
             child: IconButton(
-              tooltip: 'Save',
+              tooltip:
+                  widget.shortcuts?.tooltip('Save', AppShortcut.save) ?? 'Save',
               onPressed: () => (widget.onSaveAll ?? widget.session.save)(),
               icon: Icon(
                 widget.session.error != null

@@ -609,7 +609,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('markdown-save')));
       await markdownIo(
         tester,
-        () => find.byTooltip('Saved locally').evaluate().isNotEmpty,
+        () => find.byTooltip('Saved locally (Ctrl + S)').evaluate().isNotEmpty,
       );
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
@@ -837,10 +837,10 @@ void main() {
       tester,
       () => find.byTooltip('Saved locally').evaluate().isNotEmpty,
     );
-    await tester.tap(find.byTooltip('Undo'));
+    await tester.tap(find.byTooltip(RegExp(r'^Undo')));
     await tester.pumpAndSettle();
     expect(controller.text, 'Erster Paragraph');
-    await tester.tap(find.byTooltip('Redo'));
+    await tester.tap(find.byTooltip(RegExp(r'^Redo')));
     await tester.pumpAndSettle();
     expect(controller.text, 'Secondr Paragraph');
     await tester.tap(find.byKey(const ValueKey('markdown-save')));

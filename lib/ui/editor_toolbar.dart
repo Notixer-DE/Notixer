@@ -153,11 +153,13 @@ class EditorToolbar extends StatelessWidget {
                       'Undo',
                       Icons.undo,
                       editing.canUndo ? editing.undo : null,
+                      shortcut: AppShortcut.undo,
                     ),
                     tool(
                       'Redo',
                       Icons.redo,
                       editing.canRedo ? editing.redo : null,
+                      shortcut: AppShortcut.redo,
                     ),
                     tool(
                       'Select text',

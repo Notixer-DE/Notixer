@@ -19,7 +19,12 @@ class QuickSwitcher extends StatefulWidget {
     super.key,
     required this.commands,
     required this.loadFiles,
+    this.label = 'Quick switcher',
+    this.hint = 'Find a file or run a command',
+    this.emptyMessage = 'No matching files or commands',
   });
+
+  final String label, hint, emptyMessage;
 
   final List<QuickSwitchEntry> commands;
   final Future<({List<QuickSwitchEntry> recent, List<QuickSwitchEntry> files})>
@@ -129,10 +134,10 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
               child: TextField(
                 autofocus: true,
                 textInputAction: TextInputAction.go,
-                decoration: const InputDecoration(
-                  labelText: 'Quick switcher',
-                  hintText: 'Find a file or run a command',
-                  prefixIcon: Icon(Icons.manage_search),
+                decoration: InputDecoration(
+                  labelText: widget.label,
+                  hintText: widget.hint,
+                  prefixIcon: const Icon(Icons.manage_search),
                 ),
                 onChanged: (value) => setState(() {
                   _query = value;
@@ -148,7 +153,7 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
               ),
             Expanded(
               child: _matches.isEmpty && !_loading
-                  ? const Center(child: Text('No matching files or commands'))
+                  ? Center(child: Text(widget.emptyMessage))
                   : ListView.builder(
                       controller: _scroll,
                       itemExtent: _rowHeight,

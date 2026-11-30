@@ -1831,8 +1831,16 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
         if (!_source && widget.tabController != null) ...[
           tool('Local graph', Icons.hub_outlined, _graphView),
         ] else ...[
-          tool('Undo', Icons.undo, undo.value.canUndo ? undo.undo : null),
-          tool('Redo', Icons.redo, undo.value.canRedo ? undo.redo : null),
+          tool(
+            _shortcutTooltip('Undo', AppShortcut.undo, 'Ctrl+Z'),
+            Icons.undo,
+            undo.value.canUndo ? undo.undo : null,
+          ),
+          tool(
+            _shortcutTooltip('Redo', AppShortcut.redo, 'Ctrl+Shift+Z'),
+            Icons.redo,
+            undo.value.canRedo ? undo.redo : null,
+          ),
           const ToolbarSeparator(),
           tool('Heading', Icons.title, () => _insert('\n## ', '\n', 'Heading')),
           tool('Bold', Icons.format_bold, () => _insert('**', '**')),
@@ -2554,7 +2562,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                           label: 'Save',
                           child: IconButton(
                             key: const ValueKey('markdown-save'),
-                            tooltip: _session.status,
+                            tooltip:
+                                widget.tabController?.shortcuts?.tooltip(
+                                  _session.status,
+                                  AppShortcut.save,
+                                ) ??
+                                _session.status,
                             onPressed: _busy || _leaving || _session.saving
                                 ? null
                                 : _saveDocument,
