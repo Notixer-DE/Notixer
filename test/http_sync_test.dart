@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/notebook.dart';
@@ -160,6 +161,47 @@ void main() {
     },
   );
 
+  test('overlapping actions run in submission order', () async {
+    final controller = SyncController(repository);
+    addTearDown(controller.dispose);
+    final first = controller.setAutomatic(true);
+    final second = controller.setSettingsSync(false);
+    final third = controller.setAutomatic(false);
+    expect(controller.busy, isTrue);
+    await Future.wait([first, second, third]);
+    expect(controller.busy, isFalse);
+    expect(controller.automatic, isFalse);
+    expect(controller.settingsSync, isFalse);
+    expect(controller.error, isNull);
+  });
+
+  test('a locked keychain can recover in the same session', () async {
+    final key = await SyncCrypto.generateRecoveryKey();
+    const server = 'https://example.invalid';
+    final file = File('${directory.path}/.server-sync.json');
+    await file.writeAsString(
+      jsonEncode({'server': server, 'enabled': true, 'automatic': true}),
+    );
+    final storage = _InitiallyLockedStorage(
+      jsonEncode({
+        'server': server,
+        'token': 'a' * 64,
+        'key': key,
+        'account': 'example',
+      }),
+    );
+    final controller = SyncController(repository, storage: storage);
+    addTearDown(controller.dispose);
+    await controller.load();
+    expect(controller.enabled, isFalse);
+    expect(controller.status, contains('Unlock the keychain'));
+    expect((jsonDecode(await file.readAsString()) as Map)['enabled'], isTrue);
+    await controller.load();
+    expect(controller.enabled, isTrue);
+    expect(controller.automatic, isTrue);
+    expect(storage.reads, 2);
+  });
+
   testWidgets(
     'HTTP warning requires confirmation and address changes reset form consent',
     (tester) async {
@@ -277,5 +319,25 @@ class _FormController extends SyncController {
     automatic = false;
     allowInsecureHttp = false;
     notifyListeners();
+  }
+}
+
+class _InitiallyLockedStorage extends FlutterSecureStorage {
+  _InitiallyLockedStorage(this.credentials);
+  final String credentials;
+  int reads = 0;
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (reads++ == 0) throw PlatformException(code: 'keychain-locked');
+    return credentials;
   }
 }

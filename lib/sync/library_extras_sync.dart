@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -288,7 +289,8 @@ class LibraryExtrasSync {
     // default presets; incoming records may still restore it locally. This
     // also covers a catalog rewritten from placeholders before that restore.
     final catalogRecovering = repository.catalog.needsSyncRestore;
-    final hasCatalog = before['.library.json'] != null && !catalogRecovering;
+    final foldersRecovering = repository.catalog.needsFolderSyncRestore;
+    final hasCatalog = before['.library.json'] != null && !foldersRecovering;
     final sessionRemote = remote is SyncSessionRemote
         ? remote
         : SyncSessionRemote(remote);
@@ -417,7 +419,7 @@ class LibraryExtrasSync {
           data['folderName'] = repository.catalog.folderName(view.folder);
           data['folder'] = '';
           if (data['folderName'] == null) {
-            final previous = catalogRecovering
+            final previous = foldersRecovering
                 ? await synced(_id('view', view.name))
                 : null;
             if (previous is Map) {
@@ -449,7 +451,7 @@ class LibraryExtrasSync {
       before[QuickTodoStore.fileName],
     ).values) {
       var project = repository.catalog.folderName(todo.project);
-      if (project == null && todo.project != null && catalogRecovering) {
+      if (project == null && todo.project != null && foldersRecovering) {
         // The folder ID is unknown only because the catalog was lost.
         final previous = await synced(_id('quick-todo', todo.id));
         if (previous is Map && previous['project'] is String) {
@@ -467,6 +469,8 @@ class LibraryExtrasSync {
       for (final folder in repository.catalog.folders) {
         await value('folder', folder.name.toLowerCase(), folder.name);
       }
+    }
+    if (syncSettings && !catalogRecovering && before['.library.json'] != null) {
       for (var i = 0; i < repository.catalog.presets.length; i++) {
         await value(
           'preset',
@@ -617,207 +621,267 @@ class LibraryExtrasSync {
         );
       }
     }
-    final nextTemplates = <MarkdownTemplate>[];
-    final nextViews = <KnowledgeView>[];
-    final remoteTodos = <String, QuickTodo>{};
-    final settings = <String, Map<String, dynamic>>{
-      for (final name in _preferenceFiles)
-        if (before[name] != null)
-          name: name == '.reading-positions.json'
-              ? {
-                  'version': 1,
-                  'pages': <String, dynamic>{},
-                  'markdown': <String, dynamic>{},
-                }
-              : {'version': 1, 'values': <String, dynamic>{}},
-    };
-    final livePdf = <String>{};
-    final folderNames = <String>{};
-    bool hasKnowledge = before['.knowledge.json'] != null;
-    for (final record in records.where(
-      (r) => r.kind == 'folder' && r.note.id == _id(r.kind, r.key),
-    )) {
-      final name =
-          jsonDecode((await decodeMarkdownAsync(record.bytes)).source)
-              as String;
-      folderNames.add(name.toLowerCase());
-      final folder = await repository.catalog.ensureFolder(name);
-      if (folder.name != name) {
-        await repository.catalog.renameFolder(folder.id, name);
-      }
-    }
-    for (final record in records) {
-      final conflict = record.note.id != _id(record.kind, record.key);
-      if (record.kind.startsWith('pdf.')) {
-        final id = conflict ? record.note.id : record.key;
-        livePdf.add(id);
-        await repository.templates.applySynced(
-          id,
-          record.note.title,
-          TemplateKind.values.byName(record.kind.substring(4)),
-          record.bytes,
-          record.ink,
-          pdfBefore[id],
-        );
-        continue;
-      }
-      final document = await decodeMarkdownAsync(record.bytes);
-      if (record.kind == 'markdown') {
-        hasKnowledge = true;
-        nextTemplates.add(
-          MarkdownTemplate(
-            conflict ? record.note.id : record.key,
-            record.note.title,
-            document.source,
-          ),
-        );
-        continue;
-      }
-      final data = jsonDecode(document.source);
-      if (record.kind == 'quick-todo') {
-        final todo = QuickTodo.fromJson(record.key, data);
-        final current = remoteTodos[todo.id];
-        if (current == null || todo.supersedes(current)) {
-          remoteTodos[todo.id] = todo;
-        }
-      } else if (record.kind == 'view') {
-        hasKnowledge = true;
-        final map = Map<String, dynamic>.from(data as Map);
-        map['name'] = conflict ? record.note.title : record.key;
-        final folderName = map.remove('folderName');
-        if (folderName is String) {
-          map['folder'] = (await repository.catalog.ensureFolder(
-            folderName,
-          )).id;
-        }
-        nextViews.add(KnowledgeView.fromJson(map));
-      } else if (!conflict) {
-        if (record.kind == 'knowledge') {
-          hasKnowledge = true;
-          if (record.key == 'journalTemplate') {
-            knowledge.journalTemplate = data as String?;
-          }
-          if (record.key == 'automaticBackups') {
-            knowledge.automaticBackups = data as bool;
-          }
-        } else if (record.kind == 'preset') {
-          final index = int.parse(record.key);
-          if (index < repository.catalog.presets.length) {
-            await repository.catalog.setPreset(
-              index,
-              PenPreset.fromJson(Map<String, dynamic>.from(data as Map)),
-            );
-          }
-        } else if (record.kind.startsWith('.')) {
-          final target = settings.putIfAbsent(
-            record.kind,
-            () => record.kind == '.reading-positions.json'
+    final changes = _ExtrasChanges();
+    try {
+      final nextTemplates = <MarkdownTemplate>[];
+      final nextViews = <KnowledgeView>[];
+      final remoteTodos = <String, QuickTodo>{};
+      final settings = <String, Map<String, dynamic>>{
+        for (final name in _preferenceFiles)
+          if (before[name] != null)
+            name: name == '.reading-positions.json'
                 ? {
                     'version': 1,
                     'pages': <String, dynamic>{},
                     'markdown': <String, dynamic>{},
                   }
-                : {'version': 1},
-          );
-          final split = record.key.indexOf('.');
-          var section = record.key.substring(0, split);
-          var key = record.key.substring(split + 1);
-          if (section == 'pressureSensitive') {
-            final values =
-                target.putIfAbsent('values', () => <String, dynamic>{}) as Map;
-            (values.putIfAbsent('pressureSensitive', () => <String, dynamic>{})
-                    as Map)[key] =
-                data;
-          } else {
-            (target.putIfAbsent(section, () => <String, dynamic>{})
-                    as Map)[key] =
-                data;
-          }
-        }
-      } else if (record.kind != 'folder') {
-        // Keep concurrent setting values visible and portable for manual review.
-        final conflictId = 'settings_${record.note.id}';
-        final marker = File(p.join(staging.directory.path, '.$conflictId'));
-        if (await marker.exists()) continue;
-        final current = (await repository.list()).any(
-          (note) => note.id == conflictId,
+                : {'version': 1, 'values': <String, dynamic>{}},
+      };
+      final livePdf = <String>{};
+      final folderNames = <String>{};
+      bool hasKnowledge = before['.knowledge.json'] != null;
+      for (final record in records.where(
+        (r) => r.kind == 'folder' && r.note.id == _id(r.kind, r.key),
+      )) {
+        final name =
+            jsonDecode((await decodeMarkdownAsync(record.bytes)).source)
+                as String;
+        folderNames.add(name.toLowerCase());
+        final existing = repository.catalog.projectFolder(null, name);
+        if (existing?.name == name) continue;
+        final folder = await changes.track(
+          repository.catalog.file,
+          () => repository.catalog.ensureFolder(name),
+          expected: () => before['.library.json'],
         );
-        final trashed = await File(
-          p.join(repository.directory.path, '.trash', '$conflictId.noter'),
-        ).exists();
-        if (!current && !trashed) {
-          await repository.save(
-            Notebook(
-              id: conflictId,
-              title: 'Settings conflict: ${record.note.title}',
-              created: _epoch,
-              modified: _epoch,
-              paper: 'markdown',
-              tags: const ['Sync conflict'],
-            ),
-            MarkdownDocument(
-              '# Sync setting conflict\n\nBoth versions were preserved. Review this alternative before changing the current setting.\n\n```json\n${const JsonEncoder.withIndent('  ').convert({'setting': record.kind, 'key': record.key, 'value': data})}\n```\n',
-            ).encode(),
+        if (folder.name != name) {
+          await changes.track(
+            repository.catalog.file,
+            () => repository.catalog.renameFolder(folder.id, name),
           );
         }
-        await marker.writeAsString('', flush: true);
       }
-    }
-    for (final id in pdfBefore.keys.where((id) => !livePdf.contains(id))) {
-      await repository.templates.applySynced(
-        id,
-        '',
-        TemplateKind.page,
-        null,
-        null,
-        pdfBefore[id],
+      for (final record in records) {
+        final conflict = record.note.id != _id(record.kind, record.key);
+        if (record.kind.startsWith('pdf.')) {
+          final id = conflict ? record.note.id : record.key;
+          livePdf.add(id);
+          await changes.track(_templateFile(id), () async {
+            await repository.templates.applySynced(
+              id,
+              record.note.title,
+              TemplateKind.values.byName(record.kind.substring(4)),
+              record.bytes,
+              record.ink,
+              pdfBefore[id],
+            );
+          }, expected: () => pdfBefore[id]);
+          continue;
+        }
+        final document = await decodeMarkdownAsync(record.bytes);
+        if (record.kind == 'markdown') {
+          hasKnowledge = true;
+          nextTemplates.add(
+            MarkdownTemplate(
+              conflict ? record.note.id : record.key,
+              record.note.title,
+              document.source,
+            ),
+          );
+          continue;
+        }
+        final data = jsonDecode(document.source);
+        if (record.kind == 'quick-todo') {
+          final todo = QuickTodo.fromJson(record.key, data);
+          final current = remoteTodos[todo.id];
+          if (current == null || todo.supersedes(current)) {
+            remoteTodos[todo.id] = todo;
+          }
+        } else if (record.kind == 'view') {
+          hasKnowledge = true;
+          final map = Map<String, dynamic>.from(data as Map);
+          map['name'] = conflict ? record.note.title : record.key;
+          final folderName = map.remove('folderName');
+          if (folderName is String) {
+            final normalized = folderName.toLowerCase();
+            final folder = folderNames.contains(normalized)
+                ? repository.catalog.projectFolder(null, folderName)
+                : null;
+            map['folder'] =
+                folder?.id ??
+                'missing:${sha256.convert(utf8.encode(normalized))}';
+          }
+          nextViews.add(KnowledgeView.fromJson(map));
+        } else if (!conflict) {
+          if (record.kind == 'knowledge') {
+            hasKnowledge = true;
+            if (record.key == 'journalTemplate') {
+              knowledge.journalTemplate = data as String?;
+            }
+            if (record.key == 'automaticBackups') {
+              knowledge.automaticBackups = data as bool;
+            }
+          } else if (record.kind == 'preset') {
+            final index = int.parse(record.key);
+            if (index < repository.catalog.presets.length) {
+              final preset = PenPreset.fromJson(
+                Map<String, dynamic>.from(data as Map),
+              );
+              if (jsonEncode(repository.catalog.presets[index].toJson()) !=
+                  jsonEncode(preset.toJson())) {
+                await changes.track(
+                  repository.catalog.file,
+                  () => repository.catalog.setPreset(index, preset),
+                  expected: () => before['.library.json'],
+                );
+              }
+            }
+          } else if (record.kind.startsWith('.')) {
+            final target = settings.putIfAbsent(
+              record.kind,
+              () => record.kind == '.reading-positions.json'
+                  ? {
+                      'version': 1,
+                      'pages': <String, dynamic>{},
+                      'markdown': <String, dynamic>{},
+                    }
+                  : {'version': 1},
+            );
+            final split = record.key.indexOf('.');
+            var section = record.key.substring(0, split);
+            var key = record.key.substring(split + 1);
+            if (section == 'pressureSensitive') {
+              final values =
+                  target.putIfAbsent('values', () => <String, dynamic>{})
+                      as Map;
+              (values.putIfAbsent(
+                        'pressureSensitive',
+                        () => <String, dynamic>{},
+                      )
+                      as Map)[key] =
+                  data;
+            } else {
+              (target.putIfAbsent(section, () => <String, dynamic>{})
+                      as Map)[key] =
+                  data;
+            }
+          }
+        } else if (record.kind != 'folder') {
+          // Keep concurrent setting values visible and portable for manual review.
+          final conflictId = 'settings_${record.note.id}';
+          final marker = File(p.join(staging.directory.path, '.$conflictId'));
+          if (await marker.exists()) continue;
+          final current = await repository.snapshotForSync(conflictId);
+          final trashed = await File(
+            p.join(repository.directory.path, '.trash', '$conflictId.noter'),
+          ).exists();
+          if (current == null && !trashed) {
+            final archive = await LocalNotebookRepository.encodeAsync(
+              Notebook(
+                id: conflictId,
+                title: 'Settings conflict: ${record.note.title}',
+                created: _epoch,
+                modified: _epoch,
+                paper: 'markdown',
+                tags: const ['Sync conflict'],
+              ),
+              MarkdownDocument(
+                '# Sync setting conflict\n\nBoth versions were preserved. Review this alternative before changing the current setting.\n\n```json\n${const JsonEncoder.withIndent('  ').convert({'setting': record.kind, 'key': record.key, 'value': data})}\n```\n',
+              ).encode(),
+            );
+            await changes.track(
+              File(p.join(repository.directory.path, '$conflictId.noter')),
+              () => repository.applySync(conflictId, null, archive),
+              expected: () => null,
+            );
+          }
+          await changes.replace(marker, null, Uint8List(0));
+        }
+      }
+      for (final id in pdfBefore.keys.where((id) => !livePdf.contains(id))) {
+        await changes.track(_templateFile(id), () async {
+          await repository.templates.applySynced(
+            id,
+            '',
+            TemplateKind.page,
+            null,
+            null,
+            pdfBefore[id],
+          );
+        }, expected: () => pdfBefore[id]);
+      }
+      // Remove only folders which existed in this snapshot; note sync maps names.
+      for (final folder
+          in repository.catalog.folders
+              .where((f) => !folderNames.contains(f.name.toLowerCase()))
+              .toList()) {
+        if (hasCatalog) {
+          await changes.track(
+            repository.catalog.file,
+            () => repository.catalog.removeFolder(folder.id),
+            expected: () => before['.library.json'],
+          );
+        }
+      }
+      final localTodos = <String, QuickTodo>{};
+      for (final todo in remoteTodos.values) {
+        final project = todo.project?.toLowerCase();
+        final folder = repository.catalog.folders
+            .where((folder) => folder.name.toLowerCase() == project)
+            .firstOrNull;
+        localTodos[todo.id] = todo.withProject(folder?.id);
+      }
+      await changes.track(
+        File(p.join(repository.directory.path, QuickTodoStore.fileName)),
+        () => quickTodos.applySync(before[QuickTodoStore.fileName], localTodos),
+        expected: () => before[QuickTodoStore.fileName],
       );
-    }
-    // Remove only folders which existed in this snapshot; note sync maps names.
-    for (final folder
-        in repository.catalog.folders
-            .where((f) => !folderNames.contains(f.name.toLowerCase()))
-            .toList()) {
-      if (hasCatalog) {
-        await repository.catalog.removeFolder(folder.id);
+      if (hasKnowledge) {
+        knowledge.templates = nextTemplates;
+        knowledge.views = nextViews;
+        if (syncSettings &&
+            !nextTemplates.any((t) => t.id == knowledge.journalTemplate)) {
+          knowledge.journalTemplate = null;
+        }
+        await changes.track(
+          knowledge.file,
+          knowledge.save,
+          expected: () => before['.knowledge.json'],
+        );
       }
-    }
-    final localTodos = <String, QuickTodo>{};
-    for (final todo in remoteTodos.values) {
-      final project = todo.project?.toLowerCase();
-      final folder = repository.catalog.folders
-          .where((folder) => folder.name.toLowerCase() == project)
-          .firstOrNull;
-      localTodos[todo.id] = todo.withProject(folder?.id);
-    }
-    await quickTodos.applySync(before[QuickTodoStore.fileName], localTodos);
-    if (hasKnowledge) {
-      knowledge.templates = nextTemplates;
-      knowledge.views = nextViews;
-      if (syncSettings &&
-          !nextTemplates.any((t) => t.id == knowledge.journalTemplate)) {
-        knowledge.journalTemplate = null;
+      for (final entry in settings.entries) {
+        final file = File(p.join(repository.directory.path, entry.key));
+        final encoded = Uint8List.fromList(
+          utf8.encode(jsonEncode(entry.value)),
+        );
+        await changes.replace(file, before[entry.key], encoded);
       }
-      await knowledge.save();
+      // Finish restoring the catalog once both folders and presets are applied.
+      if (catalogRecovering && (syncSettings || foldersRecovering)) {
+        await changes.track(
+          File('${repository.catalog.file.path}.recovered'),
+          () => repository.catalog.markSyncRestored(foldersOnly: !syncSettings),
+        );
+      }
+      await repository.catalog.reload();
+      await changes.replace(
+        fingerprintFile,
+        await _readLocalFile(fingerprintFile),
+        Uint8List.fromList(utf8.encode(await _fingerprint())),
+      );
+    } catch (_) {
+      try {
+        await changes.rollback();
+      } finally {
+        await repository.catalog.reload();
+      }
+      rethrow;
     }
-    for (final entry in settings.entries) {
-      final file = File(p.join(repository.directory.path, entry.key));
-      final encoded = jsonEncode(entry.value);
-      if (await file.exists() && await file.readAsString() == encoded) continue;
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(encoded, flush: true);
-      await temporary.rename(file.path);
-    }
-    // Finish restoring the catalog once both folders and presets are applied.
-    if (catalogRecovering && syncSettings) {
-      await repository.catalog.markSyncRestored();
-    }
-    await repository.catalog.reload();
-    final temporaryFingerprint = File('${fingerprintFile.path}.tmp');
-    await temporaryFingerprint.writeAsString(await _fingerprint(), flush: true);
-    await temporaryFingerprint.rename(fingerprintFile.path);
     return report;
   }
+
+  File _templateFile(String id) =>
+      File(p.join(repository.templates.directory.path, '$id.template'));
 
   static void _validate(String kind, String key, dynamic data) {
     if (kind == 'folder') {
@@ -869,5 +933,99 @@ class LibraryExtrasSync {
     } else {
       throw const FormatException('Unknown synced preference.');
     }
+  }
+}
+
+Future<Uint8List?> _readLocalFile(File file) async =>
+    await file.exists() ? await file.readAsBytes() : null;
+
+Future<String> _digestBytes(Uint8List bytes) {
+  if (bytes.length < 128 * 1024) {
+    return Future.value(sha256.convert(bytes).toString());
+  }
+  final transfer = TransferableTypedData.fromList([bytes]);
+  return Isolate.run(
+    () => sha256.convert(transfer.materialize().asUint8List()).toString(),
+  );
+}
+
+Future<String?> _localDigest(String path) => Isolate.run(() async {
+  final file = File(path);
+  if (!await file.exists()) return null;
+  return (await sha256.bind(file.openRead()).first).toString();
+});
+
+/// Captures only files changed by this commit, and rolls them back in reverse
+/// order. A file edited while the commit was running remains the user's copy.
+class _ExtrasChanges {
+  final _writes = <String, ({Uint8List? before, String? digest})>{};
+
+  Future<T> track<T>(
+    File file,
+    Future<T> Function() write, {
+    Uint8List? Function()? expected,
+  }) async {
+    final previous = _writes[file.path];
+    final current = previous == null
+        ? await _readLocalFile(file)
+        : previous.before;
+    final before = expected == null ? current : expected();
+    if (expected != null && !listEquals(current, before)) {
+      throw const SyncFailure('Local data changed during sync. Please retry.');
+    }
+    final digest = previous == null
+        ? (before == null ? null : await _digestBytes(before))
+        : previous.digest;
+    if (previous != null && await _localDigest(file.path) != digest) {
+      throw const SyncFailure('Local data changed during sync. Please retry.');
+    }
+    final result = await write();
+    final after = await _localDigest(file.path);
+    if (digest != after) {
+      _writes[file.path] = (before: before, digest: after);
+    }
+    return result;
+  }
+
+  Future<void> replace(File file, Uint8List? expected, Uint8List value) =>
+      track(file, () async {
+        if (!listEquals(expected, value)) {
+          await _replaceLocalFile(file, value);
+        }
+      }, expected: () => expected);
+
+  Future<void> rollback() async {
+    var failed = false;
+    for (final entry in _writes.entries.toList().reversed) {
+      try {
+        if (await _localDigest(entry.key) != entry.value.digest) {
+          failed = true;
+          continue;
+        }
+        await _replaceLocalFile(File(entry.key), entry.value.before);
+      } on FileSystemException {
+        failed = true;
+      }
+    }
+    if (failed) {
+      throw const SyncFailure(
+        'Sync failed and some local changes could not be rolled back. Review local data before retrying.',
+      );
+    }
+  }
+}
+
+Future<void> _replaceLocalFile(File file, Uint8List? bytes) async {
+  if (bytes == null) {
+    if (await file.exists()) await file.delete();
+    return;
+  }
+  final temporary = File('${file.path}.${LocalNotebookRepository.newId()}.tmp');
+  try {
+    await file.parent.create(recursive: true);
+    await temporary.writeAsBytes(bytes, flush: true);
+    await temporary.rename(file.path);
+  } finally {
+    if (await temporary.exists()) await temporary.delete();
   }
 }

@@ -3,6 +3,7 @@ import 'device_pairing.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../data/notebook.dart';
 import 'notebook_sync.dart';
@@ -18,7 +19,11 @@ class SyncController extends ChangeNotifier {
   final LocalNotebookRepository repository;
   final FlutterSecureStorage _storage;
   ServerRemote? _remote;
-  bool busy = false, enabled = false, automatic = false;
+  Future<void> _actions = Future<void>.value();
+  int _pending = 0;
+  bool _disposed = false, _keychainLocked = false;
+  bool enabled = false, automatic = false;
+  bool get busy => _pending != 0;
   bool _settingsSync = true;
   bool get settingsSync => _settingsSync;
   bool includesNote(Notebook note) => settingsSync || !note.isSettingsConflict;
@@ -34,14 +39,25 @@ class SyncController extends ChangeNotifier {
   Future<void> _load() async {
     try {
       await _loadConfiguration();
+      _keychainLocked = false;
+    } on PlatformException {
+      _loading = null;
+      _keychainLocked = true;
+      enabled = false;
+      automatic = false;
+      _remote?.close();
+      _remote = null;
+      status = 'Unlock the keychain, then retry sync.';
+      _notify();
     } catch (_) {
       enabled = false;
       automatic = false;
       _remote?.close();
       _remote = null;
+      _keychainLocked = false;
       status =
           'Server configuration or keychain unavailable. Please reconnect.';
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -67,17 +83,22 @@ class SyncController extends ChangeNotifier {
             'Saved credentials belong to a different server. Please reconnect.',
           );
         }
-        _remote = await _makeRemote(
+        final remote = await _makeRemote(
           serverUrl,
           credentials['token'] as String,
           credentials['key'] as String,
           credentials['account'] as String,
           allowHttp: allowInsecureHttp,
         );
+        if (_disposed) {
+          remote.close();
+          return;
+        }
+        _remote = remote;
         status = 'Ready to sync.';
       }
     }
-    notifyListeners();
+    _notify();
   }
 
   Future<ServerRemote> _makeRemote(
@@ -115,22 +136,39 @@ class SyncController extends ChangeNotifier {
     await temp.rename(_file.path);
   }
 
-  Future<void> _action(Future<void> Function() action) async {
-    if (busy) return;
-    busy = true;
-    error = null;
-    notifyListeners();
-    try {
-      await action();
-    } catch (e) {
-      error = e is SyncFailure
-          ? e.message
-          : 'Sync failed. Check the connection, key and system keychain. Local notes are preserved.';
-      status = 'Sync did not complete.';
-    } finally {
-      busy = false;
-      notifyListeners();
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _loadForAction() async {
+    await load();
+    if (_keychainLocked) {
+      throw const SyncFailure('Unlock the keychain, then retry sync.');
     }
+  }
+
+  Future<void> _action(Future<void> Function() action) {
+    if (_disposed) return Future<void>.value();
+    _pending++;
+    final result = _actions.then((_) async {
+      try {
+        if (_disposed) return;
+        error = null;
+        _notify();
+        await action();
+      } catch (e) {
+        error = e is SyncFailure
+            ? e.message
+            : 'Sync failed. Check the connection, key and system keychain. Local notes are preserved.';
+        status = 'Sync did not complete.';
+      } finally {
+        _pending--;
+        _notify();
+      }
+    });
+    _actions = result;
+    _notify();
+    return result;
   }
 
   Future<void> connect(
@@ -142,7 +180,7 @@ class SyncController extends ChangeNotifier {
 
   Future<void> pair(DevicePairing pairing, String recoveryKey) =>
       _action(() async {
-        await load();
+        await _loadForAction();
         final SyncCrypto crypto;
         try {
           crypto = await SyncCrypto.create(recoveryKey, pairing.account);
@@ -165,7 +203,7 @@ class SyncController extends ChangeNotifier {
     bool allowHttp = false,
     String? expectedAccount,
   }) async {
-    await load();
+    await _loadForAction();
     final server = validateServerUrl(url, allowInsecureHttp: allowHttp);
     if (!syncHashPattern.hasMatch(token.trim())) {
       throw const SyncFailure('Enter a valid device access token.');
@@ -204,6 +242,10 @@ class SyncController extends ChangeNotifier {
       remote.close();
       rethrow;
     }
+    if (_disposed) {
+      remote.close();
+      return;
+    }
     _remote?.close();
     _remote = remote;
     serverUrl = server.toString();
@@ -215,7 +257,7 @@ class SyncController extends ChangeNotifier {
   }
 
   Future<void> disableHttp() => _action(() async {
-    await load();
+    await _loadForAction();
     if (usesHttp) {
       enabled = false;
       automatic = false;
@@ -229,14 +271,14 @@ class SyncController extends ChangeNotifier {
   });
 
   Future<void> setAutomatic(bool value) => _action(() async {
-    await load();
+    await _loadForAction();
     automatic = value;
     await _save();
     status = value ? 'Automatic sync enabled.' : 'Automatic sync disabled.';
   });
 
   Future<void> setSettingsSync(bool value) => _action(() async {
-    await load();
+    await _loadForAction();
     await _save(settingsSync: value);
     _settingsSync = value;
     status = value ? 'Settings sync enabled.' : 'Settings sync paused.';
@@ -244,7 +286,7 @@ class SyncController extends ChangeNotifier {
 
   Future<void> synchronize({String? noteId, bool onlyIfChanged = false}) =>
       _action(() async {
-        await load();
+        await _loadForAction();
         if (!enabled || _remote == null) {
           throw const SyncFailure('Please connect the server first.');
         }
@@ -255,7 +297,7 @@ class SyncController extends ChangeNotifier {
           includeSettingsConflicts: settingsSync,
           onProgress: (value) {
             status = value;
-            notifyListeners();
+            _notify();
           },
         ).run(noteId: noteId, onlyIfChanged: onlyIfChanged);
         if (noteId == null) {
@@ -265,7 +307,7 @@ class SyncController extends ChangeNotifier {
             syncSettings: settingsSync,
             onProgress: (value) {
               status = value;
-              notifyListeners();
+              _notify();
             },
           ).run();
           report.uploaded += extras.uploaded;
@@ -278,7 +320,7 @@ class SyncController extends ChangeNotifier {
       });
 
   Future<void> synchronizePreferences() => _action(() async {
-    await load();
+    await _loadForAction();
     if (!enabled || _remote == null) return;
     final report = await LibraryExtrasSync(
       repository,
@@ -286,7 +328,7 @@ class SyncController extends ChangeNotifier {
       syncSettings: settingsSync,
       onProgress: (value) {
         status = value;
-        notifyListeners();
+        _notify();
       },
     ).run(onlyIfChanged: true);
     lastSyncedAt = DateTime.now();
@@ -296,6 +338,7 @@ class SyncController extends ChangeNotifier {
   });
 
   Future<void> disconnect() => _action(() async {
+    await _loadForAction();
     enabled = false;
     automatic = false;
     allowInsecureHttp = false;
@@ -333,6 +376,7 @@ class SyncController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _remote?.close();
     super.dispose();
   }
