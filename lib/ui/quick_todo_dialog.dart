@@ -70,6 +70,24 @@ class _QuickTodoDialogState extends State<_QuickTodoDialog> {
     if (mounted && date != null) setState(() => _due = date);
   }
 
+  Widget _quickDates() {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final tomorrow = DateUtils.addDaysToDate(today, 1);
+    return Wrap(
+      spacing: 8,
+      children: [
+        for (final (date, label) in [(today, 'Today'), (tomorrow, 'Tomorrow')])
+          ChoiceChip(
+            label: Text(label),
+            selected: DateUtils.isSameDay(date, _due),
+            onSelected: _saving
+                ? null
+                : (selected) => setState(() => _due = selected ? date : null),
+          ),
+      ],
+    );
+  }
+
   Widget _planning() => ExpansionTile(
     title: const Text('Project and due date'),
     tilePadding: EdgeInsets.zero,
@@ -171,6 +189,7 @@ class _QuickTodoDialogState extends State<_QuickTodoDialog> {
                 errorMaxLines: 2,
               ),
             ),
+            _quickDates(),
             _planning(),
           ],
         ),

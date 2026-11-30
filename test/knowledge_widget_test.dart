@@ -14,6 +14,7 @@ import 'package:noter/ui/library.dart';
 import 'package:noter/ui/noter_theme.dart';
 import 'package:noter/ui/todo_timer.dart';
 import 'package:noter/ui/task_row_actions.dart';
+import 'package:noter/ui/quick_todo_dialog.dart';
 
 Future<void> waitKnowledge(WidgetTester tester, bool Function() ready) async {
   for (var i = 0; i < 200; i++) {
@@ -94,6 +95,7 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     final task = find.widgetWithText(TaskRowActions, 'Inline task');
     await waitKnowledge(tester, () => task.evaluate().isNotEmpty);
+    expect(tester.getSize(find.text('Inline task')).width, greaterThan(220));
     final store = KnowledgeStore(repository);
     final original = (await tester.runAsync(
       store.quickTodos.read,
@@ -457,7 +459,7 @@ void main() {
       await tester.pump();
     }
 
-    Finder row(String title) => find.widgetWithText(ListTile, title);
+    Finder row(String title) => find.widgetWithText(TaskRowActions, title);
     final review = row('Review plan');
     final plan = find.descendant(
       of: review,
@@ -466,6 +468,7 @@ void main() {
     await view('unsorted');
     expect(find.text('Read the chapter'), findsNothing);
     expect(review, findsOneWidget);
+    await tester.ensureVisible(plan);
     await tester.tap(plan);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButtonFormField<String>));
@@ -508,6 +511,7 @@ void main() {
 
     await view('projects');
     expect(find.textContaining('Launch · Due'), findsOneWidget);
+    await tester.ensureVisible(plan);
     await tester.tap(plan);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButtonFormField<String>));
@@ -793,13 +797,50 @@ void main() {
       expect(find.text('Search the inbox'), findsOneWidget);
       expect(find.text('All tags'), findsNothing);
 
-      await tester.runAsync(
-        () => KnowledgeStore(repository).capture('New inbox note', 'Text'),
-      );
+      final captured = await tester.runAsync(() async {
+        await repository.save(
+          note.copy(tags: ['Inbox', 'Research']),
+          await repository.load(note.id),
+        );
+        return KnowledgeStore(repository).capture('New inbox note', 'Text');
+      });
       await tester.tap(find.byTooltip('Reload'));
       await waitKnowledge(
         tester,
         () => find.text('New inbox note').evaluate().isNotEmpty,
+      );
+      final row = find.widgetWithText(ListTile, 'New inbox note');
+      final organize = find.descendant(
+        of: row,
+        matching: find.byTooltip('Organize inbox file'),
+      );
+      await tester.ensureVisible(organize);
+      await tester.tap(organize);
+      final suggestion = find.widgetWithText(ActionChip, 'Research');
+      for (var i = 0; i < 150 && suggestion.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(suggestion);
+      await tester.tap(find.text('Save'));
+      await waitKnowledge(
+        tester,
+        () => find.text('New inbox note').evaluate().isEmpty,
+      );
+      final notes = (await tester.runAsync(repository.list))!;
+      expect(notes.singleWhere((note) => note.id == captured!.id).tags, [
+        'Research',
+      ]);
+      expect(
+        await tester.runAsync(
+          () async => MarkdownDocument.decode(
+            await repository.load(captured!.id),
+          ).source,
+        ),
+        'Text',
       );
       await tester.pumpWidget(const SizedBox());
     },
@@ -834,18 +875,63 @@ void main() {
       () => find.text('Research').evaluate().isNotEmpty,
     );
     await openSection(tester, 'Tags');
-    await tester.tap(find.text('#Research'));
+    final searchTags = find.widgetWithText(TextField, 'Search tags');
+    await tester.enterText(searchTags, 'Rese');
+    await tester.pump();
+    expect(find.text('#Inbox'), findsNothing);
+    await tester.tap(find.byTooltip('Rename or merge tag: Research'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Captured');
     await tester.tap(find.text('Save'));
     await waitKnowledge(
       tester,
-      () => find.text('#Captured').evaluate().isNotEmpty,
+      () => find.text('No matching tags.').evaluate().isNotEmpty,
     );
-    await openSection(tester, 'Search');
+    await tester.enterText(searchTags, 'Captured');
+    await tester.pump();
+    await tester.tap(find.text('#Captured'));
+    await waitKnowledge(
+      tester,
+      () => find.text('Source note').evaluate().isNotEmpty,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'quick capture can plan a to-do for tomorrow without the date picker',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showQuickTodoDialog(context, repository),
+                child: const Text('Quick to-do'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Quick to-do'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'To-do'),
+        'Plan tomorrow',
+      );
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Tomorrow'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await waitKnowledge(tester, () => true);
+      final todos = (await tester.runAsync(
+        KnowledgeStore(repository).quickTodos.read,
+      ))!;
+      expect(
+        todos.values.single.due,
+        journalDate(DateUtils.addDaysToDate(DateTime.now(), 1)),
+      );
+    },
+  );
 
   testWidgets('all tasks can filter completed tasks and save that status', (
     tester,
