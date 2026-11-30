@@ -715,6 +715,16 @@ class LocalNotebookRepository
     });
   }
 
+  Future<Notebook> saveMediaMetadata(Notebook note) => _serialize(() async {
+    await catalog.load();
+    final updated = note.copy(
+      modified: _clock(),
+      folderName: catalog.folderName(note.folderId),
+      clearFolder: note.folderId == null,
+    );
+    return _updateMediaArchive(_file(note.id).path, note.modified, updated);
+  });
+
   @override
   Future<void> delete(String id) => _serialize(() async {
     await _trashNotebook(_file(id).path);
@@ -1168,12 +1178,68 @@ void _writeNotebook(
     }
     archive.addFile(ArchiveFile('ink.json', bytes.length, bytes));
   }
+  _replaceNotebookArchive(path, (output) {
+    ZipEncoder().encodeStream(archive, output);
+  });
+}
+
+Future<Notebook> _updateMediaArchive(
+  String path,
+  DateTime expectedModified,
+  Notebook updated,
+) => Isolate.run(() {
+  final file = File(path);
+  final metadata = _readNotebookMetadata(file).note;
+  if (!metadata.isMedia ||
+      metadata.id != updated.id ||
+      metadata.paper != updated.paper ||
+      !metadata.modified.isAtSameMomentAs(expectedModified)) {
+    throw const FormatException(
+      'The media file changed. Reopen it before editing its details.',
+    );
+  }
+  if (metadata.title == updated.title &&
+      metadata.folderId == updated.folderId &&
+      metadata.folderName == updated.folderName &&
+      listEquals(metadata.tags, updated.tags)) {
+    return metadata;
+  }
+  _replaceNotebookArchive(path, (output) {
+    final input = InputFileStream(path, bufferSize: 64 * 1024);
+    try {
+      final original = ZipDecoder().decodeStream(input, verify: true);
+      final payload = original.find(metadata.payloadName);
+      if (payload == null ||
+          !payload.isFile ||
+          payload.isSymbolicLink ||
+          payload.size < 1 ||
+          payload.size > MediaFormat.maxBytes) {
+        throw const FormatException('Invalid media archive.');
+      }
+      final manifest = _metadataBytes(updated);
+      final archive = Archive()
+        ..addFile(ArchiveFile('manifest.json', manifest.length, manifest))
+        ..addFile(payload);
+      ZipEncoder().encodeStream(archive, output);
+    } finally {
+      input.closeSync();
+    }
+  }, beforeReplace: () => _checkpoint(path, updated.modified));
+  _pruneHistory(path);
+  return updated;
+}, debugName: 'noter:media-metadata');
+
+void _replaceNotebookArchive(
+  String path,
+  void Function(OutputFileStream output) encode, {
+  void Function()? beforeReplace,
+}) {
   final file = File(path), temporary = File('$path.tmp');
   file.parent.createSync(recursive: true);
   try {
     final output = OutputFileStream(temporary.path);
     try {
-      ZipEncoder().encodeStream(archive, output);
+      encode(output);
     } finally {
       output.closeSync();
     }
@@ -1188,6 +1254,7 @@ void _writeNotebook(
     } finally {
       handle.closeSync();
     }
+    beforeReplace?.call();
     temporary.renameSync(file.path);
   } finally {
     if (temporary.existsSync()) temporary.deleteSync();

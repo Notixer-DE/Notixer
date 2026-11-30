@@ -23,10 +23,12 @@ class MediaBridge(private val activity: FlutterActivity, messenger: BinaryMessen
     private var disposed = false
     private var captureReply: MethodChannel.Result? = null
     private var captureFile: File? = null
+    private var captureObserverReady = false
     private var permissionReply: MethodChannel.Result? = null
     private var recorder: MediaRecorder? = null
     private var recording: File? = null
     private var player: MediaPlayer? = null
+    private var seeking = false
     private var playerOwner: String? = null
     private var autoplay = false
     private var preparing: MethodChannel.Result? = null
@@ -38,9 +40,14 @@ class MediaBridge(private val activity: FlutterActivity, messenger: BinaryMessen
                     result.success(null); return@setMethodCallHandler
                 }
                 when (call.method) {
-                    "pendingCaptures" -> result.success(activity.cacheDir.listFiles()?.filter {
-                        (it.name.startsWith("capture-") || it.name.startsWith("voice-")) && it.length() > 0 && it != recording && it != captureFile
-                    }?.map { it.absolutePath } ?: emptyList<String>())
+                    "pendingCaptures" -> {
+                        captureObserverReady = true
+                        val unfinished = captureState.getString("pending", null)
+                        result.success(activity.cacheDir.listFiles()?.filter {
+                            (it.name.startsWith("capture-") || it.name.startsWith("voice-")) &&
+                                it.length() > 0 && it != recording && it != captureFile && it.absolutePath != unfinished
+                        }?.map { it.absolutePath } ?: emptyList<String>())
+                    }
                     "capture" -> capture(call.argument<Boolean>("video") == true, result)
                     "startRecording" -> {
                         if (recorder != null || recording != null || permissionReply != null) {
@@ -80,6 +87,7 @@ class MediaBridge(private val activity: FlutterActivity, messenger: BinaryMessen
                                 }
                             }
                         }
+                        audio.setOnSeekCompleteListener { if (player === it) seeking = false }
                         audio.setOnErrorListener { failed, _, _ ->
                             if (player === failed) {
                                 val reply = preparing
@@ -102,7 +110,15 @@ class MediaBridge(private val activity: FlutterActivity, messenger: BinaryMessen
                         result.success(null)
                     }
                     "seek" -> {
-                        if (preparing == null) player?.seekTo(call.argument<Int>("position") ?: 0)
+                        if (preparing == null) player?.let {
+                            seeking = true
+                            try {
+                                it.seekTo(call.argument<Int>("position") ?: 0)
+                            } catch (error: Exception) {
+                                seeking = false
+                                throw error
+                            }
+                        }
                         result.success(null)
                     }
                     "status" -> {
@@ -112,6 +128,7 @@ class MediaBridge(private val activity: FlutterActivity, messenger: BinaryMessen
                             "position" to (ready?.currentPosition ?: 0),
                             "duration" to (ready?.duration ?: 0),
                             "playing" to (ready?.isPlaying ?: false),
+                            "seeking" to seeking,
                             "recording" to (recorder != null),
                         ))
                     }
@@ -119,7 +136,10 @@ class MediaBridge(private val activity: FlutterActivity, messenger: BinaryMessen
                     "openVideo" -> {
                         val file = File(call.argument<String>("path") ?: error("Missing video path."))
                         val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.media", file)
-                        activity.startActivity(Intent(activity, MediaVideoActivity::class.java).setData(uri))
+                        activity.startActivity(Intent(activity, MediaVideoActivity::class.java).apply {
+                            data = uri
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        })
                         result.success(true)
                     }
                     else -> result.notImplemented()
@@ -132,7 +152,7 @@ class MediaBridge(private val activity: FlutterActivity, messenger: BinaryMessen
     }
 
     private fun capture(video: Boolean, result: MethodChannel.Result) {
-        if (captureReply != null || capturePermission != null) {
+        if (captureReply != null || capturePermission != null || captureFile != null) {
             result.error("BUSY", "The camera is already open.", null)
             return
         }
@@ -175,40 +195,61 @@ class MediaBridge(private val activity: FlutterActivity, messenger: BinaryMessen
         if (requestCode != 703) return false
         val reply = captureReply
         val file = captureFile ?: captureState.getString("pending", null)?.let { File(it) }
-        captureReply = null; captureFile = null
-        captureState.edit().remove("pending").apply()
+        captureReply = null
         if (resultCode != Activity.RESULT_OK || file == null) {
-            file?.delete(); reply?.success(null); return true
+            captureFile = null
+            captureState.edit().remove("pending").apply()
+            file?.delete()
+            reply?.success(null)
+            return true
         }
+        captureFile = file
         // Some camera apps return a content URI instead of honoring EXTRA_OUTPUT.
         Thread {
-            try {
-                if (file.length() == 0L && data?.data != null) {
-                    activity.contentResolver.openInputStream(data.data!!)?.use { input ->
-                        file.outputStream().use { output ->
-                            val buffer = ByteArray(65536)
-                            var total = 0L
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                if (total > 128L * 1024 * 1024) error("Media exceeds 128 MB.")
-                                output.write(buffer, 0, count)
-                            }
-                        }
-                    }
+            val result = runCatching {
+                if (file.length() == 0L) {
+                    data?.data?.let { source -> copyCapture(source, file) }
                 }
-                if (file.length() == 0L) { file.delete(); activity.runOnUiThread { if (!disposed && !activity.isDestroyed) reply?.success(null) } }
-                else activity.runOnUiThread {
-                    if (disposed || activity.isDestroyed) return@runOnUiThread
-                    if (reply != null) reply.success(file.absolutePath)
-                    else channel.invokeMethod("captureRecovered", file.absolutePath)
+                if (file.length() > 128L * 1024 * 1024) error("Media exceeds 128 MB.")
+                file.takeIf { it.length() != 0L }?.absolutePath
+            }
+            if (result.getOrNull() == null) file.delete()
+            activity.runOnUiThread {
+                if (captureFile == file) captureFile = null
+                if (captureState.getString("pending", null) == file.absolutePath) {
+                    captureState.edit().remove("pending").apply()
                 }
-            } catch (error: Exception) {
-                file.delete(); activity.runOnUiThread { if (!disposed && !activity.isDestroyed) reply?.error("CAPTURE", error.message, null) }
+                if (disposed || activity.isDestroyed) return@runOnUiThread
+                result.onSuccess { path ->
+                    if (reply != null) reply.success(path)
+                    else if (path != null && captureObserverReady) channel.invokeMethod("captureRecovered", path)
+                }.onFailure { reply?.error("CAPTURE", it.message, null) }
             }
         }.start()
         return true
+    }
+
+    private fun copyCapture(source: android.net.Uri, destination: File) {
+        val temporary = File.createTempFile("camera-transfer-", ".tmp", activity.cacheDir)
+        try {
+            val input = activity.contentResolver.openInputStream(source) ?: error("Could not read the capture.")
+            input.use {
+                temporary.outputStream().use { output ->
+                    val buffer = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        val count = it.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 128L * 1024 * 1024) error("Media exceeds 128 MB.")
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            if (!temporary.renameTo(destination)) error("Could not stage the capture.")
+        } finally {
+            temporary.delete()
+        }
     }
 
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray): Boolean {
@@ -265,11 +306,16 @@ class MediaBridge(private val activity: FlutterActivity, messenger: BinaryMessen
     private fun stopRecording() {
         val audio = recorder ?: return
         recorder = null
-        try { audio.stop() } catch (_: Exception) { recording?.delete() }
+        try { audio.stop() } catch (_: Exception) {
+            val failed = recording
+            recording = null
+            failed?.delete()
+        }
         finally { audio.release() }
     }
     private fun discardRecording() { stopRecording(); recording?.delete(); recording = null }
     private fun releasePlayer() {
+        seeking = false
         preparing?.error("CANCELLED", "Playback was cancelled.", null)
         preparing = null
         autoplay = false

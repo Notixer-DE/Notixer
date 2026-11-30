@@ -46,6 +46,74 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('QuickTime atoms and ID3-prefixed AAC use bounded signatures', () {
+    final mov = MediaFormat.of('mov')!;
+    final aac = MediaFormat.of('aac')!;
+    final quickTime = Uint8List.fromList([
+      0,
+      0,
+      0,
+      8,
+      ...'wide'.codeUnits,
+      0,
+      0,
+      0,
+      9,
+      ...'mdat'.codeUnits,
+      0,
+    ]);
+    expect(() => mov.validate(quickTime), returnsNormally);
+    final truncated = Uint8List.fromList(quickTime)..[11] = 24;
+    expect(() => mov.validate(truncated), throwsFormatException);
+    final taggedAac = Uint8List.fromList([
+      ...'ID3'.codeUnits,
+      4,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      1,
+      2,
+      255,
+      241,
+    ]);
+    expect(() => aac.validate(taggedAac), returnsNormally);
+    expect(
+      () => aac.validate(Uint8List.sublistView(taggedAac, 0, 11)),
+      throwsFormatException,
+    );
+    expect(
+      () => aac.validate(Uint8List.fromList(taggedAac)..[9] = 255),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'media metadata update streams the original payload and rejects stale edits',
+    () async {
+      final note = await a.create('Original', sampleAudio, paper: 'media:m4a');
+      final folder = await a.catalog.ensureFolder('Audio');
+      final updated = await a.saveMediaMetadata(
+        note.copy(title: 'Organized', folderId: folder.id, tags: ['Listening']),
+      );
+      expect(await a.load(updated.id), sampleAudio);
+      final saved = (await a.list()).single;
+      expect(saved.title, 'Organized');
+      expect(saved.folderName, 'Audio');
+      expect(saved.tags, ['Listening']);
+      await expectLater(
+        a.saveMediaMetadata(note.copy(title: 'Stale')),
+        throwsFormatException,
+      );
+      final history = await a.recovery(id: note.id);
+      final original = history.singleWhere((entry) => entry.note.id == note.id);
+      expect(original.note.title, 'Original');
+      expect(await a.recoveryPdf(original), sampleAudio);
+    },
+  );
+
   testWidgets('media tabs rename the file and move it to recoverable trash', (
     tester,
   ) async {
