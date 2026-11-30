@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' show Color, Offset;
+import 'dart:ui' show Color, Offset, Rect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf_document/pdf_document.dart';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart'
@@ -75,6 +75,41 @@ void main() {
     session.dispose();
     await repo.flush();
     await directory.delete(recursive: true);
+  });
+
+  test('large area revisions track edits before the first page listener', () {
+    final page = inkPageId(session.editing.document, 0);
+    const bounds = Rect.fromLTRB(0, 0, 12000, 12000);
+    final ink = session.ink;
+    expect(ink.areaRevision(page, bounds), 0);
+    ink.apply(InkEdit(add: [stroke(page)]));
+    expect(ink.areaRevision(page, bounds), 1);
+    expect(ink.pageChanges(page).value, 1);
+    ink.select(['test']);
+    expect(ink.restyleSelection(opacity: double.nan), isFalse);
+    expect(ink.areaRevision(page, bounds), 1);
+  });
+
+  test('PDF export preserves strokes between fragments of the same group', () {
+    final page = inkPageId(session.editing.document, 0);
+    final bottom = stroke(
+      page,
+      id: 'bottom',
+      order: 1,
+    ).transform(group: 'same');
+    final middle = stroke(page, id: 'middle', order: 2);
+    final top = stroke(page, id: 'top', order: 3).transform(group: 'same');
+    final exported = PdfDocument.open(
+      pdfWithInk(
+        session.editing.bytes,
+        InkDocument(generation: 'test', strokes: [top, bottom, middle]),
+      ),
+    );
+    expect(exported.page(0).annotations.map((a) => a.name), [
+      'noter-ink-bottom',
+      'noter-ink-middle',
+      'noter-ink-top',
+    ]);
   });
 
   test(

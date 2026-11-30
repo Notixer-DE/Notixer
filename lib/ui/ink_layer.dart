@@ -493,6 +493,7 @@ class _InkTileState extends State<_InkTile> {
   final _pending = <InkStroke>[];
   ui.Image? _image;
   int _epoch = 0;
+  int _rasterTicket = 0;
   bool _rendering = false, _scheduled = false, _failed = false;
 
   void _releaseImage() {
@@ -500,13 +501,21 @@ class _InkTileState extends State<_InkTile> {
     _image = null;
     if (old != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+      WidgetsBinding.instance.ensureVisualUpdate();
     }
   }
 
   @override
   void didUpdateWidget(_InkTile old) {
     super.didUpdateWidget(old);
+    if (old.cache != widget.cache) {
+      _rasterTicket++;
+      _scheduled = false;
+    }
     if (old.controller != widget.controller ||
+        old.page != widget.page ||
+        old.vectorOnly != widget.vectorOnly ||
+        old.cache != widget.cache ||
         old.bounds != widget.bounds ||
         old.origin != widget.origin ||
         old.viewSize != widget.viewSize ||
@@ -532,7 +541,8 @@ class _InkTileState extends State<_InkTile> {
       return;
     }
     _scheduled = true;
-    widget.cache.enqueueRaster(() => mounted, () {
+    final ticket = _rasterTicket;
+    widget.cache.enqueueRaster(() => mounted && ticket == _rasterTicket, () {
       _scheduled = false;
       if (mounted) _rasterize();
     }, urgent: _image != null);
@@ -630,8 +640,7 @@ class _InkTileState extends State<_InkTile> {
         ])
           s.id: s,
       };
-      final next = unique.values.toList()
-        ..sort((a, b) => a.order.compareTo(b.order));
+      final next = unique.values.toList()..sort(InkStroke.byOrder);
       final append =
           next.length >= _strokes.length &&
           Iterable<int>.generate(
@@ -669,7 +678,7 @@ class _InkTileState extends State<_InkTile> {
   @override
   void dispose() {
     _epoch++;
-    _image?.dispose();
+    _releaseImage();
     super.dispose();
   }
 }
