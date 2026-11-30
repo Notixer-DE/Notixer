@@ -381,27 +381,25 @@ void main() {
             buttons: kStylusContact | kPrimaryStylusButton,
           ),
         );
-        if (whole) {
-          final down = contact()!;
-          expect(
-            down.radius,
-            closeTo(
-              session.preferences.eraserRadius *
-                  bounds.width /
-                  pane.editing.document.page(0).cropBox.width,
-              .01,
-            ),
-          );
-          feed(
-            PointerMoveEvent(
-              pointer: 92,
-              kind: PointerDeviceKind.stylus,
-              position: start + const Offset(25, 0),
-              buttons: kStylusContact | kPrimaryStylusButton,
-            ),
-          );
-          expect(contact()!.center - down.center, const Offset(5, 0));
-        }
+        final down = contact()!;
+        expect(
+          down.radius,
+          closeTo(
+            session.preferences.eraserRadius *
+                bounds.width /
+                pane.editing.document.page(0).cropBox.width,
+            .01,
+          ),
+        );
+        feed(
+          PointerMoveEvent(
+            pointer: 92,
+            kind: PointerDeviceKind.stylus,
+            position: start + const Offset(25, 0),
+            buttons: kStylusContact | kPrimaryStylusButton,
+          ),
+        );
+        expect(contact()!.center - down.center, const Offset(5, 0));
         feed(
           PointerUpEvent(
             pointer: 92,
@@ -410,6 +408,7 @@ void main() {
           ),
         );
         expect(contact(), isNull);
+        await tester.pump();
         if (whole) {
           expect(session.ink.index.strokes, isEmpty);
           pane.editing.undo();

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
@@ -128,6 +129,40 @@ class InkPdfController extends PdfEditingController {
     late T result;
     run(() => result = action());
     return result;
+  }
+
+  VoidCallback? _pendingEraser;
+
+  /// The viewer commits the PDF part while it dispatches the same pointer up.
+  /// If no PDF annotation was hit, commit the vector part on its own.
+  void finishEraserWithPdf(VoidCallback finish) {
+    _commitPendingEraser();
+    _pendingEraser = finish;
+    scheduleMicrotask(() {
+      if (identical(_pendingEraser, finish)) _commitPendingEraser();
+    });
+  }
+
+  void _commitPendingEraser() {
+    final finish = _pendingEraser;
+    _pendingEraser = null;
+    finish?.call();
+  }
+
+  @override
+  bool sliceErase(int pageIndex, List<(double, double)> path) =>
+      _transaction(() {
+        try {
+          return super.sliceErase(pageIndex, path);
+        } finally {
+          _commitPendingEraser();
+        }
+      });
+
+  @override
+  void dispose() {
+    _pendingEraser = null;
+    super.dispose();
   }
 
   @override

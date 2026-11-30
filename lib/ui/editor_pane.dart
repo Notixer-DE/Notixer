@@ -86,6 +86,8 @@ class EditorPaneState extends State<EditorPane> {
   final _inkCache = InkPathCache();
   LiveInk? _liveInk;
   InkEraserGesture? _inkErase;
+  InkEraserGesture? _pendingInkErase;
+  final _wholeErasePreview = ValueNotifier<(int, List<PdfRect>)?>(null);
   PdfWholeStrokeEraser? _pdfWholeErase;
   final _eraserContact = ValueNotifier<EraserContact?>(null);
   InkMoveGesture? _inkMove;
@@ -1350,6 +1352,30 @@ class EditorPaneState extends State<EditorPane> {
             },
           ),
         ),
+      Positioned.fill(
+        child: IgnorePointer(
+          child: ValueListenableBuilder(
+            valueListenable: _wholeErasePreview,
+            builder: (context, preview, _) {
+              if (preview == null || preview.$1 != page) {
+                return const SizedBox.shrink();
+              }
+              final color = Theme.of(
+                context,
+              ).colorScheme.error.withValues(alpha: .22);
+              return Stack(
+                children: [
+                  for (final rect in preview.$2)
+                    Positioned.fromRect(
+                      rect: geometry.toViewRect(rect),
+                      child: ColoredBox(color: color),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
       for (var i = 0; i < annotations.length; i++)
         if (isTape(annotations[i]))
           Positioned.fromRect(
@@ -1647,12 +1673,12 @@ class EditorPaneState extends State<EditorPane> {
       }
       final p = _inkGeometry!.toPagePoint(event.position - _inkOrigin);
       if (event is PointerMoveEvent) {
-        if (wholeErasing) _updateEraserContact(event.position);
+        if (erasing) _updateEraserContact(event.position);
         if (_inkMove != null) {
           _inkMove!.update(Offset(p.$1, p.$2) - _inkMoveStart);
         } else if (erasing) {
           _inkErase!.add(Offset(p.$1, p.$2));
-          _pdfWholeErase?.add(Offset(p.$1, p.$2));
+          _addWholePdfErasePoint(Offset(p.$1, p.$2));
         } else {
           _inkPressure = _pressure(event);
           _liveInk!.add(p.$1, p.$2, _inkPressure);
@@ -1681,10 +1707,22 @@ class EditorPaneState extends State<EditorPane> {
                 });
               }
             });
-          } else if (erasing) {
+          } else if (erasing && (wholeErasing || canceled)) {
             widget.session.transaction(() {
               _pdfWholeErase?.finish(cancel: canceled);
               _inkErase!.finish(cancel: canceled);
+            });
+          } else if (erasing) {
+            final gesture = _inkErase!;
+            _pendingInkErase = gesture;
+            widget.session.editing.finishEraserWithPdf(() {
+              if (!identical(_pendingInkErase, gesture)) return;
+              _pendingInkErase = null;
+              try {
+                gesture.finish();
+              } catch (e) {
+                if (mounted) _showInkError(e);
+              }
             });
           } else if (canceled) {
             _liveInk!.cancel();
@@ -1696,11 +1734,10 @@ class EditorPaneState extends State<EditorPane> {
           _inkMove?.finish(cancel: true);
           _inkErase?.finish(cancel: true);
           _liveInk?.cancel();
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(content: Text('Could not commit handwriting: $e')),
-          );
+          _showInkError(e);
         } finally {
           _eraserContact.value = null;
+          _wholeErasePreview.value = null;
           _inkPointer = null;
           _inkPage = null;
           widget.session.setDrawingContact(this, false);
@@ -1797,13 +1834,14 @@ class EditorPaneState extends State<EditorPane> {
           widget.session.preferences.eraserRadius,
           wholeStroke: whole,
         );
+        _updateEraserContact(event.position);
         if (whole) {
-          _updateEraserContact(event.position);
           _pdfWholeErase = PdfWholeStrokeEraser(
             editing,
             page,
             widget.session.preferences.eraserRadius,
-          )..add(Offset(p.$1, p.$2));
+          );
+          _addWholePdfErasePoint(Offset(p.$1, p.$2));
         }
         _inkErase!.add(Offset(p.$1, p.$2));
         return whole;
@@ -1834,6 +1872,19 @@ class EditorPaneState extends State<EditorPane> {
 
   double _pressure(PointerEvent event) =>
       drawingPressure(event, sensitive: _pressureSensitive);
+
+  void _showInkError(Object error) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text('Could not commit handwriting: $error')),
+    );
+  }
+
+  void _addWholePdfErasePoint(Offset point) {
+    final gesture = _pdfWholeErase;
+    if (gesture != null && gesture.add(point)) {
+      _wholeErasePreview.value = (gesture.page, gesture.preview.toList());
+    }
+  }
 
   void _updateEraserContact(Offset globalPosition) {
     final box = _pdfKey.currentContext?.findRenderObject();
@@ -1880,9 +1931,12 @@ class EditorPaneState extends State<EditorPane> {
     _clearTransformPreview();
     _inkMove?.finish(cancel: true);
     _inkErase?.finish(cancel: true);
+    _pendingInkErase?.finish(cancel: true);
+    _pendingInkErase = null;
     _liveInk?.dispose();
     _inkCache.clear();
     _eraserContact.dispose();
+    _wholeErasePreview.dispose();
     widget.session.ink.removeListener(_inkSelectionChanged);
     editing.removeListener(_documentChanged);
     viewer.removeListener(_updatePageTiles);
