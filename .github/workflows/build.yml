@@ -126,10 +126,11 @@ jobs:
             else
               status=$?
             fi
-            if (( attempt == 3 )) || ! grep -Eq 'repo\.maven\.apache\.org.*status code 429' "$log"; then
+            if (( attempt == 3 )) || ! grep -Eq '(repo\.maven\.apache\.org|maven-central\.storage-download\.googleapis\.com).*status code 429' "$log"; then
               exit "$status"
             fi
-            echo 'Maven Central rate limited dependency downloads. Retrying the Android build.'
+            echo 'Maven Central rate limited dependency downloads. Retrying with the Google-hosted Central mirror.'
+            export NOTER_MAVEN_MIRROR=1
             sleep "$((30 * attempt))"
           done
       - name: Verify signature, app name and licenses and prepare download
