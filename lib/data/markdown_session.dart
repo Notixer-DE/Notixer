@@ -38,6 +38,22 @@ class MarkdownSession extends ChangeNotifier {
     _changed();
   }
 
+  Future<bool> saveDocument(MarkdownDocument value) async {
+    final previous = document;
+    final previousRevision = _revision;
+    update(value);
+    final editRevision = previousRevision + 1;
+    final saved = await save();
+    if (!saved && _revision == editRevision && _saved < editRevision) {
+      // This edit never reached disk. Preserve older pending edits and newer
+      // edits made during the write, if any.
+      document = previous;
+      _revision = previousRevision;
+      if (!_disposed) notifyListeners();
+    }
+    return saved;
+  }
+
   void rename(String title) {
     note = note.copy(title: title);
     _changed();

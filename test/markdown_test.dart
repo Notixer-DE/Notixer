@@ -5,12 +5,15 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noter/data/document_task.dart';
 import 'package:noter/data/file_gateway.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/markdown_library.dart';
 import 'package:noter/data/markdown_session.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
+import 'package:noter/data/quick_todos.dart';
+import 'package:noter/data/todo_items.dart';
 import 'package:noter/sync/notebook_sync.dart';
 
 import 'media_test.dart' show samplePng;
@@ -503,6 +506,71 @@ void main() {
       MarkdownDocument.decode(await repo.load(note.id)).source,
       'Edited during flush',
     );
+  });
+
+  test('a failed immediate task edit preserves prior unsaved text', () async {
+    final note = await library.create('Save');
+    final delayed = _DelayedRepository(repo)
+      ..first = false
+      ..fail = true;
+    final session = MarkdownSession(note, MarkdownDocument(''), delayed);
+    addTearDown(session.dispose);
+    session.update(MarkdownDocument('- [ ] Prior unsaved task'));
+    expect(
+      await session.saveDocument(MarkdownDocument('- [x] Prior unsaved task')),
+      isFalse,
+    );
+    expect(session.document.source, '- [ ] Prior unsaved task');
+    expect(session.dirty, isTrue);
+    delayed.fail = false;
+    expect(await session.save(), isTrue);
+    expect(
+      MarkdownDocument.decode(await repo.load(note.id)).source,
+      '- [ ] Prior unsaved task',
+    );
+  });
+
+  test('pasting a copied task retains a shared link and checked state', () {
+    final original = copyLinkedDocumentTask(
+      r'- [x] Buy \[tea\]',
+      3,
+      generateId: () => 'common-task',
+    );
+    final source = appendTodoItem('- [ ] Existing\r\n', original.clipboard);
+    final item = todoListItems(source).last;
+    expect(item.text, 'Buy [tea]');
+    expect(item.done, isTrue);
+    expect(documentTaskLinkId(source, item.offset), original.linkId);
+    expect(source.endsWith('\r\n'), isTrue);
+    final ordinary = appendTodoItem('', '- [ ] Plain label');
+    expect(todoListItems(ordinary).single.text, '- [ ] Plain label');
+  });
+
+  test('stopping a countdown clears its target and preserves elapsed time', () {
+    final now = DateTime.utc(2026, 1, 1);
+    final starting = updateDocumentTask(
+      '- [ ] Focus',
+      3,
+      timer: TodoTimerAction.start,
+      countdown: const Duration(minutes: 1),
+      now: now,
+    );
+    final stopped = updateDocumentTask(
+      starting,
+      3,
+      timer: TodoTimerAction.stop,
+      now: now.add(const Duration(minutes: 2)),
+    );
+    final restarted = updateDocumentTask(
+      stopped,
+      3,
+      timer: TodoTimerAction.start,
+      now: now.add(const Duration(minutes: 3)),
+    );
+    final todo = documentTask(restarted, 3, 'Focus', fallback: now);
+    expect(todo.countdownMilliseconds, isNull);
+    expect(todo.countdownEndAtWorkMilliseconds, isNull);
+    expect(todo.workMilliseconds, const Duration(minutes: 2).inMilliseconds);
   });
 
   test('close drains an edit made by a save-completion listener', () async {

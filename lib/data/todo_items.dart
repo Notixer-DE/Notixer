@@ -62,10 +62,15 @@ List<TodoListItem> todoListItems(String source) {
 }
 
 String appendTodoItem(String source, String text) {
-  final value = _encodeText(text);
-  if (value.isEmpty) return source;
+  final raw = text.trim();
+  if (raw.isEmpty) return source;
+  final isLinked =
+      !raw.contains(RegExp(r'[\r\n]')) &&
+      (raw.startsWith('- [ ]') || raw.startsWith('- [x]')) &&
+      markdownTaskOffsets(raw).contains(3) &&
+      documentTaskLinkId(raw, 3) != null;
   final newline = source.contains('\r\n') ? '\r\n' : '\n';
-  final item = '- [ ] $value$newline';
+  final item = isLinked ? '$raw$newline' : '- [ ] ${_encodeText(raw)}$newline';
   final separator = source.isEmpty || source.endsWith('\n') ? '' : newline;
   return '$source$separator$item';
 }

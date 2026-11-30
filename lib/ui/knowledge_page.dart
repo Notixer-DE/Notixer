@@ -554,6 +554,11 @@ class KnowledgePageState extends State<KnowledgePage> {
         current = current.afterQuickTodoTimerEdit(updated);
         if (mounted) unawaited(_syncTimerEdit());
       } else {
+        if (!await FileGateway.prepareClose()) {
+          throw const FormatException(
+            'Save open documents before changing a task timer.',
+          );
+        }
         final documentTask = await (widget.onChangeTask ?? _store.changeTask)(
           current.withTimer(
             timer: timer,
