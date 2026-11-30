@@ -168,6 +168,16 @@ void main() {
     expect(find.text('Time tracked'), findsOneWidget);
     expect(find.text('Start').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final ring = tester.getRect(find.byType(CircularProgressIndicator));
+    final time = tester.getRect(find.text('25:00'));
+    final label = tester.getRect(find.text('remaining'));
+    expect(ring.deflate(8).contains(time.topLeft), isTrue);
+    expect(ring.deflate(8).contains(label.bottomRight), isTrue);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -356,14 +366,16 @@ void main() {
     await tester.enterText(find.widgetWithText(TextFormField, 'Seconds'), '1');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('00:01 remaining'), findsOneWidget);
+    final clock = find.byKey(const ValueKey('focus-countdown-clock'));
+    expect(tester.widget<Text>(clock).data, '00:01');
+    expect(find.text('remaining'), findsOneWidget);
 
     await tester.tap(find.text('Start'));
     await waitKnowledge(
       tester,
       () => find.text('Time tracked · Running').evaluate().isNotEmpty,
     );
-    final remaining = tester.widget<Text>(find.text('00:01 remaining'));
+    final remaining = tester.widget<Text>(clock);
     final tracked = tester.widget<Text>(find.text('12:00'));
     expect(remaining.style!.fontSize!, greaterThan(tracked.style!.fontSize!));
     await tester.runAsync(

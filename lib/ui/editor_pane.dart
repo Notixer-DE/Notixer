@@ -810,7 +810,10 @@ class EditorPaneState extends State<EditorPane> {
           : '${schedule.concurrent ? "Concurrent ratings · " : ""}'
                 '${schedule.count} ${schedule.count == 1 ? 'rating' : 'ratings'} · due ${_date(schedule.due)}';
       final description = [widget.reviewProgress, detail].nonNulls.join(' · ');
+      final style = Theme.of(context).textTheme.bodySmall!;
+      final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
       return WorkspaceToolbar(
+        minHeight: fontSize * (style.height ?? 1.4) * 2 + 8,
         child: LayoutBuilder(
           builder: (context, constraints) => Row(
             children: [
@@ -824,11 +827,15 @@ class EditorPaneState extends State<EditorPane> {
                           width: 180,
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
-                            child: Text(
-                              description,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
+                            child: Tooltip(
+                              message: description,
+                              excludeFromSemantics: true,
+                              child: Text(
+                                description,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: style,
+                              ),
                             ),
                           ),
                         )

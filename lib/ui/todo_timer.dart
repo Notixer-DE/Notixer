@@ -266,12 +266,19 @@ class _TodoTimerState extends State<TodoTimer> {
           Tooltip(
             message: [status, _elapsedLabel(duration)].nonNulls.join(' · '),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 60),
-              child: Text(
-                _elapsedLabel(duration),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelSmall,
+              constraints: BoxConstraints(
+                maxWidth: (MediaQuery.sizeOf(context).width * .28).clamp(
+                  72,
+                  120,
+                ),
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  _elapsedLabel(duration),
+                  maxLines: 1,
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
               ),
             ),
           ),
@@ -451,32 +458,40 @@ class _FocusTimerState extends State<_FocusTimer> {
             child: Center(
               child: Semantics(
                 liveRegion: finished,
-                child: expanded && !finished
-                    ? FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Column(
+                label: finished ? 'Time is up' : '$time remaining',
+                excludeSemantics: true,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: finished
+                      ? Text('Time is up', style: text.headlineSmall)
+                      : Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
                               time,
-                              style: text.displayMedium?.copyWith(
-                                fontSize: dimension * .23,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                              key: const ValueKey('focus-countdown-clock'),
+                              style:
+                                  (expanded
+                                          ? text.displayMedium
+                                          : text.headlineSmall)
+                                      ?.copyWith(
+                                        fontSize: expanded
+                                            ? dimension * .23
+                                            : null,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
                             ),
-                            Text('remaining', style: text.titleMedium),
+                            Text(
+                              'remaining',
+                              style: expanded
+                                  ? text.titleMedium
+                                  : text.labelLarge,
+                            ),
                           ],
                         ),
-                      )
-                    : Text(
-                        finished ? 'Time is up' : '$time remaining',
-                        textAlign: TextAlign.center,
-                        style: expanded
-                            ? text.headlineMedium
-                            : text.headlineSmall,
-                      ),
+                ),
               ),
             ),
           ),
