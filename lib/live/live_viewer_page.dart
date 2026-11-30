@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show WebSocketException;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,13 +20,14 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
   final _model = LiveCanvasModel();
   final _snapshot = LiveSnapshotAssembly();
   WebSocketChannel? _socket;
+  StreamSubscription<void>? _subscription;
   Timer? _retry, _snapshotTimeout;
-  late final ({LiveChannel channel, String token}) _access;
+  late ({LiveChannel channel, String token}) _access;
   bool _presentation = false;
   int? _sequence;
   bool _waitingForSnapshot = true;
   int _attempts = 0;
-  bool _finished = false;
+  bool _finished = true;
   String _status = 'Connecting…';
 
   @override
@@ -35,11 +37,18 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
   }
 
   Future<void> _prepare() async {
+    if (!_finished) return;
+    setState(() {
+      _finished = false;
+      _attempts = 0;
+      _sequence = null;
+      _status = 'Connecting…';
+    });
     try {
       _access = await widget.join();
       if (mounted) await _connect();
     } catch (_) {
-      _end('Could not open this Live Canvas.');
+      if (mounted) _end('Could not open this Live Canvas.');
     }
   }
 
@@ -56,8 +65,8 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
       _socket = socket;
       _waitingForSnapshot = true;
       _waitForSnapshot(socket);
-      socket.stream
-          .asyncMap((message) async {
+      _subscription = socket.stream
+          .asyncMap<void>((message) async {
             if (_socket != socket || !mounted) return;
             switch (message) {
               case 'joined':
@@ -120,6 +129,13 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
             onError: (Object _) => _lost(socket),
             onDone: () => _lost(socket),
           );
+    } on WebSocketException catch (error) {
+      if (!mounted) return;
+      if (error.httpStatusCode == 404 || error.httpStatusCode == 410) {
+        _end('The Live Canvas broadcast ended or no longer exists.');
+      } else {
+        _lost(null);
+      }
     } catch (_) {
       _lost(null);
     }
@@ -132,10 +148,7 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
 
   void _lost(WebSocketChannel? socket) {
     if (_socket != socket || !mounted || _finished) return;
-    _socket = null;
-    _snapshotTimeout?.cancel();
-    _snapshot.reset();
-    if (socket != null) unawaited(socket.sink.close());
+    _closeConnection();
     _model.cancel(send: false);
     if (++_attempts > 12) {
       _end('The Live Canvas broadcast is unavailable or has expired.');
@@ -149,12 +162,20 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
   void _end(String status) {
     _finished = true;
     _retry?.cancel();
-    _snapshotTimeout?.cancel();
-    _snapshot.reset();
+    _closeConnection();
+    _model.cancel(send: false);
+    if (mounted) setState(() => _status = status);
+  }
+
+  void _closeConnection() {
     final socket = _socket;
     _socket = null;
+    final subscription = _subscription;
+    _subscription = null;
+    _snapshotTimeout?.cancel();
+    _snapshot.reset();
+    if (subscription != null) unawaited(subscription.cancel());
     if (socket != null) unawaited(socket.sink.close());
-    if (mounted) setState(() => _status = status);
   }
 
   void _fullscreen() => setState(() => _presentation = !_presentation);
@@ -162,11 +183,7 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
   @override
   void dispose() {
     _retry?.cancel();
-    _snapshotTimeout?.cancel();
-    _snapshot.reset();
-    final socket = _socket;
-    _socket = null;
-    if (socket != null) unawaited(socket.sink.close());
+    _closeConnection();
     _model.dispose();
     super.dispose();
   }
@@ -201,6 +218,8 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
                   padding: const EdgeInsets.all(8),
                   child: Semantics(liveRegion: true, child: Text(_status)),
                 ),
+              if (_finished)
+                TextButton(onPressed: _prepare, child: const Text('Retry')),
               Expanded(
                 child: Stack(
                   fit: StackFit.expand,

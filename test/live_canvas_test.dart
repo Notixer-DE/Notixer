@@ -11,6 +11,7 @@ import 'package:noter/data/ink.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/live/live_canvas.dart';
 import 'package:noter/live/live_host_page.dart';
+import 'package:noter/live/live_viewer_page.dart';
 import 'package:noter/sync/sync_controller.dart';
 import 'package:noter/live/live_channel.dart';
 import 'package:noter/sync/sync_crypto.dart';
@@ -19,6 +20,111 @@ import 'package:noter/ui/selection_transform_overlay.dart';
 import 'package:pdf/pdf.dart' show PdfPageFormat;
 
 void main() {
+  test('Live Canvas keeps rotated and oversized scaled ink within A4', () {
+    final stroke = InkStroke(
+      id: 'corner',
+      page: LiveCanvasModel.page,
+      order: 0,
+      color: 0xff123456,
+      width: 15,
+      points: Float32List.fromList([5, 10, .5, 70, 90, .5]),
+    );
+    final boundary = Rect.fromLTWH(
+      0,
+      0,
+      PdfPageFormat.a4.width,
+      PdfPageFormat.a4.height,
+    );
+    for (final transform in const [
+      SelectionTransform(origin: Offset(8, 8), delta: Offset(-300, -300)),
+      SelectionTransform(origin: Offset(8, 8), rotation: pi / 4),
+      SelectionTransform(origin: Offset(8, 8), scaleX: 18, scaleY: 20),
+    ]) {
+      final bounded = constrainLiveSelection(transform, [stroke]);
+      final moved = stroke.transform(
+        origin: bounded.origin,
+        scaleX: bounded.scaleX,
+        scaleY: bounded.scaleY,
+        rotation: bounded.rotation,
+        delta: bounded.delta,
+      );
+      expect(boundary.contains(moved.bounds.topLeft), isTrue);
+      expect(boundary.contains(moved.bounds.bottomRight), isTrue);
+    }
+  });
+
+  test(
+    'Live Channel preserves an HTTP 404 and opens a valid upgraded socket',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        if (request.uri.path.endsWith('/active')) {
+          final socket = await WebSocketTransformer.upgrade(request);
+          socket.listen((_) => socket.add('joined'));
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+        }
+      });
+      final address = Uri.parse('http://127.0.0.1:${server.port}');
+      final crypto = await SyncCrypto.create(
+        await SyncCrypto.generateRecoveryKey(),
+        'room',
+      );
+      await expectLater(
+        LiveChannel(address, 'expired', crypto).join('account-viewer', 'token'),
+        throwsA(
+          isA<WebSocketException>().having(
+            (error) => error.httpStatusCode,
+            'HTTP code',
+            404,
+          ),
+        ),
+      );
+      final channel = await LiveChannel(
+        address,
+        'active',
+        crypto,
+      ).join('account-viewer', 'token');
+      expect(await channel.stream.first, 'joined');
+      await channel.sink.close();
+    }, _RealHttp()),
+  );
+
+  testWidgets(
+    'a missing broadcast stops reconnecting and allows manual retry',
+    (tester) async {
+      final channel = await tester.runAsync(
+        () async => _MissingLiveChannel(
+          await SyncCrypto.create(
+            await SyncCrypto.generateRecoveryKey(),
+            'room',
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LiveViewerPage(
+            join: () async => (channel: channel!, token: 'token'),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.text('The Live Canvas broadcast ended or no longer exists.'),
+        findsOneWidget,
+      );
+      expect(channel!.attempts, 1);
+      await tester.pump(const Duration(seconds: 90));
+      expect(channel.attempts, 1);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(channel.attempts, 2);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('stylus pressure and the momentary eraser work on Live Canvas', (
     tester,
   ) async {
@@ -265,7 +371,10 @@ void main() {
       center + const Offset(-20, 20),
     ]);
     expect(model.ink.selected, [original.id]);
-    await gesture([center, center + const Offset(36, 10)]);
+    final moveOrigin =
+        tester.getCenter(find.bySemanticsLabel('Move selection')) -
+        const Offset(24, 0);
+    await gesture([moveOrigin, moveOrigin + const Offset(36, 10)]);
     final moved = model.ink.index.strokes.single;
     expect(moved.points[0], greaterThan(original.points[0]));
     expect(viewer.ink.index.strokes.single.points, moved.points);
@@ -572,3 +681,22 @@ void main() {
     },
   );
 }
+
+class _MissingLiveChannel extends LiveChannel {
+  _MissingLiveChannel(SyncCrypto crypto)
+    : super(Uri.parse('https://example.test'), 'room', crypto);
+
+  int attempts = 0;
+
+  @override
+  Future<Never> join(
+    String role,
+    String token, {
+    bool relayRouting = false,
+  }) async {
+    attempts++;
+    throw const WebSocketException('Unavailable', HttpStatus.notFound);
+  }
+}
+
+class _RealHttp extends HttpOverrides {}

@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:pdf/pdf.dart' show PdfPageFormat;
 import 'package:pdf_document/pdf_document.dart' show PdfDocument;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -28,9 +26,15 @@ enum _CanvasTool { pen, marker, eraser, lasso }
 final _viewerId = RegExp(r'^[a-f0-9]{32}$');
 
 class LiveHostPage extends StatefulWidget {
-  const LiveHostPage({super.key, required this.repository, required this.sync});
+  const LiveHostPage({
+    super.key,
+    required this.repository,
+    required this.sync,
+    this.onSaved,
+  });
   final LocalNotebookRepository repository;
   final SyncController sync;
+  final ValueChanged<Notebook>? onSaved;
 
   @override
   State<LiveHostPage> createState() => _LiveHostPageState();
@@ -43,6 +47,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
   Timer? _flush, _retry, _recoveryTimer;
   bool _relayRouting = false, _recoverAll = false, _recoveryReady = false;
   WebSocketChannel? _socket;
+  StreamSubscription<dynamic>? _subscription;
   LiveChannel? _session;
   LiveSessions? _sharing;
   String? _error;
@@ -58,7 +63,6 @@ class _LiveHostPageState extends State<LiveHostPage> {
   _CanvasTool _tool = _CanvasTool.pen;
   final _lasso = <Offset>[];
   InkMoveGesture? _move;
-  Offset? _lassoStart;
   bool _transforming = false, _invalidTransform = false;
   bool get _editingCanvas => _pointer != null || _transforming;
 
@@ -80,12 +84,12 @@ class _LiveHostPageState extends State<LiveHostPage> {
   @override
   void dispose() {
     _eraser?.finish(cancel: true);
+    _move?.finish(cancel: true);
     _model.dispose();
     _flush?.cancel();
     _retry?.cancel();
     _resetRecovery();
-    final socket = _socket;
-    if (socket != null) unawaited(socket.sink.close());
+    _closeConnection();
     final session = _session;
     final sharing = _sharing;
     if (session != null && sharing != null) {
@@ -176,29 +180,9 @@ class _LiveHostPageState extends State<LiveHostPage> {
   }
 
   void _updateLasso(Offset point) {
-    final start = _lassoStart;
-    if (start == null) {
-      _lassoStart = point;
-      if (_model.selectionBounds?.inflate(4).contains(point) == true) {
-        _move = InkMoveGesture(_model.ink);
-      } else {
-        _model.ink.select([]);
-        _lasso.add(point);
-      }
-    } else if (_move case final move?) {
-      final bounds = _model.selectionBounds!;
-      final offset = point - start;
-      final delta = Offset(
-        offset.dx.clamp(
-          math.min(0.0, -bounds.left),
-          math.max(0.0, PdfPageFormat.a4.width - bounds.right),
-        ),
-        offset.dy.clamp(
-          math.min(0.0, -bounds.top),
-          math.max(0.0, PdfPageFormat.a4.height - bounds.bottom),
-        ),
-      );
-      if ((delta - move.delta).distance >= 1) move.update(delta);
+    if (_lasso.isEmpty) {
+      _model.ink.select([]);
+      _lasso.add(point);
     } else if (_lasso.length < 512 && (point - _lasso.last).distance >= 2) {
       _lasso.add(point);
     }
@@ -206,14 +190,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
   }
 
   void _finishLasso({required bool cancel}) {
-    if (_move case final move?) {
-      _model.finishMove(move, cancel: cancel);
-    } else if (!cancel) {
-      _model.selectWithLasso(_lasso);
-    }
-    _move = null;
+    if (!cancel) _model.selectWithLasso(_lasso);
     _lasso.clear();
-    _lassoStart = null;
   }
 
   Widget _selectionOverlay(
@@ -224,7 +202,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
     bounds: bounds,
     toLocal: toLocal,
     toPage: toPage,
-    moveEnabled: false,
+    constrain: (value) =>
+        constrainLiveSelection(value, _move?.original ?? const []),
     onStart: () {
       if (_editingCanvas || _model.ink.selected.isEmpty) return;
       setState(() {
@@ -251,7 +230,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
       }
     },
     onFinish: (_, cancel) {
-      if (!_transforming) return;
+      if (!mounted || !_transforming) return;
       final rejected = !cancel && _invalidTransform;
       try {
         _model.finishMove(_move!, cancel: cancel || rejected);
@@ -326,7 +305,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
         return;
       }
       _socket = socket;
-      socket.stream.listen(
+      _subscription = socket.stream.listen(
         (data) {
           if (!mounted || _socket != socket) return;
           if (data == 'ended' || data == 'denied') {
@@ -370,11 +349,10 @@ class _LiveHostPageState extends State<LiveHostPage> {
 
   void _lost(LiveChannel session, WebSocketChannel? socket) {
     if (!mounted || _session != session || _socket != socket) return;
-    _socket = null;
+    _closeConnection();
     _viewers = 0;
     _queue.clear();
     _resetRecovery();
-    if (socket != null) unawaited(socket.sink.close());
     if (++_attempts > 12) {
       unawaited(_stopSharing('Sharing disconnected · Drawing locally'));
       return;
@@ -500,16 +478,23 @@ class _LiveHostPageState extends State<LiveHostPage> {
     }
   }
 
+  void _closeConnection() {
+    final subscription = _subscription;
+    _subscription = null;
+    final socket = _socket;
+    _socket = null;
+    if (subscription != null) unawaited(subscription.cancel());
+    if (socket != null) unawaited(socket.sink.close());
+  }
+
   void _clear(String status) {
     _retry?.cancel();
     _queue.clear();
     _resetRecovery();
-    final socket = _socket;
-    _socket = null;
+    _closeConnection();
     _session = null;
     _sharing = null;
     _viewers = 0;
-    if (socket != null) unawaited(socket.sink.close());
     if (mounted) setState(() => _status = status);
   }
 
@@ -536,6 +521,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
     final now = DateTime.now();
     final date = MaterialLocalizations.of(context).formatShortDate(now);
     final bytes = await createPaper('blank');
+    if (!mounted) return;
     final pdf = PdfDocument.open(bytes);
     final revision = _model.ink.sequence;
     _savedNote = await widget.repository.saveWithInk(
@@ -551,6 +537,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
       _model.documentForPage(inkPageId(pdf, 0)),
     );
     _savedSequence = revision;
+    widget.onSaved?.call(_savedNote!);
     if (mounted) {
       ScaffoldMessenger.of(
         context,
@@ -971,9 +958,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
                 lasso: List.of(_lasso),
                 selectionOverlay: _selectionOverlay,
                 transforming: _transforming,
-                selection: _model.selectionBounds?.shift(
-                  _move?.delta ?? Offset.zero,
-                ),
+                selection: _model.selectionBounds,
               ),
             ),
           ],
