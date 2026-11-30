@@ -477,7 +477,9 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
     _release();
     var checkbox = 0, heading = 0;
     final style = noterMarkdownStyle(context, zoom: widget.zoom);
-    final builder = MarkdownBuilder(
+    MarkdownBuilder makeBuilder(
+      Map<String, MarkdownElementBuilder> builders,
+    ) => MarkdownBuilder(
       delegate: this,
       selectable: true,
       styleSheet: style,
@@ -567,13 +569,17 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
         );
       },
       bulletBuilder: null,
-      builders: {
-        for (var level = 1; level <= 6; level++)
-          'h$level': _HeadingBuilder(() => widget.headingKeys[heading++]),
-      },
+      builders: builders,
       paddingBuilders: const {},
       listItemCrossAxisAlignment: MarkdownListItemCrossAxisAlignment.baseline,
     );
+    final builder = makeBuilder({
+      for (var level = 1; level <= 6; level++)
+        'h$level': _HeadingBuilder(
+          () => widget.headingKeys[heading++],
+          (element) => makeBuilder(const {}).build([element]).single,
+        ),
+    });
     _children = builder.build([widget.node]);
   }
 
@@ -639,8 +645,9 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
 }
 
 class _HeadingBuilder extends MarkdownElementBuilder {
-  _HeadingBuilder(this.keyFor);
+  _HeadingBuilder(this.keyFor, this.buildHeading);
   final GlobalKey Function() keyFor;
+  final Widget Function(md.Element) buildHeading;
   @override
   bool isBlockElement() => true;
   @override
@@ -652,7 +659,7 @@ class _HeadingBuilder extends MarkdownElementBuilder {
   ) => Padding(
     key: keyFor(),
     padding: const EdgeInsets.only(top: 12, bottom: 8),
-    child: Text(element.textContent, style: preferredStyle),
+    child: buildHeading(element),
   );
 }
 

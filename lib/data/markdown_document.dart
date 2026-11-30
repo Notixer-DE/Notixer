@@ -208,7 +208,9 @@ class WikiLinkSyntax extends md.InlineSyntax {
   bool onMatch(md.InlineParser parser, Match match) {
     final parts = match[1]!.split('|');
     final target = parts.first.trim();
-    final hash = target.indexOf('#');
+    final hash = target.length < 2
+        ? (target == '#' ? 0 : -1)
+        : target.lastIndexOf('#', target.length - 2);
     final title = hash < 0 ? target : target.substring(0, hash);
     final heading = hash < 0 ? null : target.substring(hash + 1);
     final slug = heading == null
@@ -324,10 +326,14 @@ class _Headings implements md.NodeVisitor {
   @override
   bool visitElementBefore(md.Element element) {
     if (RegExp(r'^h[1-6]$').hasMatch(element.tag)) {
-      final base = element.textContent
+      final title = element.textContent;
+      final normalized = title
           .toLowerCase()
           .replaceAll(RegExp(r'[^\p{L}\p{N}_\s-]', unicode: true), '')
           .replaceAll(RegExp(r'\s'), '-');
+      final base = normalized.contains(RegExp(r'[\p{L}\p{N}_]', unicode: true))
+          ? normalized
+          : 'heading-${sha256.convert(utf8.encode(title)).toString().substring(0, 12)}';
       var slug = base;
       var suffix = 1;
       while (!_used.add(slug)) {

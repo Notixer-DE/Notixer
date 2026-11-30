@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'widget_test.dart' show openWorkspaceFiles;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -131,7 +132,7 @@ void main() {
       expect(tester.widget<TextField>(title).readOnly, isTrue);
       await tester.tap(tasks.first);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Save'));
+      await tester.tap(find.byKey(const ValueKey('markdown-save')));
       await markdownIo(
         tester,
         () => find.byTooltip('Saved locally').evaluate().isNotEmpty,
@@ -307,7 +308,9 @@ void main() {
       );
       expect(
         tester.getCenter(noteList).dx,
-        lessThan(tester.getCenter(find.byTooltip('Save')).dx),
+        lessThan(
+          tester.getCenter(find.byKey(const ValueKey('markdown-save'))).dx,
+        ),
       );
       await tester.tap(noteList);
       await tester.pumpAndSettle();
@@ -603,7 +606,7 @@ void main() {
         () => find.text('Edited target').evaluate().isNotEmpty,
       );
       expect(source, findsNothing);
-      await tester.tap(find.byTooltip('Save'));
+      await tester.tap(find.byKey(const ValueKey('markdown-save')));
       await markdownIo(
         tester,
         () => find.byTooltip('Saved locally').evaluate().isNotEmpty,
@@ -627,7 +630,7 @@ void main() {
         matching: find.text('Other note'),
       );
       await markdownIo(tester, () => suggestion.evaluate().isNotEmpty);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       expect(
         tester.widget<TextField>(field).controller!.text,
@@ -637,7 +640,7 @@ void main() {
         tester.widget<TextField>(field).controller!.text,
         isNot(contains('[[')),
       );
-      await tester.enterText(field, '[[Other note#Target');
+      await tester.enterText(field, '[[Other#Target');
       await tester.pump(const Duration(milliseconds: 200));
       final heading = find.descendant(
         of: find.byType(WikiLinkSuggestions),
@@ -655,6 +658,45 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('preview headings retain selectable links and bold spans', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    String? followed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomScrollView(
+            controller: scroll,
+            slivers: [
+              MarkdownPreview(
+                document: MarkdownDocument('# **Bold** [guide](other.md)'),
+                scrollController: scroll,
+                onToggle: (_, _) {},
+                onFollow: (href) => followed = href,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final headings = find.byType(SelectableText);
+    await markdownIo(tester, () => headings.evaluate().isNotEmpty);
+    final span = tester.widget<SelectableText>(headings.first).textSpan!;
+    final textSpans = <TextSpan>[];
+    span.visitChildren((child) {
+      if (child is TextSpan) textSpans.add(child);
+      return true;
+    });
+    final bold = textSpans.singleWhere((child) => child.text == 'Bold');
+    expect(bold.style?.fontWeight, FontWeight.bold);
+    final link = textSpans.singleWhere((child) => child.text == 'guide');
+    expect(link.recognizer, isA<TapGestureRecognizer>());
+    (link.recognizer as TapGestureRecognizer).onTap!();
+    expect(followed, 'other.md');
+  });
 
   testWidgets('wiki suggestions stay inactive inside fenced code examples', (
     tester,
@@ -718,7 +760,7 @@ void main() {
     await tester.tap(find.byTooltip('Redo'));
     await tester.pumpAndSettle();
     expect(controller.text, 'Secondr Paragraph');
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(find.byKey(const ValueKey('markdown-save')));
     await markdownIo(
       tester,
       () => find.byTooltip('Saved locally').evaluate().isNotEmpty,
@@ -752,7 +794,7 @@ void main() {
       tester.widget<TextField>(field).controller!.text,
       '[Diese Stelle](<${b.documentPath}>) bleibt erhalten',
     );
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(find.byKey(const ValueKey('markdown-save')));
     await markdownIo(
       tester,
       () => find.byTooltip('Saved locally').evaluate().isNotEmpty,
