@@ -194,6 +194,8 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
   int get _matchCount =>
       _source ? _sourceMatches.length : _previewMatches.length;
   List<Notebook> _notes = [], _backlinks = [];
+  String? _outlineSource;
+  Future<List<MarkdownHeading>>? _outlineHeadings;
   List<LinkedTaskGroup> _linkedTasks = [];
   Map<String, bool> _lastLinkedTaskStates = {};
   Future<void> _linkedSyncQueue = Future.value();
@@ -1337,35 +1339,17 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     }
   }
 
-  Future<void> _outline() async {
-    final headings = markdownHeadingTargets(_text.text);
-    final slug = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Outline'),
-        content: SizedBox(
-          width: 400,
-          height: 360,
-          child: headings.isEmpty
-              ? const Center(child: Text('No headings yet.'))
-              : ListView(
-                  children: [
-                    for (final heading in headings)
-                      ListTile(
-                        contentPadding: EdgeInsets.only(
-                          left: (heading.level - 1) * 12.0,
-                        ),
-                        title: Text(heading.title),
-                        subtitle: Text('#${heading.slug}'),
-                        onTap: () => Navigator.pop(context, heading.slug),
-                      ),
-                  ],
-                ),
-        ),
+  Future<void> _outline() => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Note navigation'),
+      content: SizedBox(
+        width: 400,
+        height: 360,
+        child: _outlineAndBacklinks(dismiss: () => Navigator.of(context).pop()),
       ),
-    );
-    if (slug != null && mounted) await _anchor(slug);
-  }
+    ),
+  );
 
   Future<void> _insertTemplate({bool saveCurrent = false}) async {
     final store = KnowledgeStore(widget.repository);
@@ -1780,6 +1764,29 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     }
   });
 
+  Future<Notebook> _createWikiNote(String title) async {
+    if (_busy || _leaving) throw StateError('Another action is in progress.');
+    setState(() => _busy = true);
+    try {
+      final notes = await widget.repository.list();
+      final existing = notes
+          .where((note) => note.title.toLowerCase() == title.toLowerCase())
+          .toList();
+      if (existing.length > 1) {
+        throw StateError('Several notes already have this title.');
+      }
+      final note =
+          existing.singleOrNull ??
+          await MarkdownLibrary(widget.repository).create(title);
+      if (mounted) {
+        setState(() => _notes = existing.isEmpty ? [...notes, note] : notes);
+      }
+      return note;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   String _shortcutTooltip(String label, AppShortcut action, String fallback) =>
       widget.tabController?.shortcuts?.tooltip(label, action) ??
       '$label ($fallback)';
@@ -1820,8 +1827,8 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
           ),
           const ToolbarSeparator(),
         ],
+        tool('Outline and backlinks', Icons.list_alt_outlined, _outline),
         if (!_source && widget.tabController != null) ...[
-          tool('Outline and backlinks', Icons.list_alt_outlined, _outline),
           tool('Local graph', Icons.hub_outlined, _graphView),
         ] else ...[
           tool('Undo', Icons.undo, undo.value.canUndo ? undo.undo : null),
@@ -1945,33 +1952,102 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     );
   }
 
+  Widget _outlineAndBacklinks({VoidCallback? dismiss}) {
+    final source = _text.text;
+    if (source != _outlineSource) {
+      _outlineSource = source;
+      _outlineHeadings = Future.delayed(const Duration(milliseconds: 160), () {
+        if (!mounted || _outlineSource != source) return <MarkdownHeading>[];
+        return compute(markdownHeadingTargets, source);
+      });
+    }
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          const TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            labelPadding: EdgeInsets.symmetric(horizontal: 12),
+            tabs: [
+              Tab(text: 'Outline'),
+              Tab(text: 'Backlinks'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                FutureBuilder<List<MarkdownHeading>>(
+                  future: _outlineHeadings,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return const Center(
+                        child: Text('Could not load headings.'),
+                      );
+                    }
+                    final headings = snapshot.data;
+                    if (headings == null) return const SizedBox.shrink();
+                    if (headings.isEmpty) {
+                      return const Center(child: Text('No headings yet.'));
+                    }
+                    return ListView.builder(
+                      primary: false,
+                      itemCount: headings.length,
+                      itemBuilder: (context, index) {
+                        final heading = headings[index];
+                        return ListTile(
+                          contentPadding: EdgeInsetsDirectional.only(
+                            start: 12 + (heading.level - 1) * 8.0,
+                            end: 12,
+                          ),
+                          title: Text(
+                            heading.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: () {
+                            dismiss?.call();
+                            unawaited(_anchor(heading.slug));
+                          },
+                        );
+                      },
+                    );
+                  },
+                ),
+                if (_backlinks.isEmpty)
+                  const Center(child: Text('No backlinks yet.'))
+                else
+                  ListView.builder(
+                    primary: false,
+                    itemCount: _backlinks.length,
+                    itemBuilder: (context, index) {
+                      final note = _backlinks[index];
+                      return ListTile(
+                        leading: const Icon(Icons.link),
+                        title: Text(
+                          note.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () {
+                          dismiss?.call();
+                          unawaited(_open(note, anchor: ''));
+                        },
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _documentSidebar() => WorkspaceSidebar(
     child: Material(
       type: MaterialType.transparency,
-      child: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          ListTile(
-            leading: const Icon(Icons.format_list_bulleted),
-            title: const Text('Outline'),
-            onTap: _outline,
-          ),
-          const Divider(),
-          const ListTile(title: Text('Backlinks')),
-          if (_backlinks.isEmpty)
-            const ListTile(subtitle: Text('No backlinks yet.')),
-          for (final note in _backlinks)
-            ListTile(
-              leading: const Icon(Icons.link),
-              title: Text(
-                note.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () => _open(note, anchor: ''),
-            ),
-        ],
-      ),
+      child: _outlineAndBacklinks(),
     ),
   );
 
@@ -2294,6 +2370,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                                       notes: _notes,
                                       repository: widget.repository,
                                       focusNode: _focus,
+                                      onCreateNote: _createWikiNote,
                                       child: TextField(
                                         key: const ValueKey('markdown-source'),
                                         controller: _text,
@@ -2522,7 +2599,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                             ),
                             const PopupMenuItem(
                               value: 'outline',
-                              child: Text('Outline'),
+                              child: Text('Outline and backlinks'),
                             ),
                             const PopupMenuItem(
                               value: 'organize',

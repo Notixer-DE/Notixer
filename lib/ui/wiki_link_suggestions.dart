@@ -27,6 +27,7 @@ class WikiLinkSuggestions extends StatefulWidget {
     required this.notes,
     required this.repository,
     this.focusNode,
+    this.onCreateNote,
     this.child,
   });
   final TextEditingController controller;
@@ -34,6 +35,7 @@ class WikiLinkSuggestions extends StatefulWidget {
   final List<Notebook> notes;
   final NotebookRepository repository;
   final FocusNode? focusNode;
+  final Future<Notebook> Function(String title)? onCreateNote;
   final Widget? child;
   @override
   State<WikiLinkSuggestions> createState() => WikiLinkSuggestionsState();
@@ -47,9 +49,10 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
   Rect? _caret;
   bool _anchorScheduled = false;
   double _rowHeight = 56;
-  int _generation = 0, _selected = 0, _start = 0, _end = 0;
+  int _generation = 0, _selected = 0, _start = 0, _end = 0, _caretOffset = 0;
+  bool _creating = false;
   String? _active, _error;
-  List<({String label, String href, String detail})> _options = [];
+  List<({String label, String? href, String detail})> _options = [];
   @override
   void initState() {
     super.initState();
@@ -90,7 +93,14 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
       _hide();
       return;
     }
-    final end = value.selection.extentOffset;
+    final caret = value.selection.extentOffset;
+    if (caret > value.text.length) {
+      _hide();
+      return;
+    }
+    final end = caret >= 2 && value.text.substring(caret - 2, caret) == ']]'
+        ? caret - 2
+        : caret;
     final start = value.text.lastIndexOf('[[', end);
     if (start < 0 ||
         start + 2 > end ||
@@ -102,6 +112,7 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
     final unchanged = _active == query && _start == start && _end == end;
     _start = start;
     _end = end;
+    _caretOffset = caret;
     if (unchanged) {
       _updateCaret();
       return;
@@ -135,13 +146,11 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
   }
 
   Future<void> _find(String query, int generation) async {
-    final options = <({String label, String href, String detail})>[];
+    final options = <({String label, String? href, String detail})>[];
     try {
-      final allowed = await _allowsCompletion(
-        widget.controller.text,
-        _start,
-        _end,
-      );
+      final source = widget.controller.text;
+      final end = source.startsWith(']]', _end) ? _end + 2 : _end;
+      final allowed = await _allowsCompletion(source, _start, end);
       if (!mounted || generation != _generation) return;
       if (!allowed) {
         setState(() {
@@ -202,6 +211,17 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
             detail: note.documentPath,
           ));
         }
+        final title = query.trim();
+        if (widget.onCreateNote != null &&
+            title.isNotEmpty &&
+            title.characters.length <= 120 &&
+            separator < 0 &&
+            !RegExp(r'[\x00-\x1f\x7f]').hasMatch(title) &&
+            !fileMatches.any(
+              (note) => note.title.toLowerCase() == normalized,
+            )) {
+          options.add((label: title, href: null, detail: 'New Markdown note'));
+        }
       }
       if (mounted && generation == _generation) {
         setState(() {
@@ -246,14 +266,15 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
         (key == LogicalKeyboardKey.enter ||
             key == LogicalKeyboardKey.numpadEnter ||
             key == LogicalKeyboardKey.tab)) {
-      _insert(_selected);
+      unawaited(_insert(_selected));
       return true;
     }
     return false;
   }
 
-  void _insert(int index, {int? generation}) {
+  Future<void> _insert(int index, {int? generation}) async {
     if (!mounted ||
+        _creating ||
         (generation != null && generation != _generation) ||
         index < 0 ||
         index >= _options.length) {
@@ -263,7 +284,7 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
     final text = value.text;
     if (_active == null ||
         !value.selection.isCollapsed ||
-        value.selection.extentOffset != _end ||
+        value.selection.extentOffset != _caretOffset ||
         _start < 0 ||
         _end > text.length ||
         text.substring(_start, _end) != '[[$_active') {
@@ -271,12 +292,35 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
       return;
     }
     final option = _options[index];
+    final from = _start;
     final end = text.substring(_end).startsWith(']]') ? _end + 2 : _end;
-    final replacement = '[${markdownLabel(option.label)}](<${option.href}>)';
+    var href = option.href;
+    if (href == null) {
+      final source = widget.note;
+      _creating = true;
+      try {
+        final note = await widget.onCreateNote!(option.label);
+        if (!mounted ||
+            widget.note.id != source.id ||
+            widget.controller.text != text) {
+          return;
+        }
+        href = MarkdownLibrary.linkTo(source, note);
+      } catch (error) {
+        if (mounted && widget.note.id == source.id) {
+          setState(() => _error = 'Could not create the note: $error');
+          _updateCaret();
+        }
+        return;
+      } finally {
+        _creating = false;
+      }
+    }
+    final replacement = '[${markdownLabel(option.label)}](<$href>)';
     _active = null;
     widget.controller.value = TextEditingValue(
-      text: text.replaceRange(_start, end, replacement),
-      selection: TextSelection.collapsed(offset: _start + replacement.length),
+      text: text.replaceRange(from, end, replacement),
+      selection: TextSelection.collapsed(offset: from + replacement.length),
     );
     _hide();
   }
@@ -410,7 +454,9 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
             dense: true,
             selected: index == _selected,
             title: Text(
-              _options[index].label,
+              _options[index].href == null
+                  ? 'Create note: ${_options[index].label}'
+                  : _options[index].label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -419,7 +465,7 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            onTap: () => _insert(index, generation: generation),
+            onTap: () => unawaited(_insert(index, generation: generation)),
           ),
         ),
       ),
