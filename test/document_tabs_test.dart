@@ -159,8 +159,9 @@ void main() {
         expect(pane.viewer.zoom, closeTo(zoom, .001));
 
         await tester.tap(find.byTooltip('Open library and another note'));
-        await io();
-        await tester.tap(find.byKey(const ValueKey('workspace-today')));
+        final today = find.byKey(const ValueKey('workspace-today'));
+        await io(() => today.evaluate().isNotEmpty);
+        await tester.tap(today);
         await io();
         expect(find.byTooltip('Local library'), findsOneWidget);
         await tester.tap(find.byTooltip('Hide document tabs'));
