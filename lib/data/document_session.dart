@@ -315,14 +315,26 @@ class DocumentSession extends ChangeNotifier {
     return _tapes;
   }
 
-  List<TapeTarget> get dueTapes => tapes.where((tape) {
-    final schedule = note.learning.schedule(tape.id);
-    return schedule == null || schedule.isDue(_clock());
-  }).toList();
+  List<TapeTarget> get dueTapes {
+    final now = _clock();
+    final learning = note.learning;
+    return tapes.where((tape) {
+      final schedule = learning.schedule(tape.id);
+      return schedule == null || schedule.isDue(now);
+    }).toList()..sort((a, b) {
+      final order = ReviewSchedule.compareDue(
+        learning.schedule(a.id),
+        learning.schedule(b.id),
+      );
+      if (order != 0) return order;
+      final page = a.page.compareTo(b.page);
+      return page != 0 ? page : a.index.compareTo(b.index);
+    });
+  }
 
   /// Learning is not PDF undo state. Deletion hides a task; undoing deletion
   /// restores its existing progress rather than deleting assessments.
-  Future<bool> rateTape(String id, ReviewRating rating) {
+  Future<bool> rateTape(String id, ReviewRating rating, {DateTime? at}) {
     if (!tapes.any((tape) => tape.id == id)) {
       throw StateError('This study cover no longer exists.');
     }
@@ -331,7 +343,7 @@ class DocumentSession extends ChangeNotifier {
         id,
         rating,
         id: LocalNotebookRepository.newId(),
-        at: _clock(),
+        at: at ?? _clock(),
       ),
     );
     _learningRevision++;

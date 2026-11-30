@@ -226,6 +226,40 @@ void main() {
   );
 
   testWidgets(
+    'study continues on the same PDF page without rebuilding the editor',
+    (tester) async {
+      addTape(session.editing, 1, const PdfRect(50, 400, 230, 460));
+      await tester.runAsync(() => session.save());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudyPage(repository: repo, clock: () => now),
+        ),
+      );
+      await waitStudyIo(
+        tester,
+        () => find.text('Lecture · Page 2').evaluate().length == 2,
+      );
+      await tester.tap(find.text('Lecture · Page 2').first);
+      await waitStudyIo(
+        tester,
+        () => find.text('Reveal answer').evaluate().isNotEmpty,
+      );
+      final editor = tester.state(find.byType(EditorPage));
+      await tester.tap(find.text('Reveal answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remembered'));
+      await waitStudyIo(
+        tester,
+        () => find.textContaining('Review 2 · 1 due').evaluate().isNotEmpty,
+      );
+      expect(tester.state(find.byType(EditorPage)), same(editor));
+      expect(find.text('Reveal answer'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'global study queue continues to another note after a saved rating',
     (tester) async {
       final other = await tester.runAsync(() async {

@@ -5,7 +5,7 @@ import 'package:noter/data/learning.dart';
 void main() {
   final start = DateTime.utc(2026, 1, 1, 12);
   final tape = 'a' * 64;
-  test('version 1 intervals are deterministic, bounded and UTC-based', () {
+  test('review intervals are deterministic, bounded and UTC-based', () {
     var progress = const LearningProgress.empty();
     expect(progress.schedule(tape), isNull);
     progress = progress.assess(
@@ -37,7 +37,7 @@ void main() {
       id: 'unsure',
       at: progress.schedule(tape)!.due,
     );
-    expect(progress.schedule(tape)!.interval, const Duration(days: 1));
+    expect(progress.schedule(tape)!.interval, const Duration(days: 90));
     progress = progress.assess(
       tape,
       ReviewRating.again,
@@ -94,7 +94,7 @@ void main() {
     },
   );
 
-  test('clock going backwards never predates known causal parents', () {
+  test('a small clock difference respects the known causal parents', () {
     final baseline = const LearningProgress.empty().assess(
       tape,
       ReviewRating.known,
@@ -105,13 +105,51 @@ void main() {
       tape,
       ReviewRating.again,
       id: 'next',
-      at: start.subtract(const Duration(days: 1)),
+      at: start.subtract(const Duration(minutes: 2)),
     );
     expect(next.schedule(tape)!.due, start.add(const Duration(minutes: 10)));
     expect(
       next.events.singleWhere((e) => e.id == 'next').at,
-      start.subtract(const Duration(days: 1)),
+      start.subtract(const Duration(minutes: 2)),
     );
+  });
+
+  test('a corrected clock recovers a cover saved far into the future', () {
+    final future = const LearningProgress.empty().assess(
+      tape,
+      ReviewRating.known,
+      id: 'wrong_clock',
+      at: start.add(const Duration(days: 3650)),
+    );
+    expect(future.schedule(tape)!.isDue(start), isTrue);
+    final corrected = future.assess(
+      tape,
+      ReviewRating.unsure,
+      id: 'corrected',
+      at: start,
+    );
+    expect(corrected.schedule(tape)!.due, start.add(const Duration(hours: 12)));
+    expect(corrected.schedule(tape)!.isDue(start), isFalse);
+    expect(corrected.events.last.id, 'wrong_clock');
+    expect(corrected.schedule(tape)!.heads, ['corrected']);
+  });
+
+  test('forgotten retries and overdue ratings precede new covers', () {
+    final fresh = const LearningProgress.empty();
+    final unsure = fresh
+        .assess(tape, ReviewRating.unsure, id: 'unsure', at: start)
+        .schedule(tape)!;
+    final known = fresh
+        .assess(tape, ReviewRating.known, id: 'known', at: start)
+        .schedule(tape)!;
+    final retry = fresh
+        .assess(tape, ReviewRating.again, id: 'again', at: known.due)
+        .schedule(tape)!;
+    expect(unsure.interval, const Duration(hours: 4));
+    expect(known.interval, const Duration(days: 1));
+    final queue = <ReviewSchedule?>[null, known, unsure, retry]
+      ..sort(ReviewSchedule.compareDue);
+    expect(queue, [retry, unsure, known, null]);
   });
 
   test(

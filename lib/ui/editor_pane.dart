@@ -50,6 +50,7 @@ class EditorPane extends StatefulWidget {
     this.initialTapeId,
     this.onReviewRated,
     this.reviewProgress,
+    this.reviewClock,
     this.onOpenSourceNote,
     this.shortcuts,
   });
@@ -62,8 +63,9 @@ class EditorPane extends StatefulWidget {
   final String? initialTapeId;
   final VoidCallback? onModeChanged;
   final VoidCallback onActivate;
-  final VoidCallback? onReviewRated;
+  final Future<void> Function()? onReviewRated;
   final String? reviewProgress;
+  final DateTime Function()? reviewClock;
   final Future<void> Function(Notebook)? onOpenSourceNote;
   final Future<bool> Function()? onSaveAll;
   @override
@@ -705,7 +707,10 @@ class EditorPaneState extends State<EditorPane> {
         !_revealed.contains(id)) {
       return;
     }
-    await _saveRating(id, () => widget.session.rateTape(id, rating));
+    await _saveRating(
+      id,
+      () => widget.session.rateTape(id, rating, at: widget.reviewClock?.call()),
+    );
   }
 
   Future<void> _saveRating(String id, Future<bool> Function() save) async {
@@ -728,7 +733,7 @@ class EditorPaneState extends State<EditorPane> {
         );
       }
       if (widget.onReviewRated case final rated?) {
-        rated();
+        await rated();
       } else {
         final next = widget.session.dueTapes
             .where((t) => t.id != id)
