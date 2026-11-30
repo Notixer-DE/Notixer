@@ -1241,21 +1241,27 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 Flexible(
                   child: Semantics(
                     selected: index == _selected,
-                    child: TextButton(
-                      key: ValueKey('document-tab-${tab.note.id}'),
-                      onPressed: _busy ? null : () => _select(index),
-                      child: Text(
-                        '${tab.controller.dirty ? '• ' : ''}${tab.controller.title}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    child: SizedBox(
+                      height: 48,
+                      child: TextButton(
+                        key: ValueKey('document-tab-${tab.note.id}'),
+                        onPressed: _busy ? null : () => _select(index),
+                        child: Text(
+                          '${tab.controller.dirty ? '• ' : ''}${tab.controller.title}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Close tab: ${tab.controller.title}',
-                  onPressed: _busy ? null : () => closeNotebook(tab.note.id),
-                  icon: const Icon(Icons.close, size: 18),
+                SizedBox.square(
+                  dimension: 48,
+                  child: IconButton(
+                    tooltip: 'Close tab: ${tab.controller.title}',
+                    onPressed: _busy ? null : () => closeNotebook(tab.note.id),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
                 ),
               ],
             ),
