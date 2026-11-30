@@ -729,9 +729,13 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     setState(() => _busy = true);
     try {
       if (!await saveAll() || !mounted) return;
-      if (_selected >= 0) _tabs[_selected].controller.deactivate();
+      final returningFromDocument = _selected >= 0;
+      if (returningFromDocument) _tabs[_selected].controller.deactivate();
       _workspaceFocus.requestFocus();
-      setState(() => _selected = -1);
+      setState(() {
+        _selected = -1;
+        if (returningFromDocument) _homeRevision++;
+      });
       await _library.refresh?.call();
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -755,6 +759,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
         } else if (_selected > index) {
           _selected--;
         }
+        _homeRevision++;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         tab.controller.dispose();

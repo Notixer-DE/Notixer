@@ -745,6 +745,32 @@ void main() {
     },
   );
 
+  test(
+    'PDF searches over the hit limit still cache all indexable pages',
+    () async {
+      final pdf = pw.Document()
+        ..addPage(
+          pw.Page(build: (_) => pw.Text(List.filled(60, 'common').join(' '))),
+        )
+        ..addPage(pw.Page(build: (_) => pw.Text('Distinct ending')));
+      final note = await repository.create('Reference', await pdf.save());
+      final common = await store.scan(const KnowledgeView('', query: 'common'));
+      expect(common.hits.length, 50);
+      expect(common.warnings.single, contains('first 50 matches'));
+      final cached = File(
+        '${directory.path}/$knowledgeIndexFolderName/${note.id}.json',
+      );
+      expect(await cached.exists(), isTrue);
+      final marker = DateTime.utc(2000);
+      await cached.setLastModified(marker);
+      final ending = await store.scan(
+        const KnowledgeView('', query: 'Distinct ending'),
+      );
+      expect(ending.hits.single.anchor, 'page=2');
+      expect((await cached.lastModified()).toUtc(), marker);
+    },
+  );
+
   test('index survives reopening and refreshes only affected notes', () async {
     final note = await store.capture('Markdown', '# Article\n- [ ] Alpha');
     final pdf = pw.Document()

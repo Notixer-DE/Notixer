@@ -367,16 +367,29 @@ class _KnowledgeIndex {
     if (cached != null) return searchPdfPageTexts(cached, term, limit: 50);
     final document = validatePdf(_load(note, file));
     final pages = <String>[];
+    final remaining = extractPdfSearchPageTexts(document).iterator;
     var size = 0;
+    void remember(String text) {
+      size += text.length + 1;
+      if (size <= _maxIndexEntryBytes) pages.add(text);
+    }
+
     Iterable<String> collect() sync* {
-      for (final text in extractPdfSearchPageTexts(document)) {
-        size += text.length + 1;
-        if (size <= _maxIndexEntryBytes) pages.add(text);
+      while (remaining.moveNext()) {
+        final text = remaining.current;
+        remember(text);
         yield text;
       }
     }
 
     final result = searchPdfPageTexts(collect(), term, limit: 50);
+    // The result limit may stop the matcher early. Finish a cacheable index
+    // once, so a later query can use text from pages after that limit.
+    if (result.truncated) {
+      while (size <= _maxIndexEntryBytes && remaining.moveNext()) {
+        remember(remaining.current);
+      }
+    }
     if (pages.length == document.pageCount) _write(entry, stamp, pages);
     return result;
   }
