@@ -314,7 +314,7 @@ class _LibraryGraphPageState extends State<LibraryGraphPage> {
             children: [
               Positioned.fill(
                 child: ColoredBox(
-                  color: NoterTheme.workspace,
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   child: InteractiveViewer(
                     transformationController: _transform,
                     constrained: false,
@@ -433,15 +433,24 @@ class _LibraryGraphPageState extends State<LibraryGraphPage> {
   }
 
   Widget _nodeTile(LibraryGraphNode node) {
+    final scheme = Theme.of(context).colorScheme;
+    final tagSurface = scheme.brightness == Brightness.dark
+        ? scheme.tertiaryContainer
+        : const Color(0xFFFFE8C2);
     final faded =
         _query.isNotEmpty && !node.label.toLowerCase().contains(_query);
-    Color tint(Color foreground) =>
-        faded ? Color.lerp(NoterTheme.workspace, foreground, .25)! : foreground;
+    Color tint(Color foreground) => faded
+        ? Color.lerp(
+            Theme.of(context).colorScheme.surfaceContainerHighest,
+            foreground,
+            .25,
+          )!
+        : foreground;
     final radius = BorderRadius.circular(node.isTag ? 28 : 8);
     return Tooltip(
       message: node.label,
       child: Material(
-        color: tint(node.isTag ? const Color(0xFFFFE8C2) : Colors.white),
+        color: tint(node.isTag ? tagSurface : scheme.surface),
         elevation: faded ? 0 : 1,
         borderRadius: radius,
         child: InkWell(
@@ -470,7 +479,7 @@ class _LibraryGraphPageState extends State<LibraryGraphPage> {
                       ? Icons.description_outlined
                       : Icons.picture_as_pdf_outlined,
                   size: 18,
-                  color: tint(NoterTheme.accentStrong),
+                  color: tint(Theme.of(context).colorScheme.onPrimaryContainer),
                 ),
                 const SizedBox(width: 6),
                 Expanded(

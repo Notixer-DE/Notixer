@@ -40,12 +40,12 @@ class LibraryNavigation extends StatelessWidget {
           ),
           onTap: enabled ? () => onFolder(id) : null,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-          selectedTileColor: NoterTheme.active,
+          selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
         );
     return WorkspaceSidebar(
       showDivider: showDivider,
       child: Material(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         child: ListTileTheme(
           data: ListTileThemeData(
             minLeadingWidth: 18,
@@ -57,14 +57,14 @@ class LibraryNavigation extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.all(12),
             children: [
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(16, 12, 16, 16),
                 child: Text(
                   'LIBRARY',
                   style: TextStyle(
                     letterSpacing: .8,
                     fontSize: 10,
-                    color: NoterTheme.muted,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -81,12 +81,12 @@ class LibraryNavigation extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               ListTile(
-                title: const Text(
+                title: Text(
                   'FOLDERS',
                   style: TextStyle(
                     fontSize: 10,
                     letterSpacing: .8,
-                    color: NoterTheme.muted,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
                 trailing: IconButton(
@@ -103,14 +103,14 @@ class LibraryNavigation extends StatelessWidget {
                   notes.where((n) => n.folderId == f.id).length,
                 ),
               if (tags.isNotEmpty) ...[
-                const Padding(
+                Padding(
                   padding: EdgeInsets.fromLTRB(16, 24, 16, 12),
                   child: Text(
                     'TAGS',
                     style: TextStyle(
                       fontSize: 10,
                       letterSpacing: .8,
-                      color: NoterTheme.muted,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ),

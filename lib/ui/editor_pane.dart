@@ -542,13 +542,13 @@ class EditorPaneState extends State<EditorPane> {
                   decoration: BoxDecoration(
                     border: Border.all(
                       color: viewer.currentPage == index
-                          ? NoterTheme.accent
-                          : NoterTheme.border,
+                          ? Theme.of(context).colorScheme.primary
+                          : Theme.of(context).colorScheme.outlineVariant,
                       width: 1,
                     ),
                     color: viewer.currentPage == index
-                        ? NoterTheme.active
-                        : Colors.white,
+                        ? Theme.of(context).colorScheme.primaryContainer
+                        : Theme.of(context).colorScheme.surface,
                   ),
                   child: AspectRatio(
                     aspectRatio: page.rotation % 180 == 0
@@ -703,7 +703,7 @@ class EditorPaneState extends State<EditorPane> {
                     : Icons.check_circle_outline,
                 color: widget.session.error != null
                     ? Theme.of(context).colorScheme.error
-                    : NoterTheme.accent,
+                    : Theme.of(context).colorScheme.primary,
               ),
             ),
           ),
@@ -1359,9 +1359,11 @@ class EditorPaneState extends State<EditorPane> {
                         child: IgnorePointer(
                           child: Container(
                             decoration: BoxDecoration(
-                              color: NoterTheme.accent.withValues(alpha: .13),
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.primary.withValues(alpha: .13),
                               border: Border.all(
-                                color: NoterTheme.accent,
+                                color: Theme.of(context).colorScheme.primary,
                                 width: 2,
                               ),
                             ),
@@ -2075,16 +2077,17 @@ class EditorPaneState extends State<EditorPane> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
+      final colors = Theme.of(context).colorScheme;
       final viewerTheme = PdfViewerThemeData(
-        canvasColor: NoterTheme.workspace,
+        canvasColor: colors.surfaceContainerHighest,
         selectionColor: NoterTheme.accent.withValues(alpha: .16),
         selectionHandleColor: NoterTheme.accent,
         annotationChromeColor: NoterTheme.accent,
         elementChromeColor: NoterTheme.accent,
         searchMatchColor: NoterTheme.markupYellow.withValues(alpha: .4),
         currentSearchMatchColor: NoterTheme.markupYellow.withValues(alpha: .75),
-        chipColor: Colors.white,
-        chipForegroundColor: NoterTheme.ink,
+        chipColor: colors.surface,
+        chipForegroundColor: colors.onSurface,
       );
       final compact =
           constraints.maxHeight < 360 ||
@@ -2175,9 +2178,13 @@ class EditorPaneState extends State<EditorPane> {
               ),
             if (widget.showChrome && _mode != _Mode.normal && !_learning)
               Container(
-                decoration: const BoxDecoration(
-                  color: NoterTheme.workspace,
-                  border: Border(bottom: BorderSide(color: NoterTheme.border)),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
+                  ),
                 ),
                 padding: const EdgeInsets.only(left: 12),
                 child: Row(
@@ -2275,7 +2282,9 @@ class EditorPaneState extends State<EditorPane> {
                           SinglePageView(
                             viewer: viewer,
                             editing: editing,
-                            background: NoterTheme.workspace,
+                            background: Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerHighest,
                             canSwipe: () =>
                                 !widget.session.preferences.fingerDrawsInk &&
                                 _mode == _Mode.normal &&
@@ -2293,7 +2302,7 @@ class EditorPaneState extends State<EditorPane> {
                                   for (final tool in _paneTools)
                                     tool: ?pdfEditToolShortcuts[tool],
                                 },
-                                backgroundColor: NoterTheme.workspace,
+                                backgroundColor: colors.surfaceContainerHighest,
                                 pageColor: Colors.white,
                                 presenter: NoterTextSelectionPresenter(
                                   hideAnnotationActions: () =>
@@ -2325,7 +2334,9 @@ class EditorPaneState extends State<EditorPane> {
                             key: _pdfKey,
                             controller: editing,
                             viewerController: viewer,
-                            backgroundColor: NoterTheme.workspace,
+                            backgroundColor: Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerHighest,
                             pageColor: Colors.white,
                             viewerTheme: viewerTheme,
                             showSaveButton: false,

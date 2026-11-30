@@ -58,9 +58,11 @@ class DocumentWorkspace extends StatefulWidget {
     super.key,
     required this.repository,
     this.initialArea = WorkspaceArea.today,
+    this.onAppearanceChanged,
   });
   final LocalNotebookRepository repository;
   final WorkspaceArea initialArea;
+  final ValueChanged<ThemeMode>? onAppearanceChanged;
   @override
   State<DocumentWorkspace> createState() => DocumentWorkspaceState();
 }
@@ -585,6 +587,38 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   showLicensePage(context: context, applicationName: 'Notixer');
                 }),
                 const Divider(),
+                if (widget.onAppearanceChanged != null)
+                  ListTile(
+                    leading: const Icon(Icons.brightness_6_outlined),
+                    title: const Text('Appearance'),
+                    subtitle: const Text('On this device'),
+                    trailing: DropdownButton<ThemeMode>(
+                      value: ThemeMode.values.byName(display.appearance),
+                      items: const [
+                        DropdownMenuItem(
+                          value: ThemeMode.system,
+                          child: Text('System'),
+                        ),
+                        DropdownMenuItem(
+                          value: ThemeMode.light,
+                          child: Text('Light'),
+                        ),
+                        DropdownMenuItem(
+                          value: ThemeMode.dark,
+                          child: Text('Dark'),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value == null) return;
+                        _action(() async {
+                          await display.set('appearance', value.name);
+                          if (!mounted) return;
+                          widget.onAppearanceChanged?.call(value);
+                          setState(() {});
+                        });
+                      },
+                    ),
+                  ),
                 SwitchListTile(
                   title: const Text('Show folders in Files'),
                   subtitle: const Text('On wide screens'),

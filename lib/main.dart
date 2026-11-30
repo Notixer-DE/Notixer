@@ -30,12 +30,26 @@ void main() {
   runApp(const NoterApp());
 }
 
-class NoterApp extends StatelessWidget {
-  const NoterApp({super.key, this.repository});
+class NoterApp extends StatefulWidget {
+  const NoterApp({super.key, this.repository, this.navigatorKey, this.builder});
   final LocalNotebookRepository? repository;
+  final GlobalKey<NavigatorState>? navigatorKey;
+  final TransitionBuilder? builder;
+  @override
+  State<NoterApp> createState() => _NoterAppState();
+}
+
+class _NoterAppState extends State<NoterApp> {
+  ThemeMode _appearance = ThemeMode.system;
+
+  void _appearanceChanged(ThemeMode value) {
+    if (mounted && _appearance != value) setState(() => _appearance = value);
+  }
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Notixer',
+    navigatorKey: widget.navigatorKey,
     debugShowCheckedModeBanner: false,
     locale: const Locale('en'),
     supportedLocales: const [Locale('en')],
@@ -46,17 +60,28 @@ class NoterApp extends StatelessWidget {
       DartPdfEditorLocalizations.delegate,
     ],
     theme: NoterTheme.light,
-    builder: (context, child) => Theme(
-      data: NoterTheme.forWindow(context),
-      child: child ?? const SizedBox.shrink(),
+    darkTheme: NoterTheme.dark,
+    themeMode: _appearance,
+    builder: (context, child) {
+      final themed = Builder(
+        builder: (context) => Theme(
+          data: NoterTheme.forWindow(context),
+          child: child ?? const SizedBox.shrink(),
+        ),
+      );
+      return widget.builder?.call(context, themed) ?? themed;
+    },
+    home: _Startup(
+      repository: widget.repository,
+      onAppearanceChanged: _appearanceChanged,
     ),
-    home: _Startup(repository: repository),
   );
 }
 
 class _Startup extends StatefulWidget {
-  const _Startup({this.repository});
+  const _Startup({this.repository, required this.onAppearanceChanged});
   final LocalNotebookRepository? repository;
+  final ValueChanged<ThemeMode> onAppearanceChanged;
   @override
   State<_Startup> createState() => _StartupState();
 }
@@ -88,7 +113,10 @@ class _StartupState extends State<_Startup> {
           ),
         );
     await repository.directory.create(recursive: true);
+    final display = repository.catalog.displayPreferences;
+    await display.load();
     if (mounted) {
+      widget.onAppearanceChanged(ThemeMode.values.byName(display.appearance));
       _opened = repository;
       _backups = AutomaticBackupScheduler(
         repository,
@@ -142,7 +170,10 @@ class _StartupState extends State<_Startup> {
           ),
         );
       }
-      return DocumentWorkspace(repository: snapshot.data!);
+      return DocumentWorkspace(
+        repository: snapshot.data!,
+        onAppearanceChanged: widget.onAppearanceChanged,
+      );
     },
   );
 }

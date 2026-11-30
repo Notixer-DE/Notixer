@@ -34,7 +34,7 @@ class NotebookCover extends StatelessWidget {
       child: ExcludeSemantics(
         child: Container(
           height: height,
-          color: NoterTheme.workspace,
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
           child: Stack(
             children: [
               Center(
@@ -45,7 +45,9 @@ class NotebookCover extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(5),
-                    border: Border.all(color: NoterTheme.border),
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: media != null
@@ -68,7 +70,9 @@ class NotebookCover extends StatelessWidget {
                 top: 12,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: .9),
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surface.withValues(alpha: .9),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Padding(
