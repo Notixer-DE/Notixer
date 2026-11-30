@@ -23,19 +23,51 @@ class MarkdownLibrary {
         paper: 'markdown',
       );
 
+  static final _restoreDirectory = RegExp(r'^restored-[a-z0-9]+-[a-z0-9]+$');
+
+  static String wikiCollection(Notebook note) => note.documentPath
+      .split('/')
+      .takeWhile(_restoreDirectory.hasMatch)
+      .map((segment) => '$segment/')
+      .join();
+
+  static Notebook? resolveWiki(
+    String title,
+    String collection,
+    List<Notebook>? Function(String path) paths,
+    List<Notebook>? Function(String title) titles,
+  ) {
+    // An explicit path can address any collection. A title is local to the
+    // source collection so restored copies cannot shadow a live note.
+    final explicit = paths('$collection$title') ?? paths(title);
+    return explicit == null
+        ? titles(title.toLowerCase())?.singleOrNull
+        : explicit.singleOrNull;
+  }
+
   static Notebook? target(List<Notebook> notes, Notebook from, String href) {
     final uri = Uri.tryParse(href);
     if (uri?.scheme == 'noter-wiki') {
       final title = uri!.pathSegments.join('/');
       if (title.isEmpty) return from;
-      final matches = notes
-          .where(
-            (note) =>
-                note.title.toLowerCase() == title.toLowerCase() ||
-                note.documentPath == title,
-          )
-          .toList();
-      return matches.length == 1 ? matches.single : null;
+      final collection = wikiCollection(from);
+      return resolveWiki(
+        title,
+        collection,
+        (path) {
+          final matches = notes
+              .where((note) => note.documentPath == path)
+              .toList();
+          return matches.isEmpty ? null : matches;
+        },
+        (title) => notes
+            .where(
+              (note) =>
+                  note.title.toLowerCase() == title &&
+                  wikiCollection(note) == collection,
+            )
+            .toList(),
+      );
     }
     final path = resolveMarkdownPath(from.documentPath, href);
     final matches = notes.where((note) => note.documentPath == path).toList();

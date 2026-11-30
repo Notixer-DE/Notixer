@@ -69,7 +69,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
   final _library = LibraryWorkspaceController();
   final _workspaceFocus = FocusNode(debugLabel: 'Document workspace');
   late final _shortcuts = KeyboardShortcuts(
-    File('${widget.repository.directory.path}/.keyboard-shortcuts.json'),
+    File('${widget.repository.directory.path}/${KeyboardShortcuts.fileName}'),
   );
   late final _sync = SyncController(widget.repository);
   late final _pdfSessions = WorkspacePdfSessions(widget.repository);

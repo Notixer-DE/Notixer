@@ -132,30 +132,35 @@ class DrawingPreferences extends ChangeNotifier {
       return;
     }
     final json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    _values = decodeValues(json);
+    _loaded = true;
+    notifyListeners();
+  }
+
+  static Map<String, dynamic> decodeValues(Map<String, dynamic> json) {
     if (json['version'] != 1) {
       throw const FormatException('Unknown drawing preferences.');
     }
-    _values = Map<String, dynamic>.from(json['values'] as Map);
-    if (_values['wholeStrokeEraser'] != null &&
-        _values['wholeStrokeEraser'] is! bool) {
+    final values = Map<String, dynamic>.from(json['values'] as Map);
+    if (values['wholeStrokeEraser'] != null &&
+        values['wholeStrokeEraser'] is! bool) {
       throw const FormatException('Invalid eraser mode.');
     }
-    if (_values['straightStrokes'] != null &&
-        _values['straightStrokes'] is! bool) {
+    if (values['straightStrokes'] != null &&
+        values['straightStrokes'] is! bool) {
       throw const FormatException('Invalid ruler mode.');
     }
-    final pressure = _values['pressureSensitive'];
+    final pressure = values['pressureSensitive'];
     if (pressure != null &&
         (pressure is! Map || pressure.values.any((v) => v is! bool))) {
       throw const FormatException('Invalid pressure setting.');
     }
-    if (_values['lastTool'] != null) {
+    if (values['lastTool'] != null) {
       DrawingToolChoice.fromJson(
-        Map<String, dynamic>.from(_values['lastTool'] as Map),
+        Map<String, dynamic>.from(values['lastTool'] as Map),
       );
     }
-    _loaded = true;
-    notifyListeners();
+    return values;
   }
 
   Future<void> setWholeStrokeEraser(bool value) =>

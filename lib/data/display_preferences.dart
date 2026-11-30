@@ -33,10 +33,14 @@ class DisplayPreferences {
   Future<void> _read() async {
     if (!await file.exists()) return;
     final json = jsonDecode(await file.readAsString()) as Map;
+    _values = decodeValues(json);
+  }
+
+  static Map<String, dynamic> decodeValues(Map json) {
     if (json['version'] != 1 || json['values'] is! Map) {
       throw const FormatException('Invalid display preferences.');
     }
-    _values = Map<String, dynamic>.from(json['values'] as Map);
+    return Map<String, dynamic>.from(json['values'] as Map);
   }
 
   Map<String, dynamic> toJson() => {

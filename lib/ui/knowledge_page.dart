@@ -1760,6 +1760,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       throw const FormatException('Could not save open files.');
     }
     final notes = await _backup.restore(await read());
+    await widget.shortcuts?.reload();
     await FileGateway.refreshOpenDocuments?.call();
     await widget.onQuickTodosChanged?.call();
     await _store.reload();

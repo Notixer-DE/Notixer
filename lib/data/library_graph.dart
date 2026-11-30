@@ -4,6 +4,7 @@ import '../sync/notebook_sync.dart' show SettingsConflictNote;
 import 'knowledge.dart'
     show IndexedMarkdownLinks, indexedMarkdownLinks, extractMarkdownTargets;
 import 'markdown_document.dart';
+import 'markdown_library.dart';
 import 'notebook.dart';
 
 class LibraryGraphNode {
@@ -82,10 +83,15 @@ LibraryGraph _assembleGraph(
   final tags = <String, String>{};
   final edges = <LibraryGraphEdge>{};
   final paths = <String, List<Notebook>>{};
-  final titles = <String, List<Notebook>>{};
+  final titles = <(String, String), List<Notebook>>{};
   for (final note in notes) {
     (paths[note.documentPath] ??= []).add(note);
-    (titles[note.title.toLowerCase()] ??= []).add(note);
+    (titles[(
+              MarkdownLibrary.wikiCollection(note),
+              note.title.toLowerCase(),
+            )] ??=
+            [])
+        .add(note);
   }
   for (final note in notes) {
     final sourceId = 'note:${note.id}';
@@ -102,10 +108,13 @@ LibraryGraph _assembleGraph(
       if (uri?.scheme == 'noter-wiki') {
         final title = uri!.pathSegments.join('/');
         if (title.isEmpty) continue;
-        target = {
-          ...?titles[title.toLowerCase()],
-          ...?paths[title],
-        }.singleOrNull;
+        final collection = MarkdownLibrary.wikiCollection(note);
+        target = MarkdownLibrary.resolveWiki(
+          title,
+          collection,
+          (path) => paths[path],
+          (name) => titles[(collection, name)],
+        );
       } else {
         target =
             paths[resolveMarkdownPath(note.documentPath, href)]?.singleOrNull;
