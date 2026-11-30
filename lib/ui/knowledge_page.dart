@@ -504,54 +504,66 @@ class KnowledgePageState extends State<KnowledgePage> {
   }
 
   Future<void> _template([MarkdownTemplate? template]) async {
-    final name = TextEditingController(text: template?.name),
-        source = TextEditingController(text: template?.source);
+    final name = TextEditingController(text: template?.name);
+    final source = TextEditingController(text: template?.source);
+    final form = GlobalKey<FormState>();
     final value = await showDialog<(String, String)>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(
-          template == null
-              ? 'Create Markdown template'
-              : 'Edit Markdown template',
-        ),
-        content: SizedBox(
-          width: 560,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Template name'),
+      builder: (context) {
+        void submit() {
+          if (form.currentState!.validate()) {
+            Navigator.pop(context, (name.text.trim(), source.text));
+          }
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          title: Text(
+            template == null
+                ? 'Create Markdown template'
+                : 'Edit Markdown template',
+          ),
+          content: SizedBox(
+            width: 560,
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: name,
+                    decoration: const InputDecoration(
+                      labelText: 'Template name',
+                    ),
+                    validator: (value) => (value?.trim().isEmpty ?? true)
+                        ? 'Enter a template name.'
+                        : null,
+                    onFieldSubmitted: (_) => submit(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: source,
+                    minLines: 8,
+                    maxLines: 18,
+                    decoration: const InputDecoration(
+                      labelText: 'Markdown',
+                      helperText:
+                          '{{date}} · {{weekday}} · {{year}} · {{title}}',
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: source,
-                minLines: 8,
-                maxLines: 18,
-                decoration: const InputDecoration(
-                  labelText: 'Markdown',
-                  helperText: '{{date}} · {{weekday}} · {{year}} · {{title}}',
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (name.text.trim().isNotEmpty) {
-                Navigator.pop(context, (name.text.trim(), source.text));
-              }
-            },
-            child: const Text('Save template'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(onPressed: submit, child: const Text('Save template')),
+          ],
+        );
+      },
     );
     await Future<void>.delayed(const Duration(milliseconds: 250));
     name.dispose();
