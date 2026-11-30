@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -44,35 +45,27 @@ void main() {
           ),
         ),
       );
-      for (var i = 0; i < 100; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-        if (find.text('Camera photo').evaluate().isNotEmpty) break;
-      }
-      await tester.runAsync(() => key.currentState!.openNotebook(note));
-      for (var i = 0; i < 100; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-        if (find.byType(MediaPage).evaluate().isNotEmpty &&
-            find.byType(LinearProgressIndicator).evaluate().isEmpty &&
-            find.byType(CircularProgressIndicator).evaluate().isEmpty) {
-          break;
-        }
-      }
-      await tester.pump(const Duration(milliseconds: 300));
+      await settleFileIo(
+        tester,
+        () => find.text('Camera photo').evaluate().isNotEmpty,
+      );
+      unawaited(key.currentState!.openNotebook(note));
+      await settleFileIo(
+        tester,
+        () => find.byType(MediaPage).evaluate().isNotEmpty,
+      );
       expect(find.byType(MediaPage), findsOneWidget);
       expect(find.byType(Image), findsOneWidget);
       expect(find.byTooltip('File menu'), findsOneWidget);
       if (width == 390) {
-        await tester.runAsync(() async {
-          await repo.save(note.copy(title: 'Camera: photo.PNG'), samplePng);
-          await FileGateway.refreshOpenDocuments!();
-        });
-        await tester.pump();
+        await tester.runAsync(
+          () => repo.save(note.copy(title: 'Camera: photo.PNG'), samplePng),
+        );
+        var refreshed = false;
+        unawaited(
+          FileGateway.refreshOpenDocuments!().then((_) => refreshed = true),
+        );
+        await settleFileIo(tester, () => refreshed);
         expect(find.text('Camera: photo.PNG'), findsNWidgets(2));
         const picker = MethodChannel('plugins.flutter.io/file_selector');
         final messenger = tester.binding.defaultBinaryMessenger;
