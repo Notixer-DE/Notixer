@@ -8,7 +8,7 @@ use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Redirect, Response},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use loco_rs::app::AppContext;
@@ -73,7 +73,6 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 pub(crate) fn routes() -> DocumentedRoutes {
     DocumentedRoutes::new()
         .asset("/admin", get(crate::admin_assets::index))
-        .asset("/admin/", get(|| async { Redirect::permanent("/admin") }))
         .asset("/admin/assets/admin.js", get(crate::admin_assets::script))
         .asset(
             "/admin/assets/admin.css",

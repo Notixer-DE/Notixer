@@ -5,7 +5,8 @@ use axum::{
     extract::{DefaultBodyLimit, Request},
     http::{HeaderMap, Method, StatusCode, Uri, header, uri::Authority},
     middleware,
-    response::IntoResponse,
+    response::{IntoResponse, Redirect},
+    routing::get,
 };
 use loco_rs::{
     Result,
@@ -152,7 +153,9 @@ impl Hooks for App {
             crate::blob_cleanup::start(ctx.db.clone(), store.root.clone());
         }
         let ctx = ctx.clone();
+        // Loco normalizes its route paths, dropping a trailing slash.
         Ok(router
+            .route("/admin/", get(|| async { Redirect::permanent("/admin") }))
             .layer(DefaultBodyLimit::max(crate::api::MAX_BLOCK))
             .layer(middleware::from_fn(
                 move |mut request: Request, next: middleware::Next| {
