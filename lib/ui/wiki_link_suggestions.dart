@@ -26,17 +26,27 @@ class WikiLinkSuggestions extends StatefulWidget {
     required this.note,
     required this.notes,
     required this.repository,
+    this.focusNode,
+    this.child,
   });
   final TextEditingController controller;
   final Notebook note;
   final List<Notebook> notes;
   final NotebookRepository repository;
+  final FocusNode? focusNode;
+  final Widget? child;
   @override
   State<WikiLinkSuggestions> createState() => WikiLinkSuggestionsState();
 }
 
 class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
   Timer? _debounce;
+  final _field = GlobalKey();
+  final _surface = GlobalKey();
+  final _scroll = ScrollController();
+  Rect? _caret;
+  bool _anchorScheduled = false;
+  double _rowHeight = 56;
   int _generation = 0, _selected = 0, _start = 0, _end = 0;
   String? _active, _error;
   List<({String label, String href, String detail})> _options = [];
@@ -44,12 +54,17 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
   void initState() {
     super.initState();
     widget.controller.addListener(_changed);
+    widget.focusNode?.addListener(_changed);
     _changed();
   }
 
   @override
   void didUpdateWidget(WikiLinkSuggestions oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode?.removeListener(_changed);
+      widget.focusNode?.addListener(_changed);
+    }
     if (oldWidget.note.id != widget.note.id ||
         oldWidget.notes != widget.notes) {
       _active = null;
@@ -62,12 +77,16 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
     _generation++;
     _debounce?.cancel();
     widget.controller.removeListener(_changed);
+    widget.focusNode?.removeListener(_changed);
+    _scroll.dispose();
     super.dispose();
   }
 
   void _changed() {
     final value = widget.controller.value;
-    if (!value.selection.isValid || !value.selection.isCollapsed) {
+    if (widget.focusNode?.hasFocus == false ||
+        !value.selection.isValid ||
+        !value.selection.isCollapsed) {
       _hide();
       return;
     }
@@ -83,7 +102,10 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
     final unchanged = _active == query && _start == start && _end == end;
     _start = start;
     _end = end;
-    if (unchanged) return;
+    if (unchanged) {
+      _updateCaret();
+      return;
+    }
     if (mounted) {
       setState(() {
         _options = [];
@@ -128,19 +150,30 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
         });
         return;
       }
-      final separator = query.indexOf('#');
-      if (separator >= 0) {
+      final normalized = query.trim().toLowerCase();
+      final fileMatches = widget.notes
+          .where((note) => note.title.toLowerCase().contains(normalized))
+          .toList();
+      final separator = query.lastIndexOf('#');
+      if (separator == 0 || (separator > 0 && fileMatches.isEmpty)) {
         final title = query.substring(0, separator).trim().toLowerCase();
         final needle = query.substring(separator + 1).toLowerCase();
-        final notes = title.isEmpty
-            ? [widget.note]
-            : widget.notes
-                  .where(
-                    (note) =>
-                        note.isMarkdown && note.title.toLowerCase() == title,
-                  )
-                  .toList();
+        final matches =
+            widget.notes
+                .where(
+                  (note) =>
+                      note.isMarkdown &&
+                      note.title.toLowerCase().contains(title),
+                )
+                .toList()
+              ..sort((a, b) {
+                final exactA = a.title.toLowerCase() == title;
+                final exactB = b.title.toLowerCase() == title;
+                return exactA == exactB ? 0 : (exactA ? -1 : 1);
+              });
+        final notes = title.isEmpty ? [widget.note] : matches.take(8);
         for (final note in notes) {
+          if (!mounted || generation != _generation) return;
           final source = note.id == widget.note.id
               ? widget.controller.text
               : (await decodeMarkdownAsync(
@@ -162,13 +195,7 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
           if (options.length >= 8) break;
         }
       } else {
-        for (final note
-            in widget.notes
-                .where(
-                  (note) =>
-                      note.title.toLowerCase().contains(query.toLowerCase()),
-                )
-                .take(8)) {
+        for (final note in fileMatches.take(8)) {
           options.add((
             label: note.title,
             href: MarkdownLibrary.linkTo(widget.note, note),
@@ -182,6 +209,7 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
           _selected = 0;
           _error = null;
         });
+        _updateCaret();
       }
     } catch (error) {
       if (mounted && generation == _generation) {
@@ -189,12 +217,16 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
           _options = [];
           _error = 'Could not load link suggestions: $error';
         });
+        _updateCaret();
       }
     }
   }
 
   bool handleKey(KeyEvent event) {
-    if (_options.isEmpty || event is! KeyDownEvent) return false;
+    if (_options.isEmpty ||
+        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+      return false;
+    }
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.escape) {
       _hide();
@@ -207,10 +239,13 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
             (_selected + (key == LogicalKeyboardKey.arrowDown ? 1 : -1)) %
             _options.length,
       );
+      _revealSelection();
       return true;
     }
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
+    if (event is KeyDownEvent &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter ||
+            key == LogicalKeyboardKey.tab)) {
       _insert(_selected);
       return true;
     }
@@ -246,16 +281,129 @@ class WikiLinkSuggestionsState extends State<WikiLinkSuggestions> {
     _hide();
   }
 
+  void _revealSelection() {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    final top = _selected * _rowHeight;
+    final bottom = top + _rowHeight;
+    if (top < position.pixels) {
+      _scroll.jumpTo(top);
+    } else if (bottom > position.pixels + position.viewportDimension) {
+      _scroll.jumpTo(
+        (bottom - position.viewportDimension).clamp(
+          0,
+          position.maxScrollExtent,
+        ),
+      );
+    }
+  }
+
+  void _updateCaret() {
+    if (widget.child == null ||
+        _anchorScheduled ||
+        (_options.isEmpty && _error == null)) {
+      return;
+    }
+    _anchorScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _anchorScheduled = false;
+      if (!mounted) return;
+      final surface = _surface.currentContext?.findRenderObject();
+      final root = _field.currentContext;
+      if (root == null || surface is! RenderBox || !surface.hasSize) return;
+      EditableTextState? editable;
+      void findField(Element element) {
+        if (element is StatefulElement && element.state is EditableTextState) {
+          editable = element.state as EditableTextState;
+        } else if (editable == null) {
+          element.visitChildElements(findField);
+        }
+      }
+
+      root.visitChildElements(findField);
+      final renderer = editable?.renderEditable;
+      if (renderer == null || !renderer.hasSize) return;
+      final selection = widget.controller.selection;
+      if (!selection.isValid) return;
+      final local = renderer.getLocalRectForCaret(selection.extent);
+      final topLeft = surface.globalToLocal(
+        renderer.localToGlobal(local.topLeft),
+      );
+      final rect = topLeft & local.size;
+      final visible = rect.bottom >= 0 && rect.top <= surface.size.height;
+      final next = visible ? rect : null;
+      if (next != _caret) setState(() => _caret = next);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_error != null) return Text(_error!, maxLines: 2);
+    final field = widget.child;
+    if (field == null) return _suggestions(context);
+    _updateCaret();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final caret = _caret;
+        const popupHeight = 190.0;
+        final width = constraints.maxWidth.clamp(0.0, 360.0);
+        final below = caret == null
+            ? 0.0
+            : constraints.maxHeight - caret.bottom;
+        final above = caret != null && below < popupHeight && caret.top > below;
+        return Stack(
+          key: _surface,
+          fit: StackFit.expand,
+          children: [
+            NotificationListener<ScrollNotification>(
+              onNotification: (_) {
+                _updateCaret();
+                return false;
+              },
+              child: KeyedSubtree(key: _field, child: field),
+            ),
+            if (caret != null && (_options.isNotEmpty || _error != null))
+              Positioned(
+                left: caret.left.clamp(0, constraints.maxWidth - width),
+                top: above ? null : caret.bottom,
+                bottom: above ? constraints.maxHeight - caret.top : null,
+                width: width,
+                child: Focus(
+                  canRequestFocus: false,
+                  descendantsAreFocusable: false,
+                  child: _suggestions(
+                    context,
+                    maxHeight: (above ? caret.top : below).clamp(
+                      0.0,
+                      popupHeight,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _suggestions(BuildContext context, {double maxHeight = 190}) {
+    if (_error != null) {
+      return Material(elevation: 2, child: Text(_error!, maxLines: 2));
+    }
     if (_options.isEmpty) return const SizedBox.shrink();
+    _rowHeight = (MediaQuery.textScalerOf(context).scale(14) * 2 + 24).clamp(
+      56.0,
+      120.0,
+    );
     final generation = _generation;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 190),
+      constraints: BoxConstraints(maxHeight: maxHeight),
       child: Material(
         elevation: 2,
         child: ListView.builder(
+          controller: _scroll,
+          primary: false,
+          itemExtent: _rowHeight,
           shrinkWrap: true,
           itemCount: _options.length,
           itemBuilder: (context, index) => ListTile(

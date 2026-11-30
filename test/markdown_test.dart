@@ -43,6 +43,16 @@ void main() {
     );
   });
 
+  test('symbol-only headings have stable nonempty link targets', () {
+    final targets = markdownHeadingTargets('# 📘\n\n# !!!\n\n# 📘');
+    expect(targets.map((heading) => heading.slug).toSet(), hasLength(3));
+    expect(targets.every((heading) => heading.slug.isNotEmpty), isTrue);
+    final links = markdownLinks('[[#📘]] [[#!!!]] [[C#]]');
+    expect(Uri.parse(links[0].href).fragment, targets[0].slug);
+    expect(Uri.parse(links[1].href).fragment, targets[1].slug);
+    expect(Uri.parse(links[2].href).pathSegments.single, 'C#');
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
   late LocalNotebookRepository repo;

@@ -425,7 +425,11 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       AppShortcut.markdownBold ||
       AppShortcut.markdownItalic ||
       AppShortcut.markdownChecklist ||
-      AppShortcut.markdownLink when findFocused => null,
+      AppShortcut.markdownLink when !_source || findFocused => null,
+      AppShortcut.markdownBold ||
+      AppShortcut.markdownItalic ||
+      AppShortcut.markdownChecklist ||
+      AppShortcut.markdownLink when !_focus.hasFocus => null,
       AppShortcut.export => () => _export('markdown'),
       AppShortcut.undo => undo.undo,
       AppShortcut.redo => undo.redo,
@@ -723,6 +727,8 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     _focus.onKeyEvent = (_, event) {
       if (!HardwareKeyboard.instance.isControlPressed &&
           !HardwareKeyboard.instance.isMetaPressed &&
+          !HardwareKeyboard.instance.isAltPressed &&
+          !HardwareKeyboard.instance.isShiftPressed &&
           (_wikiKey.currentState?.handleKey(event) ?? false)) {
         return KeyEventResult.handled;
       }
@@ -2251,73 +2257,72 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                                 const SizedBox(height: 20),
                                 Offstage(
                                   offstage: !_source,
-                                  child: WikiLinkSuggestions(
-                                    key: _wikiKey,
-                                    controller: _text,
-                                    note: _session.note,
-                                    notes: _notes,
-                                    repository: widget.repository,
-                                  ),
-                                ),
-                                Offstage(
-                                  offstage: !_source,
                                   child: SizedBox(
                                     height: (constraints.maxHeight - 240).clamp(
                                       300.0,
                                       900.0,
                                     ),
-                                    child: TextField(
-                                      key: const ValueKey('markdown-source'),
+                                    child: WikiLinkSuggestions(
+                                      key: _wikiKey,
                                       controller: _text,
-                                      undoController: _undo,
-                                      readOnly: _busy || _leaving,
+                                      note: _session.note,
+                                      notes: _notes,
+                                      repository: widget.repository,
                                       focusNode: _focus,
-                                      maxLines: null,
-                                      expands: true,
-                                      keyboardType: TextInputType.multiline,
-                                      contextMenuBuilder:
-                                          (context, editableTextState) {
-                                            final items = editableTextState
-                                                .contextMenuButtonItems
-                                                .map((item) {
-                                                  if (item.type !=
-                                                      ContextMenuButtonType
-                                                          .copy) {
-                                                    return item;
-                                                  }
-                                                  return ContextMenuButtonItem(
-                                                    label: item.label,
-                                                    type: item.type,
-                                                    onPressed: () {
-                                                      if (_copySourceSelection()) {
-                                                        editableTextState
-                                                            .hideToolbar();
-                                                      } else {
-                                                        item.onPressed?.call();
-                                                      }
-                                                    },
-                                                  );
-                                                })
-                                                .toList();
-                                            return AdaptiveTextSelectionToolbar.buttonItems(
-                                              anchors: editableTextState
-                                                  .contextMenuAnchors,
-                                              buttonItems: items,
-                                            );
-                                          },
-                                      decoration: const InputDecoration(
-                                        hintText: 'Write your note …',
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                        filled: false,
-                                        contentPadding: EdgeInsets.zero,
-                                      ),
-                                      style: TextStyle(
-                                        fontFamily: 'monospace',
-                                        height: 1.7,
-                                        fontSize: 14 * _sourceZoom,
-                                        color: NoterTheme.ink,
+                                      child: TextField(
+                                        key: const ValueKey('markdown-source'),
+                                        controller: _text,
+                                        undoController: _undo,
+                                        readOnly: _busy || _leaving,
+                                        focusNode: _focus,
+                                        maxLines: null,
+                                        expands: true,
+                                        keyboardType: TextInputType.multiline,
+                                        contextMenuBuilder:
+                                            (context, editableTextState) {
+                                              final items = editableTextState
+                                                  .contextMenuButtonItems
+                                                  .map((item) {
+                                                    if (item.type !=
+                                                        ContextMenuButtonType
+                                                            .copy) {
+                                                      return item;
+                                                    }
+                                                    return ContextMenuButtonItem(
+                                                      label: item.label,
+                                                      type: item.type,
+                                                      onPressed: () {
+                                                        if (_copySourceSelection()) {
+                                                          editableTextState
+                                                              .hideToolbar();
+                                                        } else {
+                                                          item.onPressed
+                                                              ?.call();
+                                                        }
+                                                      },
+                                                    );
+                                                  })
+                                                  .toList();
+                                              return AdaptiveTextSelectionToolbar.buttonItems(
+                                                anchors: editableTextState
+                                                    .contextMenuAnchors,
+                                                buttonItems: items,
+                                              );
+                                            },
+                                        decoration: const InputDecoration(
+                                          hintText: 'Write your note …',
+                                          border: InputBorder.none,
+                                          enabledBorder: InputBorder.none,
+                                          focusedBorder: InputBorder.none,
+                                          filled: false,
+                                          contentPadding: EdgeInsets.zero,
+                                        ),
+                                        style: TextStyle(
+                                          fontFamily: 'monospace',
+                                          height: 1.7,
+                                          fontSize: 14 * _sourceZoom,
+                                          color: NoterTheme.ink,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -2442,10 +2447,11 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                           onPressed: () => setState(() => _showChrome = false),
                           icon: const Icon(Icons.fullscreen),
                         ),
-                        Tooltip(
-                          message: _session.status,
+                        Semantics(
+                          label: 'Save',
                           child: IconButton(
-                            tooltip: 'Save',
+                            key: const ValueKey('markdown-save'),
+                            tooltip: _session.status,
                             onPressed: _busy || _leaving || _session.saving
                                 ? null
                                 : _saveDocument,
