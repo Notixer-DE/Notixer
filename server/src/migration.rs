@@ -9,6 +9,7 @@ impl MigratorTrait for Migrator {
             Box::new(AdminTables),
             Box::new(PairingCodes),
             Box::new(HashAdminSessions),
+            Box::new(BlobLeases),
         ]
     }
 }
@@ -131,6 +132,35 @@ impl MigrationTrait for HashAdminSessions {
     async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
         Err(DbErr::Custom(
             "Session token hashes cannot be reversed".into(),
+        ))
+    }
+}
+
+struct BlobLeases;
+
+impl MigrationName for BlobLeases {
+    fn name(&self) -> &str {
+        "m20261130_000005_blob_leases"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for BlobLeases {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "ALTER TABLE blobs ADD COLUMN last_requested_at timestamptz NOT NULL DEFAULT now();
+             CREATE INDEX blobs_expiry_idx ON blobs(account_id, last_requested_at);
+             CREATE INDEX revision_blobs_by_blob_idx ON revision_blobs(account_id, blob_id);",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
+        Err(DbErr::Custom(
+            "Destructive rollback is deliberately disabled".into(),
         ))
     }
 }

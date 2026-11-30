@@ -14,6 +14,7 @@ import re
 import secrets
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -51,6 +52,9 @@ def main():
             run("up", "-d", "--build", "--wait", "--wait-timeout", "120", capture=False)
             address = run("port", "server", "5150").strip()
             base = f"http://{address}/api/v1"
+            with urllib.request.urlopen(f"http://{address}/admin/", timeout=30) as response:
+                assert response.url.endswith("/admin")
+                assert response.headers.get_content_type() == "text/html"
             with urllib.request.urlopen(base + "/openapi.json", timeout=30) as response:
                 assert response.headers.get_content_type() == "application/json"
                 openapi = json.load(response)
@@ -229,6 +233,7 @@ def main():
             manifest = base64.b64encode(secrets.token_bytes(64)).decode()
             commit = {"id": "c" * 64, "parents": [], "blobs": [blob], "manifest": manifest}
             request("POST", "/commits", token=foreign, body=commit, status=400)
+            request("POST", "/commits", token=foreign, body=dict(commit, blobs=[]), status=409)
             request("POST", "/commits", body=dict(commit, blobs=["d" * 64]), status=400)
             first = request("POST", "/commits", body=commit)
             assert json.loads(request("POST", "/commits", body=dict(commit,
@@ -247,11 +252,33 @@ def main():
             assert len(second["items"]) == 11 and second["cursor"] == 111
             assert json.loads(request("GET", "/changes?after=0", token=foreign))["items"] == []
             request("GET", "/changes?after=999", status=409)
+            stale_data = secrets.token_bytes(32)
+            stale_id = hashlib.sha256(stale_data).hexdigest()
+            request("PUT", "/blobs/" + stale_id, body=stale_data, status=201)
+            run("exec", "-T", "postgres", "psql", "-U", "notixer", "-d", "notixer", "-c",
+                f"UPDATE blobs SET last_requested_at = now() - interval '8 days' WHERE account_id='{owner}'")
+            stale_path = f"/app/data/blobs/{owner}/{stale_id[:2]}/{stale_id}"
+            run("exec", "-T", "server", "touch", "-m", "-d", "2 hours ago", stale_path)
             run("restart", "server")
             run("up", "-d", "--wait", "--wait-timeout", "60")
             # Docker may allocate a different ephemeral host port on restart.
             address = run("port", "server", "5150").strip()
             base = f"http://{address}/api/v1"
+            assert request("GET", "/blobs/" + blob) == payload
+            for _ in range(40):
+                if not run("exec", "-T", "postgres", "psql", "-U", "notixer", "-d", "notixer",
+                           "-Atc", f"SELECT id FROM blobs WHERE account_id='{owner}' AND id='{stale_id}'").strip():
+                    break
+                time.sleep(0.25)
+            else:
+                raise AssertionError("expired unreferenced blob was not reclaimed")
+            for _ in range(40):
+                if run("exec", "-T", "server", "sh", "-c",
+                       'if test -f "$1"; then echo present; fi', "_", stale_path).strip() != "present":
+                    break
+                time.sleep(0.25)
+            else:
+                raise AssertionError("orphaned blob file was not removed")
             assert request("GET", "/blobs/" + blob) == payload
             run("exec", "-T", "server", "noter-server", "admin", "revoke-device", aid)
             request("GET", "/session", status=401)
