@@ -85,6 +85,20 @@ jobs:
         with:
           flutter-version: '3.44.0'
           cache: true
+      - name: Install the Android NDK
+        env:
+          # Flutter 3.44.0 uses this version for the app and native plugins.
+          ANDROID_NDK_VERSION: '28.2.13676358'
+        run: |
+          for attempt in 1 2 3; do
+            if sdkmanager "ndk;$ANDROID_NDK_VERSION"; then
+              exit 0
+            fi
+            if (( attempt < 3 )); then
+              sleep "$((30 * attempt))"
+            fi
+          done
+          exit 1
       - name: Restore persistent APK signing key
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
@@ -103,7 +117,21 @@ jobs:
         env:
           APP_VERSION: ${{ needs.metadata.outputs.version }}
           BUILD_NUMBER: ${{ needs.metadata.outputs.build_number }}
-        run: flutter build apk --release --no-pub --build-name "$APP_VERSION" --build-number "$BUILD_NUMBER"
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/notixer-android-build.log"
+          for attempt in 1 2 3; do
+            if flutter build apk --release --no-pub --build-name "$APP_VERSION" --build-number "$BUILD_NUMBER" 2>&1 | tee "$log"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if (( attempt == 3 )) || ! grep -Eq 'repo\.maven\.apache\.org.*status code 429' "$log"; then
+              exit "$status"
+            fi
+            echo 'Maven Central rate limited dependency downloads. Retrying the Android build.'
+            sleep "$((30 * attempt))"
+          done
       - name: Verify signature, app name and licenses and prepare download
         env:
           APP_VERSION: ${{ needs.metadata.outputs.version }}
