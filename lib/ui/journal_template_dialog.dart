@@ -111,7 +111,11 @@ class _JournalTemplateDialogState extends State<JournalTemplateDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, (_selected, _source.text)),
+          onPressed: () => Navigator.pop(context, (
+            _selected,
+            _source.text,
+            _source.text != (_find(_selected)?.source ?? ''),
+          )),
           child: const Text('Save template'),
         ),
       ],

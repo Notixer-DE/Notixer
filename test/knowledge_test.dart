@@ -895,9 +895,19 @@ void main() {
       store.views = [
         const KnowledgeView('Review', tag: 'Exam', openTasks: true),
       ];
-      await store.renameTag('exam', 'Study');
+      await store.save();
+      final fresh = KnowledgeStore(repository);
+      await fresh.renameTag('exam', 'Study');
       expect((await repository.list()).single.tags, ['Study']);
-      expect(store.views.single.tag, 'Study');
+      expect(fresh.views.single.tag, 'Study');
+      await expectLater(
+        fresh.renameTag('study', 'Inbox'),
+        throwsFormatException,
+      );
+      await expectLater(
+        fresh.renameTag('journal', 'other'),
+        throwsFormatException,
+      );
       expect(
         MarkdownDocument.decode(await repository.load(note.id)).source,
         '# Original',
@@ -907,6 +917,76 @@ void main() {
       expect(reloaded.views.single.openTasks, isTrue);
       await reloaded.renameTag('Study', '');
       expect((await repository.list()).single.tags, isEmpty);
+    },
+  );
+
+  test(
+    'edited journal defaults reuse a private template and preserve shared templates',
+    () async {
+      const shared = MarkdownTemplate('shared', 'Shared', '# {{title}}');
+      await store.updateSettings((settings) => settings.templates = [shared]);
+      await store.selectJournalTemplate('shared', shared.source, edited: false);
+      expect(store.journalTemplate, 'shared');
+      await store.selectJournalTemplate(
+        'shared',
+        'Personal notes',
+        edited: true,
+      );
+      final customId = store.journalTemplate;
+      expect(customId, isNot(shared.id));
+      await store.selectJournalTemplate('', 'Second draft', edited: true);
+      expect(store.journalTemplate, customId);
+      expect(store.templates.map((template) => template.source), [
+        shared.source,
+        'Second draft',
+      ]);
+    },
+  );
+
+  test('append journal recognizes existing markers in CRLF notes', () async {
+    final day = DateTime(2026, 11, 21, 8);
+    final created = await store.appendJournal(
+      day,
+      'Existing',
+      entryId: 'same',
+      recordedAt: day,
+    );
+    final source = MarkdownDocument.decode(
+      await repository.load(created.id),
+    ).source;
+    final windowsSource = source.replaceAll('\n', '\r\n');
+    await repository.save(created, MarkdownDocument(windowsSource).encode());
+    await store.appendJournal(
+      day,
+      'Duplicate',
+      entryId: 'same',
+      recordedAt: day,
+    );
+    expect(
+      MarkdownDocument.decode(await repository.load(created.id)).source,
+      windowsSource,
+    );
+  });
+
+  test(
+    'source links and indexed snippets never split supplementary characters',
+    () async {
+      final pdf = await repository.create(
+        'Reference',
+        await createPaper('blank'),
+      );
+      final quote = '${'a' * 159}📝 ending';
+      final note = await store.sourceNote(pdf, 1, quote);
+      final document = MarkdownDocument.decode(await repository.load(note.id));
+      final href = markdownLinks(document.source).single.href;
+      expect(markdownPdfQuote(Uri.parse(href).fragment), 'a' * 159);
+      final tail = '📝${'a' * 59}needle ${'b' * 118}📝';
+      final text = await store.capture(' Unicode', tail);
+      final hits = (await store.scan(
+        const KnowledgeView('', query: 'needle'),
+      )).hits;
+      final snippet = hits.singleWhere((hit) => hit.note.id == text.id).snippet;
+      expect(snippet.runes.contains(0xfffd), isFalse);
     },
   );
 

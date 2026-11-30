@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../sync/notebook_sync.dart' show archivedSettingsConflictTag;
 import 'catalog.dart';
 import 'journal_template.dart';
 import 'document_task.dart';
@@ -465,6 +466,31 @@ class KnowledgeStore {
     return MarkdownDocument(template?.render(date, day) ?? '# $day\n\n');
   }
 
+  Future<void> selectJournalTemplate(
+    String id,
+    String source, {
+    required bool edited,
+  }) => updateSettings((settings) {
+    if (source.trim().isEmpty) {
+      settings.journalTemplate = null;
+      return;
+    }
+    if (!edited) {
+      if (!settings.templates.any((template) => template.id == id)) {
+        throw const FormatException('The selected template was removed.');
+      }
+      settings.journalTemplate = id;
+      return;
+    }
+    const customId = 'custom-journal';
+    final template = MarkdownTemplate(customId, 'Custom journal', source);
+    settings.templates = [
+      ...settings.templates.where((entry) => entry.id != customId),
+      template,
+    ];
+    settings.journalTemplate = customId;
+  });
+
   Future<Notebook> journal(DateTime date, {String? templateId}) =>
       _writeJournal(() async {
         await reload();
@@ -503,7 +529,9 @@ class KnowledgeStore {
                 (decoded.$1, await decodeMarkdownAsync(decoded.$2)),
           );
     final marker = '<!-- notixer-journal:$entryId -->';
-    if (document.source.split('\n').contains(marker)) return note;
+    if (const LineSplitter().convert(document.source).contains(marker)) {
+      return note;
+    }
     final hour = recordedAt.hour.toString().padLeft(2, '0');
     final minute = recordedAt.minute.toString().padLeft(2, '0');
     final updated = note.copy(modified: DateTime.now());
@@ -801,7 +829,7 @@ class KnowledgeStore {
     );
     final search = quote.replaceAll(RegExp(r'\s+'), ' ').trim();
     final fragment =
-        'page=$page&quote=${Uri.encodeComponent(search.length > 160 ? search.substring(0, 160) : search)}';
+        'page=$page&quote=${Uri.encodeComponent(_sliceText(search, 0, search.length.clamp(0, 160)))}';
     final href = '${MarkdownLibrary.linkTo(note, source)}#$fragment';
     final text =
         '${quote.trim().split('\n').map((line) => '> $line').join('\n')}\n\n[${markdownLabel(source.title)} · Page $page](<$href>)\n\n## Notes\n\n';
@@ -1012,40 +1040,83 @@ class KnowledgeStore {
         : null;
   }
 
-  Future<void> renameTag(String from, String to) async {
-    if (from.trim().isEmpty) return;
+  Future<List<Notebook>> renameTag(String from, String to) async {
+    final source = from.trim().toLowerCase();
+    final replacement = to.trim();
+    if (source.isEmpty) return const [];
+    if (isSystemTag(source) || isSystemTag(replacement)) {
+      throw const FormatException('Built-in tags cannot be renamed or merged.');
+    }
+    final changed = <Notebook>[];
     for (final note in await repository.list()) {
-      if (!note.tags.any((tag) => tag.toLowerCase() == from.toLowerCase())) {
-        continue;
-      }
+      if (!note.tags.any((tag) => tag.toLowerCase() == source)) continue;
+      final snapshot = await repository.snapshotForSync(note.id);
+      if (snapshot == null) continue;
+      final (current, bytes, ink) =
+          await LocalNotebookRepository.decodeInkValidated(snapshot.archive);
+      if (!current.tags.any((tag) => tag.toLowerCase() == source)) continue;
       final tags = <String, String>{};
-      for (final original in note.tags) {
-        final value = original.toLowerCase() == from.toLowerCase()
-            ? to.trim()
-            : original;
+      for (final original in current.tags) {
+        final value = original.toLowerCase() == source ? replacement : original;
         if (value.isNotEmpty) {
           tags.putIfAbsent(value.toLowerCase(), () => value);
         }
       }
-      await repository.save(
-        note.copy(tags: tags.values.toList()),
-        await repository.load(note.id),
+      final updated = current.copy(
+        tags: tags.values.toList(),
+        modified: DateTime.now(),
       );
+      final archive = await LocalNotebookRepository.encodeAsync(
+        updated,
+        bytes,
+        ink: ink,
+      );
+      await repository.applySync(current.id, snapshot.raw, archive);
+      changed.add(updated);
     }
-    for (var i = 0; i < views.length; i++) {
-      final view = views[i];
-      if (view.tag.toLowerCase() == from.toLowerCase()) {
-        views[i] = KnowledgeView(
-          view.name,
-          query: view.query,
-          tag: to.trim(),
-          folder: view.folder,
-          kind: view.kind,
-          openTasks: view.openTasks,
-          completedTasks: view.completedTasks,
-        );
-      }
-    }
-    await save();
+    await updateSettings((settings) {
+      settings.views = [
+        for (final view in settings.views)
+          if (view.tag.toLowerCase() != source)
+            view
+          else
+            KnowledgeView(
+              view.name,
+              query: view.query,
+              tag: replacement,
+              folder: view.folder,
+              kind: view.kind,
+              openTasks: view.openTasks,
+              completedTasks: view.completedTasks,
+            ),
+      ];
+    });
+    return changed;
   }
+}
+
+bool isSystemTag(String tag) {
+  final key = tag.trim().toLowerCase();
+  return key == 'inbox' ||
+      key == 'journal' ||
+      key == 'source' ||
+      key == archivedSettingsConflictTag.toLowerCase() ||
+      _isTodoTag(key) ||
+      _dueTag.hasMatch(key);
+}
+
+String _sliceText(String source, int start, int end) {
+  bool insideSurrogatePair(int offset) {
+    if (offset <= 0 || offset >= source.length) return false;
+    final previous = source.codeUnitAt(offset - 1),
+        next = source.codeUnitAt(offset);
+    return previous >= 0xD800 &&
+        previous <= 0xDBFF &&
+        next >= 0xDC00 &&
+        next <= 0xDFFF;
+  }
+
+  if (insideSurrogatePair(start)) start++;
+  if (insideSurrogatePair(end)) end--;
+  return source.substring(start, end < start ? start : end);
 }

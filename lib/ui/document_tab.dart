@@ -111,6 +111,7 @@ class LibraryWorkspaceController {
   Future<void> Function()? refresh;
   Future<void> Function()? syncQuickTodos;
   Future<void> Function(Notebook?)? syncJournal;
+  Future<void> Function(Iterable<String>, {bool preferences})? syncFiles;
   Map<AppShortcut, ShortcutAction> commands = const {};
 }
 
