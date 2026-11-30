@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +16,7 @@ import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/keyboard_settings.dart';
 import 'package:noter/ui/knowledge_page.dart';
 import 'package:noter/ui/library.dart';
+import 'package:noter/ui/quick_switcher.dart';
 import 'package:noter/ui/markdown_editor.dart';
 
 import 'widget_test.dart' show settleFileIo;
@@ -29,6 +31,12 @@ Future<void> _controlAlt(WidgetTester tester, LogicalKeyboardKey key) async {
   await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
   await _control(tester, key);
   await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+}
+
+Future<void> _controlShift(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+  await _control(tester, key);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
 }
 
 void main() {
@@ -174,6 +182,93 @@ void main() {
     timeout: const Timeout(Duration(seconds: 40)),
   );
 
+  test('the stock Ctrl+K moves to quick switcher when a profile upgrades', () {
+    final migrated = KeyboardShortcuts.decodeBindings({
+      'defaultsVersion': 2,
+      AppShortcut.knowledgeSearch.name: const SingleActivator(
+        LogicalKeyboardKey.keyK,
+        control: true,
+      ).toJson(),
+    });
+    expect(
+      migrated[AppShortcut.quickSwitcher]?.keys,
+      AppShortcut.quickSwitcher.defaultBinding.keys,
+    );
+    expect(
+      migrated[AppShortcut.knowledgeSearch]?.keys,
+      AppShortcut.knowledgeSearch.defaultBinding.keys,
+    );
+  });
+
+  testWidgets(
+    'quick switcher opens files with arrows and Enter and remembers recent files',
+    (tester) async {
+      final (root, repository) = (await tester.runAsync(() async {
+        final root = await Directory.systemTemp.createTemp(
+          'noter-quick-switcher-',
+        );
+        final repository = LocalNotebookRepository(root);
+        final markdown = MarkdownLibrary(repository);
+        await markdown.create('First Meeting');
+        await markdown.create('Second Meeting');
+        return (root, repository);
+      }))!;
+      addTearDown(() => root.delete(recursive: true));
+      await tester.pumpWidget(
+        MaterialApp(home: DocumentWorkspace(repository: repository)),
+      );
+      await settleFileIo(
+        tester,
+        () => find.text('Due tasks').evaluate().isNotEmpty,
+      );
+      await _control(tester, LogicalKeyboardKey.keyK);
+      final picker = find.byType(QuickSwitcher);
+      await settleFileIo(
+        tester,
+        () =>
+            picker.evaluate().isNotEmpty &&
+            find.byType(LinearProgressIndicator).evaluate().isEmpty,
+      );
+      final search = find.descendant(
+        of: picker,
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(search, 'meeting markdown');
+      final match = find.descendant(
+        of: picker,
+        matching: find.byType(ListTile),
+      );
+      await settleFileIo(tester, () => match.evaluate().length == 2);
+      final title = (tester.widget<ListTile>(match.last).title! as Text).data!;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(tester.widget<ListTile>(match.last).selected, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleFileIo(
+        tester,
+        () => find.byType(MarkdownEditorPage).evaluate().isNotEmpty,
+      );
+      await _control(tester, LogicalKeyboardKey.keyK);
+      await settleFileIo(
+        tester,
+        () => find
+            .descendant(of: picker, matching: find.text(title))
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(picker, findsNothing);
+      final state = tester.state<DocumentWorkspaceState>(
+        find.byType(DocumentWorkspace),
+      );
+      var saved = false;
+      unawaited(state.saveAll().then((value) => saved = value));
+      await settleFileIo(tester, () => saved);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'workspace shortcuts open search and import and can be reassigned',
     (tester) async {
@@ -207,7 +302,7 @@ void main() {
         () => find.text(note.title).evaluate().isNotEmpty,
       );
 
-      await _control(tester, LogicalKeyboardKey.keyK);
+      await _controlShift(tester, LogicalKeyboardKey.keyK);
       final search = find.byType(KnowledgePage);
       await settleFileIo(tester, () => search.evaluate().isNotEmpty);
       expect(find.text('Search titles, text and tasks'), findsOneWidget);
@@ -221,7 +316,7 @@ void main() {
         () => find.text('Journal template').evaluate().isNotEmpty,
       );
       expect(find.text('Search titles, text and tasks'), findsNothing);
-      await _control(tester, LogicalKeyboardKey.keyK);
+      await _controlShift(tester, LogicalKeyboardKey.keyK);
       await settleFileIo(
         tester,
         () => find.text('Search titles, text and tasks').evaluate().isNotEmpty,
@@ -310,8 +405,16 @@ void main() {
         () => find.byType(KeyboardSettingsPage).evaluate().isEmpty,
       );
       await _control(tester, LogicalKeyboardKey.keyK);
-      await tester.pumpAndSettle();
+      await settleFileIo(
+        tester,
+        () =>
+            find.byType(QuickSwitcher).evaluate().isNotEmpty &&
+            find.byType(LinearProgressIndicator).evaluate().isEmpty,
+      );
+      expect(find.byType(QuickSwitcher), findsOneWidget);
       expect(find.text('Search titles, text and tasks'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       await _control(tester, LogicalKeyboardKey.keyJ);
       await settleFileIo(
         tester,

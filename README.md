@@ -11,7 +11,7 @@ Notixer is an offline-first notes and knowledge management app for Android, Linu
 
 - Create multipage notebooks with blank, ruled or grid paper; import PDFs; create Markdown text notes and checklists.
 - **Today** is the start page. See due tasks, study reviews, recently opened documents and today's journal in one place.
-- Use **Create → New file** or **Create → Import file** in the workspace header. **Files** holds folders, tags, the Inbox and Trash. Use the title filter to narrow the visible list or use **Search** (**Ctrl+K**) to search content across the library.
+- Use **Create → New file** or **Create → Import file** in the workspace header. **Files** holds folders, tags, the Inbox and Trash. Use the title filter to narrow the visible list or use **Search** (**Ctrl+Shift+K**) to search content across the library. **Ctrl+K** opens the quick switcher for recent files and common commands.
 - Select **To-do list** as the file type to open a dedicated task editor. Type a task and press Enter or tap **Add task**. These checkboxes also appear in **Tasks → All tasks**. Use **File menu → Export as Notixer file (.noter)** to export the list as a `.noter` file.
 - Use **Select files** next to the title search, or long-press a list row or grid card. Select different file types together and move them to a folder or to Trash. **Select all visible files** respects the current filters.
 - Keep several documents open in tabs. Hide or show the tab strip without closing documents or losing their state. Use the restore button or **Ctrl+Alt+T** (**Cmd+Alt+T** on macOS).

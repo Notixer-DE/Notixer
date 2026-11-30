@@ -331,7 +331,7 @@ void main() {
         );
       });
       await launch(tester, const Size(1024, 768));
-      await tester.tap(find.byTooltip('Search (Ctrl + K)'));
+      await tester.tap(find.byTooltip('Search (Ctrl + Shift + K)'));
       final search = find.widgetWithText(
         TextField,
         'Search titles, text and tasks',
@@ -394,7 +394,7 @@ void main() {
       await store.changeTaskStatus(done, true);
     });
     await launch(tester, const Size(1100, 900));
-    await tester.tap(find.byTooltip('Search (Ctrl + K)'));
+    await tester.tap(find.byTooltip('Search (Ctrl + Shift + K)'));
     final search = find.widgetWithText(
       TextField,
       'Search titles, text and tasks',

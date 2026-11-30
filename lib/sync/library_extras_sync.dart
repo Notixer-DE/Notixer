@@ -945,7 +945,9 @@ class LibraryExtrasSync {
     try {
       final json = jsonDecode(utf8.decode(bytes));
       if (json is! Map) return null;
-      final active = json['defaultsVersion'] == null
+      final version = json['defaultsVersion'];
+      final active =
+          version is! int || version < KeyboardShortcuts.defaultsVersion
           ? KeyboardShortcuts.decodeBindings(json)
           : null;
       return {
@@ -965,7 +967,7 @@ class LibraryExtrasSync {
   }
 
   static Map<String, dynamic> _shortcutSettings(Map data) => {
-    'defaultsVersion': 2,
+    'defaultsVersion': KeyboardShortcuts.defaultsVersion,
     for (final entry in data.entries)
       if (entry.key is String &&
           KeyboardShortcuts.validSyncBinding(entry.key as String, entry.value))
