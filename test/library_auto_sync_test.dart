@@ -16,6 +16,9 @@ import 'markdown_widget_test.dart' show markdownIo;
 
 class _RecordingSync extends SyncController {
   _RecordingSync(super.repository);
+  @override
+  bool busy = false;
+
   final calls = <String?>[];
 
   void report(String message, {required bool working}) {

@@ -364,6 +364,97 @@ void main() {
       },
     );
   }
+  test('apply failure rolls back downloaded folders and templates', () async {
+    await a.catalog.ensureFolder('Remote project');
+    await a.templates.save('Remote worksheet', await createPaper('blank'));
+    final knowledge = KnowledgeStore(a);
+    await knowledge.load();
+    await knowledge.save();
+    await sync(a);
+
+    await b.directory.create(recursive: true);
+    final blocked = await Directory(
+      '${b.directory.path}/.knowledge.json.tmp',
+    ).create();
+    await expectLater(
+      LibraryExtrasSync(b, remote).run(),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(b.catalog.folders, isEmpty);
+    expect(
+      (await b.templates.list()).where((template) => !template.builtIn),
+      isEmpty,
+    );
+    expect(await b.catalog.file.exists(), isFalse);
+
+    await blocked.delete();
+    await sync(b);
+    expect(b.catalog.folders.single.name, 'Remote project');
+    expect(
+      (await b.templates.list())
+          .where((template) => !template.builtIn)
+          .single
+          .name,
+      'Remote worksheet',
+    );
+  });
+
+  test(
+    'paused settings restore folders without publishing default presets',
+    () async {
+      await a.catalog.ensureFolder('Remote project');
+      await a.catalog.setPreset(
+        0,
+        const PenPreset('Custom', 'ink', 0xff224466, 2, 1),
+      );
+      await sync(a);
+
+      await b.directory.create(recursive: true);
+      await b.catalog.file.writeAsString('invalid catalog');
+      await sync(b, syncSettings: false);
+      expect(b.catalog.needsFolderSyncRestore, isFalse);
+      expect(b.catalog.needsSyncRestore, isTrue);
+      await b.catalog.ensureFolder('New local project');
+      await sync(b, syncSettings: false);
+      await sync(a);
+      expect(
+        a.catalog.folders.map((folder) => folder.name),
+        contains('New local project'),
+      );
+      expect(a.catalog.presets.first.name, 'Custom');
+      await sync(b);
+      expect(b.catalog.presets.first.name, 'Custom');
+      expect(b.catalog.needsSyncRestore, isFalse);
+    },
+  );
+
+  test(
+    'sync keeps a missing-folder view scoped after remote deletion',
+    () async {
+      final folder = await a.catalog.ensureFolder('Remote project');
+      final knowledge = KnowledgeStore(a);
+      await knowledge.load();
+      knowledge.views = [KnowledgeView('Scoped', folder: folder.id)];
+      await knowledge.save();
+      await sync(a);
+      await sync(b);
+
+      await a.catalog.removeFolder(folder.id);
+      // Send only the folder tombstone, as when an older device deleted the
+      // folder before uploading a refreshed view.
+      final staging = LocalNotebookRepository(
+        Directory('${a.directory.path}/.sync-extras'),
+      );
+      await staging.delete(libraryExtraId('folder', 'remote project'));
+      await NotebookSync(staging, remote, extras: true).run();
+      await sync(b);
+      expect(b.catalog.folders, isEmpty);
+      final local = KnowledgeStore(b);
+      await local.load();
+      expect(local.views.single.folder, startsWith('missing:'));
+    },
+  );
+
   test(
     'an external settings write aborts application and a retry retains both template edits',
     () async {

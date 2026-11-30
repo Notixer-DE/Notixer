@@ -11,6 +11,9 @@ import 'package:noter/ui/sync_button.dart';
 class _SyncController extends SyncController {
   _SyncController(super.repository);
 
+  @override
+  bool busy = false;
+
   int calls = 0;
   Completer<void>? pending;
 

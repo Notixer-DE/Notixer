@@ -75,11 +75,12 @@ class LibraryCatalog extends ChangeNotifier {
   final DrawingPreferences drawingPreferences;
   List<NoteFolder> _folders = [];
   Map<String, String> _formerFolderNames = {};
-  List<PenPreset> _presets = const [
+  static const _defaultPresets = [
     PenPreset('Writing', 'ink', 0xFF202020, 2, 1),
     PenPreset('Correction', 'ink', 0xFFBC2424, 2, 1),
     PenPreset('Highlight', 'highlight', 0xFFFFD740, 14, 0.35),
   ];
+  List<PenPreset> _presets = _defaultPresets;
   List<NoteFolder> get folders => List.unmodifiable(_folders);
   List<PenPreset> get presets => List.unmodifiable(_presets);
   Future<void> _queue = Future.value();
@@ -102,12 +103,13 @@ class LibraryCatalog extends ChangeNotifier {
   }
 
   String? loadWarning;
-  bool _needsSyncRestore = false;
+  bool _needsSyncRestore = false, _needsFolderSyncRestore = false;
 
   /// True after a damaged catalog was replaced by placeholders until a sync
   /// restored folders and presets from other devices. Survives restarts so a
   /// catalog rewritten from placeholders is never uploaded as deletions.
   bool get needsSyncRestore => _needsSyncRestore;
+  bool get needsFolderSyncRestore => _needsFolderSyncRestore;
   File get _restoreMarker => File('${file.path}.recovered');
   Future<void> load() => _loading ??= _loadSafely();
   Future<void> _loadSafely() async {
@@ -120,6 +122,9 @@ class LibraryCatalog extends ChangeNotifier {
       await _recover(error);
     }
     _needsSyncRestore = await _restoreMarker.exists();
+    _needsFolderSyncRestore =
+        _needsSyncRestore &&
+        await _restoreMarker.readAsString() != 'folders-restored';
   }
 
   Future<void> _recover(Object error) async {
@@ -164,15 +169,23 @@ class LibraryCatalog extends ChangeNotifier {
   Future<List<NoteFolder>> Function()? recoverFolders;
 
   /// Called by sync once remote folders and presets were applied locally.
-  Future<void> markSyncRestored() async {
-    if (await _restoreMarker.exists()) await _restoreMarker.delete();
-    _needsSyncRestore = false;
+  Future<void> markSyncRestored({bool foldersOnly = false}) async {
+    if (foldersOnly && _needsSyncRestore) {
+      await _restoreMarker.writeAsString('folders-restored', flush: true);
+    } else {
+      if (await _restoreMarker.exists()) await _restoreMarker.delete();
+      _needsSyncRestore = false;
+    }
+    _needsFolderSyncRestore = false;
   }
 
   Future<void> _load() async {
     await drawingPreferences.load();
     await displayPreferences.load();
     if (!await file.exists()) {
+      _folders = [];
+      _formerFolderNames = {};
+      _presets = _defaultPresets;
       if (await _restoreMarker.exists()) await _recoverReferencedFolders();
       return;
     }
