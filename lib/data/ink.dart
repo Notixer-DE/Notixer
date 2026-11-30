@@ -436,7 +436,9 @@ class InkController extends ChangeNotifier {
     }
   }
 
-  void apply(InkEdit edit) {
+  void validate(InkEdit edit) => _pointsAfter(edit);
+
+  int _pointsAfter(InkEdit edit) {
     if (edit.add.map((s) => s.id).toSet().length != edit.add.length) {
       throw const FormatException('Duplicate stroke identity.');
     }
@@ -462,7 +464,11 @@ class InkController extends ChangeNotifier {
     if (count > InkDocument.maxStrokes || points > InkDocument.maxPoints) {
       throw StateError('The ink layer is full. Please create a new note.');
     }
-    _points = points;
+    return points;
+  }
+
+  void apply(InkEdit edit) {
+    _points = _pointsAfter(edit);
     for (final s in edit.remove) {
       index.remove(s.id);
       selected.remove(s.id);

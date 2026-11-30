@@ -271,12 +271,13 @@ int lassoSelect(
   if (polygon.length < 3) return 0;
   editing.finishInk();
   editing.clearAnnotationSelection();
-  final chosen = <String>{};
+  final chosen = <int>{}, replaced = <int>{};
+  var added = 0;
   final annotations = List<PdfAnnotation>.of(
     editing.document.page(pageIndex).annotations,
   );
   editing.apply((editor) {
-    for (final annotation in annotations) {
+    for (final (index, annotation) in annotations.indexed) {
       if (!editing.isAnnotationEditable(annotation) || annotation.isHidden) {
         continue;
       }
@@ -288,15 +289,12 @@ int lassoSelect(
         ];
         if (selected.isEmpty) continue;
         if (selected.length == strokes.length) {
-          final name = annotation.name ?? LocalNotebookRepository.newId();
-          if (annotation.name == null) {
-            editor.setAnnotationName(pageIndex, annotation, name);
-          }
-          chosen.add(name);
+          chosen.add(index);
           continue;
         }
         final pressures = inkPressures(annotation);
         editor.removeAnnotation(pageIndex, annotation);
+        replaced.add(index);
         for (final selecting in [false, true]) {
           final indices = [
             for (var i = 0; i < strokes.length; i++)
@@ -316,7 +314,7 @@ int lassoSelect(
             contents: annotation.contents,
             name: name,
           );
-          if (selecting) chosen.add(name);
+          added++;
         }
       } else if (annotation.behavior.resizable) {
         final r = annotation.rect;
@@ -326,19 +324,32 @@ int lassoSelect(
         )) {
           continue;
         }
-        final name = annotation.name ?? LocalNotebookRepository.newId();
-        if (annotation.name == null) {
-          editor.setAnnotationName(pageIndex, annotation, name);
-        }
-        chosen.add(name);
+        chosen.add(index);
       }
     }
   });
-  final current = editing.document.page(pageIndex).annotations;
-  return editing.selectAnnotationSlots([
-    for (var i = 0; i < current.length; i++)
-      if (chosen.contains(current[i].name)) (pageIndex, i),
-  ]);
+  final slots = <(int, int)>[];
+  var surviving = 0;
+  for (var original = 0; original < annotations.length; original++) {
+    if (replaced.contains(original)) continue;
+    if (chosen.contains(original)) slots.add((pageIndex, surviving));
+    surviving++;
+  }
+  // Each split appends its unselected part, then its selected part.
+  for (var offset = 1; offset < added; offset += 2) {
+    slots.add((pageIndex, surviving + offset));
+  }
+  return editing.selectAnnotationSlots(slots);
+}
+
+/// Limits the common scale so the widest selected vector stroke remains valid.
+double notebookScaleLimit(Iterable<InkStroke> strokes, double scale) {
+  var widest = 0.0;
+  for (final stroke in strokes) {
+    widest = math.max(widest, stroke.width);
+  }
+  final requested = widest * scale;
+  return requested <= 1000 ? 1.0 : 999.999999 / requested;
 }
 
 /// Transforms the complete mixed lasso selection about one shared origin.
@@ -366,6 +377,7 @@ void transformNotebookSelection(
       (slot.$1, editing.document.page(slot.$1).annotations[slot.$2]),
   ];
   final strokes = [for (final id in ink.selected) ?ink.index[id]];
+  scale *= notebookScaleLimit(strokes, scale * math.sqrt(scaleX * scaleY));
   final bounds = [
     for (final s in strokes) s.bounds,
     for (final (_, a) in annotations)

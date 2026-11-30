@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
@@ -16,8 +17,14 @@ class InkPdfController extends PdfEditingController {
   bool Function()? notebookCanUndo, notebookCanRedo;
   InkDocument Function()? inkSnapshot;
   InkController Function()? inkController;
-  List<InkStroke> _clipboard = [];
-  bool _clipboardHasPdf = false;
+  List<InkStroke> _copiedInk = [];
+  List<pdf.PdfAnnotationSnapshot>? _copiedWith;
+  List<InkStroke> get _clipboard =>
+      hasSnapshotClipboard ||
+          (_copiedWith != null &&
+              !identical(_copiedWith, annotationClipboard.snapshots))
+      ? const []
+      : _copiedInk;
   bool _pdfHistory = false;
   // Match the PDF library's process-wide page clipboard by exact buffer
   // identity. Unrelated clipboard replacements cannot inherit stale ink.
@@ -203,13 +210,16 @@ class InkPdfController extends PdfEditingController {
   @override
   int copySelectedAnnotations() {
     final ink = inkController?.call();
+    final strokes = [
+      if (ink != null)
+        for (final id in ink.selected) ?ink.index[id],
+    ];
     final copied = super.copySelectedAnnotations();
-    _clipboard = ink == null
-        ? []
-        : [for (final id in ink.selected) ?ink.index[id]];
-    _clipboardHasPdf = copied > 0;
-    if (_clipboard.isNotEmpty) notifyListeners();
-    return copied + _clipboard.length;
+    _copiedInk = strokes;
+    _copiedWith = copied == 0 ? null : annotationClipboard.snapshots;
+    if (strokes.isNotEmpty) snapshotClipboard.clear();
+    notifyListeners();
+    return copied + strokes.length;
   }
 
   @override
@@ -228,38 +238,149 @@ class InkPdfController extends PdfEditingController {
   }) {
     if (pageIndex < 0 || pageIndex >= document.pageCount) return false;
     final ink = inkController?.call();
-    if (ink == null || _clipboard.isEmpty) {
+    final strokes = _clipboard;
+    if (ink == null || strokes.isEmpty) {
       return super.pasteAnnotations(
         pageIndex,
         at: at,
         selectPasted: selectPasted,
       );
     }
-    final bounds = _clipboard
-        .map((s) => s.bounds)
-        .reduce((a, b) => a.expandToInclude(b));
-    final delta = at == null
-        ? const Offset(12, -12)
-        : Offset(at.$1, at.$2) - bounds.center;
+    final annotations = _copiedWith ?? const <pdf.PdfAnnotationSnapshot>[];
+    final bounds = [
+      for (final stroke in strokes) stroke.bounds,
+      for (final annotation in annotations)
+        Rect.fromLTRB(
+          annotation.rect.left,
+          annotation.rect.bottom,
+          annotation.rect.right,
+          annotation.rect.top,
+        ),
+    ].reduce((a, b) => a.expandToInclude(b));
+    final box = document.page(pageIndex).cropBox;
+    final center = bounds.center;
+    const margin = .02;
+    final scale = math.min(
+      1.0,
+      math.min(
+        (box.width - 2 * margin) / bounds.width,
+        (box.height - 2 * margin) / bounds.height,
+      ),
+    );
+    if (!scale.isFinite || scale <= 0) return false;
+    final cascade = annotations.isEmpty
+        ? 12.0
+        : 12.0 *
+              (annotationClipboard.pasteCount +
+                  (annotationClipboard.isSource(this, pageIndex) ? 1 : 0));
+    final requested = at == null
+        ? center + Offset(cascade, -cascade)
+        : Offset(at.$1, at.$2);
+    if (!requested.isFinite) return false;
+    final halfWidth = bounds.width * scale / 2;
+    final halfHeight = bounds.height * scale / 2;
+    final clamped = Offset(
+      requested.dx.clamp(
+        box.left + margin + halfWidth,
+        math.max(box.left + margin + halfWidth, box.right - margin - halfWidth),
+      ),
+      requested.dy.clamp(
+        box.bottom + margin + halfHeight,
+        math.max(
+          box.bottom + margin + halfHeight,
+          box.top - margin - halfHeight,
+        ),
+      ),
+    );
+    final delta = clamped - center;
     final page = inkPageId(document, pageIndex);
-    if (_clipboardHasPdf) {
-      super.pasteAnnotations(pageIndex, at: at, selectPasted: selectPasted);
-    }
     final prefix = newInkId();
     final groups = <String, String>{};
     final add = [
-      for (var i = 0; i < _clipboard.length; i++)
-        _clipboard[i].transform(
-          id: '$prefix-$i',
+      for (final (index, stroke) in strokes.indexed)
+        stroke.transform(
+          id: '$prefix-$index',
           page: page,
-          order: ink.nextOrder + i,
-          group: groups.putIfAbsent(_clipboard[i].group, newInkId),
+          order: ink.nextOrder + index,
+          group: groups.putIfAbsent(stroke.group, newInkId),
+          origin: center,
+          scale: scale,
           delta: delta,
         ),
     ];
-    ink.apply(InkEdit(add: add));
+    final edit = InkEdit(add: add);
+    ink.validate(edit);
+    if (annotations.isNotEmpty) {
+      final cropped = scale == 1
+          ? annotations
+          : _scaledClipboard(pageIndex, annotations, center, scale);
+      final start = document.page(pageIndex).annotations.length;
+      if (!apply((editor) {
+        for (final annotation in cropped) {
+          editor.pasteAnnotation(
+            pageIndex,
+            annotation,
+            dx: delta.dx,
+            dy: delta.dy,
+          );
+        }
+      })) {
+        return false;
+      }
+      if (selectPasted) {
+        selectAnnotationSlots([
+          for (var i = 0; i < cropped.length; i++) (pageIndex, start + i),
+        ]);
+      }
+    } else if (selectPasted) {
+      clearAnnotationSelection();
+      tool = PdfEditTool.select;
+    }
+    ink.apply(edit);
+    if (annotations.isNotEmpty) annotationClipboard.markPasted();
     if (selectPasted) ink.select(add.map((s) => s.id));
     return true;
+  }
+
+  // Resize through the PDF editor so appearances, markup quads and legacy
+  // ink move with their rectangles. Only oversized groups need a staged PDF.
+  List<pdf.PdfAnnotationSnapshot> _scaledClipboard(
+    int pageIndex,
+    List<pdf.PdfAnnotationSnapshot> annotations,
+    Offset origin,
+    double scale,
+  ) {
+    final staging = pdf.PdfEditor(pdf.PdfDocument.open(bytes));
+    final start = document.page(pageIndex).annotations.length;
+    for (final annotation in annotations) {
+      staging.pasteAnnotation(pageIndex, annotation);
+    }
+    final staged = pdf.PdfDocument.open(staging.save());
+    final resize = pdf.PdfEditor(staged);
+    final page = staged.page(pageIndex);
+    for (final annotation in page.annotations.skip(start)) {
+      final r = annotation.rect;
+      resize.resizeAnnotation(
+        pageIndex,
+        annotation,
+        pdf.PdfRect(
+          origin.dx + (r.left - origin.dx) * scale,
+          origin.dy + (r.bottom - origin.dy) * scale,
+          origin.dx + (r.right - origin.dx) * scale,
+          origin.dy + (r.top - origin.dy) * scale,
+        ),
+      );
+    }
+    final resized = pdf.PdfDocument.open(resize.save());
+    final resizedPage = resized.page(pageIndex);
+    return [
+      for (final annotation in resizedPage.annotations.skip(start))
+        pdf.PdfAnnotationSnapshot.capture(
+          resized,
+          annotation,
+          sourcePageRotation: resizedPage.rotation,
+        )!,
+    ];
   }
 
   @override
