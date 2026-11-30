@@ -672,8 +672,12 @@ void main() {
     await markdownIo(tester, () => create.evaluate().isNotEmpty);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await markdownIo(tester, () => controller.text.contains('](<'));
-    final notes = (await tester.runAsync(repository.list))!;
-    final created = notes.singleWhere(
+    // A list can wait on autosave started by the widget's fake clock.
+    await tester.pump(const Duration(seconds: 1));
+    List<Notebook>? notes;
+    repository.list().then((result) => notes = result);
+    await markdownIo(tester, () => notes != null);
+    final created = notes!.singleWhere(
       (note) => note.title == 'Project Outline',
     );
     expect(created.isMarkdown, isTrue);
