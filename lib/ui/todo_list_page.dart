@@ -12,6 +12,7 @@ import '../data/linked_tasks.dart';
 import '../data/markdown_document.dart';
 import '../data/markdown_session.dart';
 import '../data/notebook.dart';
+import '../data/quick_todos.dart';
 import '../data/todo_list.dart';
 import 'document_tab.dart';
 import 'noter_theme.dart';
@@ -80,7 +81,13 @@ class _TodoListEditorState extends State<_TodoListEditor> {
   final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   late final MarkdownSession _session;
-  late List<TodoListItem> _items;
+  List<TodoListItem> _items = const [];
+  List<Key> _rowKeys = const [];
+  Map<Key, int> _rowIndexes = const {};
+  String? _parsedSource;
+  String? _revision;
+
+  String get _sourceRevision => _revision ??= markdownRevision(_source);
   int? _selectedLine;
   bool _leaving = false;
   bool _exporting = false;
@@ -99,7 +106,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     super.initState();
     _session = MarkdownSession(_page.note, widget.document, _page.repository)
       ..addListener(_changed);
-    _items = todoListItems(_source);
+    _readItems();
     if (_page.tabController case final tab?) {
       tab.attach(this, save: _session.save, anchor: _reveal);
       tab.changeTask = _changeTask;
@@ -128,8 +135,6 @@ class _TodoListEditorState extends State<_TodoListEditor> {
             return;
           }
           _session.document = document;
-          _items = todoListItems(document.source);
-          _selectedLine = null;
         }
         _session.note = current;
         _changed();
@@ -147,16 +152,49 @@ class _TodoListEditorState extends State<_TodoListEditor> {
 
   void _changed() {
     if (!mounted) return;
+    _readItems();
     _page.tabController?.update(_session.note.title, _session.dirty);
     setState(() {});
   }
 
-  void _replace(String source) {
-    if (source == _source) return;
-    _items = todoListItems(source);
+  void _readItems() {
+    final source = _source;
+    if (_parsedSource == source) return;
+    _parsedSource = source;
+    _revision = null;
     _selectedLine = null;
-    _session.update(_session.document.copy(source: source));
+    _items = todoListItems(source);
+    final occurrences = <({String? linkId, String text}), int>{};
+    _rowKeys = [for (final item in _items) _rowKey(item, occurrences)];
+    _rowIndexes = {
+      for (var index = 0; index < _rowKeys.length; index++)
+        _rowKeys[index]: index,
+    };
   }
+
+  Key _rowKey(
+    TodoListItem item,
+    Map<({String? linkId, String text}), int> occurrences,
+  ) {
+    final linkId = documentTaskLinkId(_source, item.offset);
+    final identity = (linkId: linkId, text: linkId == null ? item.text : '');
+    final index = occurrences.update(
+      identity,
+      (count) => count + 1,
+      ifAbsent: () => 0,
+    );
+    return ValueKey((identity, index));
+  }
+
+  void _replace(String source) {
+    if (source != _source) {
+      _session.update(_session.document.copy(source: source));
+    }
+  }
+
+  Future<bool> _saveSource(String source) => source == _source
+      ? _session.save()
+      : _session.saveDocument(_session.document.copy(source: source));
 
   void _add() {
     if (_leaving || _input.text.trim().isEmpty) return;
@@ -219,7 +257,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
       item.offset,
       item.line,
       item.text,
-      markdownRevision(source),
+      _sourceRevision,
       canPlan: true,
       documentTodo: documentTask(
         source,
@@ -243,7 +281,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
       if (plan.projectId != null && project == null) {
         throw const FormatException('The project was removed.');
       }
-      _replace(
+      final saved = await _saveSource(
         planDocumentTask(
           source,
           item.offset,
@@ -252,7 +290,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
           due: plan.due == null ? null : journalDate(plan.due!),
         ),
       );
-      if (!await _session.save() && mounted) {
+      if (!saved && mounted) {
         _message(_session.error ?? 'Could not save the task.');
       }
     } catch (error) {
@@ -310,8 +348,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
       previousModified: _session.note.modified,
     );
     if (updated == _source) return true;
-    _replace(updated);
-    return _session.save();
+    return _saveSource(updated);
   }
 
   Future<void> _propagateLinkedTask(String linkId, bool done) async {
@@ -372,8 +409,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
         previousModified: _session.note.modified,
       );
     }
-    _replace(updated);
-    if (!await _session.save()) throw StateError(_session.error!);
+    if (!await _saveSource(updated)) throw StateError(_session.error!);
     if (linkId != null) {
       if (FileGateway.syncLinkedTask case final sync?) {
         await sync(linkId, !task.done, excludeNoteId: _session.note.id);
@@ -387,25 +423,17 @@ class _TodoListEditorState extends State<_TodoListEditor> {
       }
     }
     return task.timerAction != null || task.workTime != null
-        ? task.afterDocumentTimerEdit(_source, _session.note.modified)
+        ? task.afterDocumentTimerEdit(updated, _session.note.modified)
         : null;
   }
 
-  TodoTimer _timerFor(TodoListItem item) {
-    final source = _source;
-    final note = _session.note;
-    final todo = documentTask(
-      source,
-      item.offset,
-      item.text,
-      fallback: note.modified,
-    );
-    late var task = KnowledgeTask(
-      note,
+  TodoTimer _timerFor(TodoListItem item, QuickTodo todo) {
+    var task = KnowledgeTask(
+      _session.note,
       item.offset,
       item.line,
       item.text,
-      markdownRevision(source),
+      _sourceRevision,
       documentTodo: todo,
     );
     return TodoTimer(
@@ -572,10 +600,25 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                               controller: _scroll,
                               itemExtent: _rowHeight,
                               itemCount: _items.length,
+                              findChildIndexCallback: (key) => _rowIndexes[key],
                               itemBuilder: (context, index) {
                                 final item = _items[index];
+                                final todo = documentTask(
+                                  _source,
+                                  item.offset,
+                                  item.text,
+                                  fallback: _session.note.modified,
+                                );
+                                final due = DateTime.tryParse(todo.due ?? '');
+                                final details = [
+                                  ?todo.project,
+                                  if (due != null)
+                                    MaterialLocalizations.of(
+                                      context,
+                                    ).formatMediumDate(due),
+                                ];
                                 return ListTile(
-                                  key: ValueKey('todo-line-${item.line}'),
+                                  key: _rowKeys[index],
                                   selected: _selectedLine == item.line,
                                   selectedTileColor: NoterTheme.active,
                                   contentPadding: EdgeInsets.zero,
@@ -594,7 +637,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                                     item.text.isEmpty
                                         ? '(Empty task)'
                                         : item.text,
-                                    maxLines: 2,
+                                    maxLines: details.isEmpty ? 2 : 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: Theme.of(context)
                                         .textTheme
@@ -605,10 +648,17 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                                               : null,
                                         ),
                                   ),
+                                  subtitle: details.isEmpty
+                                      ? null
+                                      : Text(
+                                          details.join(' · '),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      _timerFor(item),
+                                      _timerFor(item, todo),
                                       PopupMenuButton<String>(
                                         tooltip: 'Task actions',
                                         enabled: !_leaving,

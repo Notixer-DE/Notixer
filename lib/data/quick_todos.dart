@@ -113,7 +113,7 @@ class QuickTodo {
     var target = countdownMilliseconds;
     var end = countdownEndAtWorkMilliseconds;
     final elapsed = workTimeAt(now).inMilliseconds;
-    if (reset) {
+    if (reset || timer == TodoTimerAction.stop) {
       target = null;
       end = null;
     } else if (timer == TodoTimerAction.start &&
