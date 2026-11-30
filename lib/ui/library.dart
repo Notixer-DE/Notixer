@@ -46,6 +46,15 @@ import '../sync/library_extras_sync.dart';
 import '../sync/notebook_sync.dart' show SettingsConflictNote;
 import 'busy_progress.dart';
 
+enum _FileSort {
+  recent('Most recently modified first'),
+  oldest('Oldest modified first'),
+  title('Title A–Z');
+
+  const _FileSort(this.label);
+  final String label;
+}
+
 class LibraryPage extends StatefulWidget {
   const LibraryPage({
     super.key,
@@ -93,6 +102,7 @@ class _LibraryPageState extends State<LibraryPage> {
   String? _folderFilter, _tagFilter;
   String _kind = 'all';
   bool _grid = false;
+  _FileSort _sort = _FileSort.recent;
   bool _showNavigation = true;
   String? _previewId;
   bool _canPreview = false;
@@ -368,7 +378,7 @@ class _LibraryPageState extends State<LibraryPage> {
           availableCaptures.value = captures.isNotEmpty;
         }
         setState(() {
-          _notes = notes;
+          _notes = _sorted(notes, _sort);
           final available = {for (final note in notes) note.id};
           _selectedNotes.removeWhere((id) => !available.contains(id));
           _recoverableCaptures = captures;
@@ -1105,6 +1115,92 @@ class _LibraryPageState extends State<LibraryPage> {
   List<Notebook> get _selection =>
       _notes.where((note) => _selectedNotes.contains(note.id)).toList();
 
+  List<Notebook> _sorted(List<Notebook> notes, _FileSort sort) {
+    if (sort == _FileSort.recent) return notes;
+    final sorted = List<Notebook>.of(notes);
+    sorted.sort((a, b) {
+      final value = sort == _FileSort.title
+          ? a.title.toLowerCase().compareTo(b.title.toLowerCase())
+          : a.modified.compareTo(b.modified);
+      return value == 0 ? a.id.compareTo(b.id) : value;
+    });
+    return sorted;
+  }
+
+  void _sortFiles(_FileSort sort) {
+    setState(() {
+      _sort = sort;
+      _notes = sort == _FileSort.recent
+          ? (List<Notebook>.of(_notes)
+              ..sort((a, b) => b.modified.compareTo(a.modified)))
+          : _sorted(_notes, sort);
+    });
+  }
+
+  void _clearTitleSearch() {
+    _searchText.clear();
+    setState(() => _query = '');
+  }
+
+  void _resetFilters() {
+    _searchText.clear();
+    setState(() {
+      _query = '';
+      _folderFilter = null;
+      _tagFilter = null;
+      _kind = 'all';
+    });
+  }
+
+  Future<void> _changeFileMetadata(
+    String id,
+    Notebook Function(Notebook) change,
+  ) async {
+    final repository = widget.repository;
+    final snapshot = await repository.snapshotForSync(id);
+    if (snapshot == null) {
+      throw const FormatException('The note was removed.');
+    }
+    final (note, bytes, ink) = await LocalNotebookRepository.decodeInkValidated(
+      snapshot.archive,
+    );
+    final changed = change(note);
+    if (identical(changed, note)) return;
+    final archive = await LocalNotebookRepository.encodeAsync(
+      changed.copy(modified: DateTime.now()),
+      bytes,
+      ink: ink,
+    );
+    await repository.applySync(id, snapshot.raw, archive);
+  }
+
+  Future<void> _tagSelected() async {
+    final selection = _selection;
+    if (_busy || selection.isEmpty) return;
+    final tag = await showDialog<String>(
+      context: context,
+      builder: (_) => const _TitleDialog(
+        initial: '',
+        title: 'Add tag to selected files',
+        label: 'Tag',
+        submitLabel: 'Add tag',
+      ),
+    );
+    if (!mounted || tag == null) return;
+    await _applySelection(
+      selection,
+      'tagged',
+      (id) => _changeFileMetadata(id, (note) {
+        if (note.tags.any(
+          (value) => value.toLowerCase() == tag.toLowerCase(),
+        )) {
+          return note;
+        }
+        return note.copy(tags: [...note.tags, tag]);
+      }),
+    );
+  }
+
   Future<void> _moveSelected() async {
     final selection = _selection;
     if (_busy || selection.isEmpty) return;
@@ -1116,26 +1212,18 @@ class _LibraryPageState extends State<LibraryPage> {
     final repository = widget.repository;
     final name = repository.catalog.folderName(folder);
     if (folder.isNotEmpty && name == null) return;
-    await _applySelection(selection, 'moved', (id) async {
-      final snapshot = await repository.snapshotForSync(id);
-      if (snapshot == null) {
-        throw const FormatException('The note was removed.');
-      }
-      final (note, bytes, ink) =
-          await LocalNotebookRepository.decodeInkValidated(snapshot.archive);
-      if (note.folderId == (folder.isEmpty ? null : folder)) return;
-      final moved = await LocalNotebookRepository.encodeAsync(
-        note.copy(
+    await _applySelection(
+      selection,
+      'moved',
+      (id) => _changeFileMetadata(id, (note) {
+        if (note.folderId == (folder.isEmpty ? null : folder)) return note;
+        return note.copy(
           folderId: folder.isEmpty ? null : folder,
           folderName: name,
           clearFolder: folder.isEmpty,
-          modified: DateTime.now(),
-        ),
-        bytes,
-        ink: ink,
-      );
-      await repository.applySync(id, snapshot.raw, moved);
-    });
+        );
+      }),
+    );
   }
 
   Future<void> _deleteSelected() async {
@@ -1394,9 +1482,22 @@ class _LibraryPageState extends State<LibraryPage> {
                                         child: TextField(
                                           controller: _searchText,
                                           focusNode: _searchFocus,
-                                          decoration: const InputDecoration(
+                                          decoration: InputDecoration(
                                             hintText: 'Search file titles',
-                                            prefixIcon: Icon(Icons.search),
+                                            prefixIcon: const Icon(
+                                              Icons.search,
+                                            ),
+                                            suffixIcon: _query.isEmpty
+                                                ? null
+                                                : IconButton(
+                                                    tooltip:
+                                                        'Clear title search',
+                                                    onPressed:
+                                                        _clearTitleSearch,
+                                                    icon: const Icon(
+                                                      Icons.clear,
+                                                    ),
+                                                  ),
                                           ),
                                           onChanged: (value) =>
                                               setState(() => _query = value),
@@ -1413,6 +1514,19 @@ class _LibraryPageState extends State<LibraryPage> {
                                                 ),
                                           icon: const Icon(Icons.select_all),
                                         ),
+                                      PopupMenuButton<_FileSort>(
+                                        tooltip: 'Sort files',
+                                        initialValue: _sort,
+                                        onSelected: _sortFiles,
+                                        icon: const Icon(Icons.sort),
+                                        itemBuilder: (_) => [
+                                          for (final sort in _FileSort.values)
+                                            PopupMenuItem(
+                                              value: sort,
+                                              child: Text(sort.label),
+                                            ),
+                                        ],
+                                      ),
                                       IconButton(
                                         tooltip: _grid
                                             ? 'List view'
@@ -1457,18 +1571,23 @@ class _LibraryPageState extends State<LibraryPage> {
                                           onDeleted: () =>
                                               setState(() => _tagFilter = null),
                                         ),
-                                      if (_folderFilter != null ||
-                                          _kind != 'all')
+                                      if (_hasFilters)
                                         ActionChip(
                                           label: const Text('Reset filters'),
-                                          onPressed: () => setState(() {
-                                            _folderFilter = null;
-                                            _tagFilter = null;
-                                            _kind = 'all';
-                                          }),
+                                          onPressed: _resetFilters,
                                         ),
                                     ],
                                   ),
+                                  if ((_selecting && visible.any(_isOpen)) ||
+                                      (!_selecting &&
+                                          visible.isNotEmpty &&
+                                          visible.every(_isOpen)))
+                                    const Padding(
+                                      padding: EdgeInsets.only(top: 8),
+                                      child: Text(
+                                        'Close open tabs to select those files.',
+                                      ),
+                                    ),
                                   if (hiddenSelection > 0)
                                     Padding(
                                       padding: const EdgeInsets.only(top: 8),
@@ -1565,12 +1684,34 @@ class _LibraryPageState extends State<LibraryPage> {
                                         ).textTheme.titleLarge,
                                       ),
                                       const SizedBox(height: 8),
-                                      Text(
-                                        _hasFilters
-                                            ? 'Change the search or the folder and tag filters.'
-                                            : 'Create a note or import a PDF.',
-                                        textAlign: TextAlign.center,
-                                      ),
+                                      if (_hasFilters)
+                                        const Text(
+                                          'Change the search or the folder and tag filters.',
+                                          textAlign: TextAlign.center,
+                                        )
+                                      else if (widget.onWorkspaceSection !=
+                                          null)
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          alignment: WrapAlignment.center,
+                                          children: [
+                                            FilledButton.icon(
+                                              onPressed: _busy ? null : _create,
+                                              icon: const Icon(Icons.add),
+                                              label: const Text(
+                                                'Create a file',
+                                              ),
+                                            ),
+                                            OutlinedButton.icon(
+                                              onPressed: _busy ? null : _import,
+                                              icon: const Icon(Icons.file_open),
+                                              label: const Text(
+                                                'Import a file',
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -1694,6 +1835,11 @@ class _LibraryPageState extends State<LibraryPage> {
         icon: const Icon(Icons.drive_file_move_outline),
       ),
       IconButton(
+        tooltip: 'Add tag to selected files',
+        onPressed: _busy || _selectedNotes.isEmpty ? null : _tagSelected,
+        icon: const Icon(Icons.sell_outlined),
+      ),
+      IconButton(
         tooltip: 'Move selected files to trash',
         onPressed: _busy || _selectedNotes.isEmpty ? null : _deleteSelected,
         icon: const Icon(Icons.delete_outline),
@@ -1724,7 +1870,7 @@ class _LibraryPageState extends State<LibraryPage> {
             const SizedBox(height: 4),
             Text(
               '$count ${count == 1 ? 'file' : 'files'}'
-              ' · Most recently modified first',
+              ' · ${_sort.label}',
               style: theme.textTheme.bodySmall,
             ),
           ],
@@ -2384,8 +2530,13 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
 }
 
 class _TitleDialog extends StatefulWidget {
-  const _TitleDialog({required this.initial});
-  final String initial;
+  const _TitleDialog({
+    required this.initial,
+    this.title = 'Rename note',
+    this.label = 'Title',
+    this.submitLabel = 'Save',
+  });
+  final String initial, title, label, submitLabel;
   @override
   State<_TitleDialog> createState() => _TitleDialogState();
 }
@@ -2401,12 +2552,12 @@ class _TitleDialogState extends State<_TitleDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('Rename note'),
+    title: Text(widget.title),
     content: TextField(
       controller: _text,
       autofocus: true,
       maxLength: 120,
-      decoration: const InputDecoration(labelText: 'Title'),
+      decoration: InputDecoration(labelText: widget.label),
       onChanged: (_) => setState(() {}),
     ),
     actions: [
@@ -2418,7 +2569,7 @@ class _TitleDialogState extends State<_TitleDialog> {
         onPressed: _text.text.trim().isEmpty
             ? null
             : () => Navigator.pop(context, _text.text.trim()),
-        child: const Text('Save'),
+        child: Text(widget.submitLabel),
       ),
     ],
   );
