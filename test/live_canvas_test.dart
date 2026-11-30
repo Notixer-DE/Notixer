@@ -1,10 +1,13 @@
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noter/data/ink.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/live/live_canvas.dart';
 import 'package:noter/live/live_host_page.dart';
@@ -454,6 +457,95 @@ void main() {
     host.redo();
     expect(viewer.ink.index.strokes, isEmpty);
   });
+
+  test(
+    'large encrypted recovery snapshots fit bounded frames and keep the public revision',
+    () async {
+      final host = LiveCanvasModel();
+      final viewer = LiveCanvasModel();
+      addTearDown(host.dispose);
+      addTearDown(viewer.dispose);
+      final random = Random(13);
+      host.ink.apply(
+        InkEdit(
+          add: [
+            for (var index = 0; index < 10; index++)
+              InkStroke(
+                id: '$index',
+                page: LiveCanvasModel.page,
+                order: index,
+                color: 0xff263238,
+                width: 3,
+                points: Float32List.fromList([
+                  for (var point = 0; point < 8000; point++) ...[
+                    random.nextDouble() * 595,
+                    random.nextDouble() * 842,
+                    random.nextDouble(),
+                  ],
+                ]),
+              ),
+          ],
+        ),
+      );
+      final channel = LiveChannel(
+        Uri.parse('https://example.test'),
+        'room',
+        await SyncCrypto.create(await SyncCrypto.generateRecoveryKey(), 'room'),
+      );
+      final assembly = LiveSnapshotAssembly();
+      Map<String, dynamic>? result;
+      var count = 0;
+      await for (final frame in channel.encodeSnapshot(
+        host.snapshot(),
+        19,
+        relayRouting: true,
+        direct: true,
+      )) {
+        count++;
+        final routed = LiveChannel.routedFrame(
+          frame,
+          recipients: ['a' * 32, 'b' * 32],
+        );
+        expect(routed.length, lessThanOrEqualTo(liveFrameLimit));
+        expect(result, isNull);
+        result = await assembly.accept(await channel.decode(frame));
+      }
+      expect(count, greaterThan(1));
+      expect(result?['seq'], 19);
+      viewer.receive(result!);
+      for (final stroke in host.ink.index.strokes) {
+        expect(viewer.ink.index[stroke.id]!.points, stroke.points);
+      }
+    },
+  );
+
+  test(
+    'invalid Live Canvas styles are rejected before changing the drawing',
+    () {
+      final model = LiveCanvasModel();
+      addTearDown(model.dispose);
+      model.begin(0xff112233, 3, send: false);
+      model.point(10, 10, 1, send: false);
+      model.finish();
+      final stroke = model.ink.index.strokes.single;
+      expect(
+        () => model.receive({'type': 'begin', 'color': -1, 'width': 5}),
+        throwsFormatException,
+      );
+      expect(
+        () => model.receive({
+          'type': 'snapshot',
+          'add': [],
+          'color': 0xff112233,
+          'width': 0,
+          'points': [10, 10, 1],
+        }),
+        throwsFormatException,
+      );
+      expect(model.ink.index.strokes.single, same(stroke));
+      expect(model.live.active, isFalse);
+    },
+  );
 
   test(
     'encrypted events authenticate the session and carry a sequence',

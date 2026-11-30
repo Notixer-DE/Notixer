@@ -172,7 +172,10 @@ class LiveCanvasModel {
     _pending.clear();
     return {
       'type': 'snapshot',
-      'add': [for (final stroke in ink.index.strokes) stroke.toJson()],
+      'add': [
+        for (final stroke in ink.index.strokes)
+          stroke.toJson(copyPoints: false),
+      ],
       if (live.active) ...{
         'color': live.color,
         'width': live.width,
@@ -182,54 +185,68 @@ class LiveCanvasModel {
   }
 
   void receive(Map<String, dynamic> event) {
-    void points() {
+    (int, double) style() {
+      final color = event['color'];
+      final width = event['width'];
+      if (color is! int ||
+          color < 0 ||
+          color > 0xffffffff ||
+          width is! num ||
+          !width.isFinite ||
+          width <= 0 ||
+          width > 1000) {
+        throw const FormatException('Invalid Live Canvas stroke style.');
+      }
+      return (color, width.toDouble());
+    }
+
+    List<double> readPoints() {
       final points = event['points'] as List;
       if (points.length % 3 != 0 || points.length > 24000) {
         throw const FormatException('Invalid Live Canvas points.');
       }
+      return points.map((point) {
+        if (point is! num || !point.isFinite) {
+          throw const FormatException('Invalid Live Canvas point.');
+        }
+        return point.toDouble();
+      }).toList();
+    }
+
+    void applyPoints(List<double> points) {
       for (var i = 0; i < points.length; i += 3) {
-        point(
-          (points[i] as num).toDouble(),
-          (points[i + 1] as num).toDouble(),
-          (points[i + 2] as num).toDouble(),
-          send: false,
-        );
+        point(points[i], points[i + 1], points[i + 2], send: false);
       }
     }
 
     switch (event['type']) {
       case 'snapshot' || 'edit':
         final snapshot = event['type'] == 'snapshot';
-        cancel(send: false);
-        ink.apply(
-          InkEdit(
-            add: (event['add'] as List).map(
-              (value) => InkStroke.fromJson(value as Map<String, dynamic>),
-            ),
-            remove: snapshot
-                ? ink.index.strokes
-                : [
-                    for (final id in event['remove'] as List)
-                      ?ink.index[id as String],
-                  ],
+        final inFlight = snapshot && event.containsKey('points');
+        final brush = inFlight ? style() : null;
+        final points = inFlight ? readPoints() : null;
+        final edit = InkEdit(
+          add: (event['add'] as List).map(
+            (value) => InkStroke.fromJson(value as Map<String, dynamic>),
           ),
+          remove: snapshot
+              ? ink.index.strokes
+              : [
+                  for (final id in event['remove'] as List)
+                    ?ink.index[id as String],
+                ],
         );
-        if (snapshot && event.containsKey('points')) {
-          begin(
-            event['color'] as int,
-            (event['width'] as num).toDouble(),
-            send: false,
-          );
-          points();
+        ink.apply(edit);
+        cancel(send: false);
+        if (brush != null) {
+          begin(brush.$1, brush.$2, send: false);
+          applyPoints(points!);
         }
       case 'begin':
-        begin(
-          event['color'] as int,
-          (event['width'] as num).toDouble(),
-          send: false,
-        );
+        final (color, width) = style();
+        begin(color, width, send: false);
       case 'points':
-        points();
+        applyPoints(readPoints());
       case 'cancel':
         cancel(send: false);
       default:

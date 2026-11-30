@@ -137,13 +137,13 @@ class InkStroke {
     );
   }
 
-  Map<String, Object> toJson() => {
+  Map<String, Object> toJson({bool copyPoints = true}) => {
     'id': id,
     'page': page,
     'order': order,
     'color': color,
     'width': width,
-    'points': points.toList(),
+    'points': copyPoints ? points.toList() : points,
     if (group != id) 'group': group,
     if (!capStart) 'capStart': false,
     if (!capEnd) 'capEnd': false,

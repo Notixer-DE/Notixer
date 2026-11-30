@@ -17,8 +17,9 @@ class LiveViewerPage extends StatefulWidget {
 
 class _LiveViewerPageState extends State<LiveViewerPage> {
   final _model = LiveCanvasModel();
+  final _snapshot = LiveSnapshotAssembly();
   WebSocketChannel? _socket;
-  Timer? _retry;
+  Timer? _retry, _snapshotTimeout;
   late final ({LiveChannel channel, String token}) _access;
   bool _presentation = false;
   int? _sequence;
@@ -54,6 +55,7 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
       }
       _socket = socket;
       _waitingForSnapshot = true;
+      _waitForSnapshot(socket);
       socket.stream
           .asyncMap((message) async {
             if (_socket != socket || !mounted) return;
@@ -63,11 +65,15 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
                 return;
               case 'resync':
                 _waitingForSnapshot = true;
+                _snapshot.reset();
+                _waitForSnapshot(socket);
                 _model.cancel(send: false);
                 setState(() => _status = 'Recovering the drawing…');
                 return;
               case 'host-offline':
                 _waitingForSnapshot = true;
+                _snapshot.reset();
+                _waitForSnapshot(socket);
                 _model.cancel(send: false);
                 setState(() => _status = 'Waiting for the host to reconnect…');
                 return;
@@ -78,15 +84,27 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
                 _end('This broadcast is unavailable for your device.');
                 return;
             }
-            final event = await _access.channel.decode(message);
+            var event = await _access.channel.decode(message);
             if (_socket != socket || !mounted) return;
+            if (event['type'] == 'snapshot-part') {
+              if (_waitingForSnapshot) _waitForSnapshot(socket);
+              final complete = await _snapshot.accept(event);
+              if (complete == null || _socket != socket || !mounted) return;
+              event = complete;
+            }
             final sequence = event['seq'] as int;
             final previous = _sequence;
             if (event['type'] == 'snapshot') {
-              if (previous != null && sequence <= previous) return;
+              if (previous != null &&
+                  (sequence < previous ||
+                      (sequence == previous && !_waitingForSnapshot))) {
+                return;
+              }
+              _snapshot.reset();
               _model.receive(event);
               _sequence = sequence;
               _waitingForSnapshot = false;
+              _snapshotTimeout?.cancel();
               _attempts = 0;
               setState(() => _status = 'Live');
             } else if (!_waitingForSnapshot && previous != null) {
@@ -107,9 +125,16 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
     }
   }
 
+  void _waitForSnapshot(WebSocketChannel socket) {
+    _snapshotTimeout?.cancel();
+    _snapshotTimeout = Timer(const Duration(seconds: 30), () => _lost(socket));
+  }
+
   void _lost(WebSocketChannel? socket) {
     if (_socket != socket || !mounted || _finished) return;
     _socket = null;
+    _snapshotTimeout?.cancel();
+    _snapshot.reset();
     if (socket != null) unawaited(socket.sink.close());
     _model.cancel(send: false);
     if (++_attempts > 12) {
@@ -124,6 +149,8 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
   void _end(String status) {
     _finished = true;
     _retry?.cancel();
+    _snapshotTimeout?.cancel();
+    _snapshot.reset();
     final socket = _socket;
     _socket = null;
     if (socket != null) unawaited(socket.sink.close());
@@ -135,6 +162,8 @@ class _LiveViewerPageState extends State<LiveViewerPage> {
   @override
   void dispose() {
     _retry?.cancel();
+    _snapshotTimeout?.cancel();
+    _snapshot.reset();
     final socket = _socket;
     _socket = null;
     if (socket != null) unawaited(socket.sink.close());

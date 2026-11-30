@@ -30,6 +30,7 @@ const SESSION_AGE: Duration = Duration::from_secs(2 * 60 * 60);
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_MESSAGE: usize = 2 * 1024 * 1024;
 const MAX_SPECTATORS: usize = 12;
+const MAX_RECOVERY_TARGETS: usize = 32;
 const MAX_ROOMS_PER_ACCOUNT: usize = 8;
 const HEARTBEAT: Duration = Duration::from_secs(20);
 
@@ -97,10 +98,43 @@ struct Room {
     owner: String,
     account: String,
     expires: Instant,
-    publisher: watch::Sender<Option<Uuid>>,
+    publisher: watch::Sender<Option<(Uuid, bool)>>,
     viewers: watch::Sender<usize>,
     ended: watch::Sender<bool>,
-    frames: broadcast::Sender<Bytes>,
+    frames: broadcast::Sender<RelayFrame>,
+    recovery: broadcast::Sender<Uuid>,
+}
+
+#[derive(Clone)]
+struct RelayFrame {
+    targets: Option<Arc<[Uuid]>>,
+    data: Bytes,
+}
+
+impl RelayFrame {
+    fn from_host(data: Bytes, targeted_recovery: bool) -> Option<Self> {
+        let (targets, offset) = if targeted_recovery {
+            match data.first() {
+                Some(0) if data.len() > 1 => (None, 1),
+                Some(&count) if (1..=MAX_RECOVERY_TARGETS).contains(&(count as usize)) => {
+                    let offset = 1 + 16 * count as usize;
+                    if data.len() <= offset {
+                        return None;
+                    }
+                    let (ids, _) = data[1..offset].as_chunks::<16>();
+                    let targets = ids.iter().copied().map(Uuid::from_bytes).collect();
+                    (Some(targets), offset)
+                }
+                _ => return None,
+            }
+        } else {
+            (None, 0)
+        };
+        Some(Self {
+            targets,
+            data: data.slice(offset..),
+        })
+    }
 }
 
 fn random_id() -> String {
@@ -196,7 +230,8 @@ pub(crate) async fn create(
         publisher: watch::channel(None).0,
         viewers: watch::channel(0).0,
         ended: watch::channel(false).0,
-        frames: broadcast::channel(8).0,
+        frames: broadcast::channel(32).0,
+        recovery: broadcast::channel(32).0,
     });
     rooms.insert(id.clone(), Arc::clone(&room));
     // Publish while the database account lock still excludes revocation, but
@@ -307,6 +342,8 @@ pub(crate) async fn connect(
 struct Join {
     role: String,
     token: String,
+    #[serde(default)]
+    targeted_recovery: bool,
 }
 
 async fn send(socket: &mut WebSocket, message: Message) -> bool {
@@ -347,10 +384,18 @@ async fn serve(mut socket: WebSocket, ctx: AppContext, store: LiveRooms, room: A
         }
         if join.role == "host" {
             let owner = Uuid::new_v4();
-            room.publisher.send_replace(Some(owner));
-            host(&mut socket, &room, owner, &mut presence).await;
+            room.publisher
+                .send_replace(Some((owner, join.targeted_recovery)));
+            host(
+                &mut socket,
+                &room,
+                owner,
+                join.targeted_recovery,
+                &mut presence,
+            )
+            .await;
             room.publisher.send_if_modified(|current| {
-                if *current != Some(owner) {
+                if *current != Some((owner, join.targeted_recovery)) {
                     return false;
                 }
                 *current = None;
@@ -418,12 +463,20 @@ impl<'a> Presence<'a> {
     }
 }
 
-async fn host(socket: &mut WebSocket, room: &Room, owner: Uuid, presence: &mut Presence<'_>) {
+async fn host(
+    socket: &mut WebSocket,
+    room: &Room,
+    owner: Uuid,
+    targeted: bool,
+    presence: &mut Presence<'_>,
+) {
     let mut publisher = room.publisher.subscribe();
     let mut ended = room.ended.subscribe();
     let mut viewers = room.viewers.subscribe();
+    let mut recovery = room.recovery.subscribe();
+    let mut initial = true;
     loop {
-        if *publisher.borrow_and_update() != Some(owner) {
+        if *publisher.borrow_and_update() != Some((owner, targeted)) {
             return;
         }
         if *ended.borrow() || *presence.revoked.borrow() {
@@ -431,12 +484,13 @@ async fn host(socket: &mut WebSocket, room: &Room, owner: Uuid, presence: &mut P
             return;
         }
         let count = *viewers.borrow_and_update();
-        if !send(
-            socket,
-            Message::Text(json!({"viewers": count}).to_string().into()),
-        )
-        .await
-        {
+        let control = if targeted {
+            json!({"viewers": count, "targeted": true, "refresh": initial && count > 0})
+        } else {
+            json!({"viewers": count})
+        };
+        initial = false;
+        if !send(socket, Message::Text(control.to_string().into())).await {
             return;
         }
         loop {
@@ -445,13 +499,27 @@ async fn host(socket: &mut WebSocket, room: &Room, owner: Uuid, presence: &mut P
                 _ = presence.revoked.changed() => break,
                 _ = viewers.changed() => break,
                 _ = publisher.changed() => break,
+                request = recovery.recv(), if targeted => {
+                    let viewer = match request {
+                        Ok(id) => id.simple().to_string(),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            recovery = room.recovery.subscribe();
+                            "all".to_string()
+                        }
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    };
+                    let control = json!({"recovery": viewer});
+                    if !send(socket, Message::Text(control.to_string().into())).await { return; }
+                }
                 _ = presence.interval.tick() => {
                     if !presence.ping(socket).await { return; }
                 }
                 input = socket.recv() => match input {
                     Some(Ok(Message::Binary(frame)))
-                        if !frame.is_empty() && *publisher.borrow() == Some(owner) => {
-                        let _ = room.frames.send(frame);
+                        if !frame.is_empty() && *publisher.borrow() == Some((owner, targeted)) => {
+                        if let Some(frame) = RelayFrame::from_host(frame, targeted) {
+                            let _ = room.frames.send(frame);
+                        }
                     }
                     Some(Ok(Message::Pong(payload))) => presence.pong(payload),
                     Some(Ok(Message::Ping(_))) => {}
@@ -465,14 +533,16 @@ async fn host(socket: &mut WebSocket, room: &Room, owner: Uuid, presence: &mut P
 async fn viewer(
     socket: &mut WebSocket,
     room: &Room,
-    mut events: broadcast::Receiver<Bytes>,
+    mut events: broadcast::Receiver<RelayFrame>,
     presence: &mut Presence<'_>,
 ) {
     let mut ended = room.ended.subscribe();
     let mut publisher = room.publisher.subscribe();
+    let id = Uuid::new_v4();
     if !send(socket, Message::Text("joined".into())).await {
         return;
     }
+    let _ = room.recovery.send(id);
     loop {
         if *ended.borrow() || *presence.revoked.borrow() {
             send(socket, Message::Text("ended".into())).await;
@@ -496,11 +566,18 @@ async fn viewer(
             }
             event = events.recv() => {
                 match event {
-                    Ok(frame) => if !send(socket, Message::Binary(frame)).await { return; },
+                    Ok(frame) => {
+                        if frame.targets.as_deref().is_none_or(|targets| targets.contains(&id)) &&
+                            !send(socket, Message::Binary(frame.data)).await { return; }
+                    }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         events = room.frames.subscribe();
                         if !send(socket, Message::Text("resync".into())).await { return; }
-                        room.viewers.send_modify(|_| {});
+                        if publisher.borrow().is_some_and(|(_, targeted)| targeted) {
+                            let _ = room.recovery.send(id);
+                        } else {
+                            room.viewers.send_modify(|_| {});
+                        }
                     }
                     Err(broadcast::error::RecvError::Closed) => return,
                 }
