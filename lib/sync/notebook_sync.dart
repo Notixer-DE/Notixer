@@ -407,6 +407,7 @@ class NotebookSync {
             : note.title;
         final copy = Notebook(
           id: conflictId,
+          conflictSourceId: extras ? null : id,
           title: '$title (Conflict ${losing.digest.substring(0, 6)})',
           created: note.created,
           modified: note.modified,
