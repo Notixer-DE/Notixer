@@ -145,8 +145,10 @@ Disconnecting in the app only removes local credentials; revoke the device on th
 For a consistent backup, briefly stop the server and back up the database and file volume **together**:
 
 ```sh
+umask 077
+backup_dir=$(mktemp -d ./notixer-backup.XXXXXXXX)
 docker compose stop server
-docker compose exec -T postgres pg_dump -U notixer -d notixer > notixer.sql
+docker compose exec -T postgres pg_dump -U notixer -d notixer > "$backup_dir/notixer.sql"
 # Back up noter_files at the same point in time.
 docker compose up -d server
 ```
@@ -155,6 +157,10 @@ The database dump and `noter_files` belong together. Keep them separate from the
 
 - Before updating, take a backup. Then run `docker compose up -d --build --wait`. Migrations run automatically; destructive rollbacks are disabled.
 - `docker compose down` preserves volumes. **`docker compose down -v` permanently deletes all server data.**
+
+## Local server checks
+
+The admin dashboard behavior checks use Node.js. Run `node tools/test-admin-ui.cjs` from the repository root.
 
 ## OpenAPI contract
 

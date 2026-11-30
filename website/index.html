@@ -4,6 +4,14 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="description" content="Notixer: offline-first note-taking with handwriting, PDF annotations, Markdown and optional encrypted self-hosted sync.">
+    <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="canonical" href="https://notixer.de/">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Notixer">
+    <meta property="og:description" content="Offline notes, Markdown, handwritten PDF annotations and optional encrypted sync.">
+    <meta property="og:url" content="https://notixer.de/">
+    <meta property="og:image" content="https://notixer.de/screenshots/pdf-desktop.png">
+    <meta property="og:image:alt" content="Notixer annotating a lecture PDF in Draw mode.">
     <title>
       Notixer — Think freely. Stay offline.
     </title>
@@ -15,7 +23,7 @@
       --surface:#fff;
       --muted:#53657c;
       --primary:#315fe5;
-      --teal:#138b85;
+      --teal:#096b66;
       --ink:#17253b
       }
       * {
@@ -36,6 +44,19 @@
       a:focus-visible {
       outline:3px solid var(--primary);
       outline-offset:4px
+      }
+      .skip-link {
+      position:absolute;
+      top:12px;
+      left:12px;
+      z-index:2;
+      padding:8px 12px;
+      background:var(--surface);
+      border-radius:6px;
+      transform:translateY(calc(-100% - 16px))
+      }
+      .skip-link:focus {
+      transform:none
       }
       .wrap {
       max-width:1120px;
@@ -290,10 +311,14 @@
       .btn {
       transition:none
       }
+      .btn:hover {
+      transform:none
+      }
       }
     </style>
   </head>
   <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
     <header>
       <div class="wrap">
         <a class="logo" href="#">Notixer<span>.</span></a>
@@ -302,7 +327,7 @@
         </nav>
       </div>
     </header>
-    <main>
+    <main id="main-content" tabindex="-1">
       <div class="wrap">
         <div class="hero">
           <div>
@@ -342,13 +367,13 @@
               <div class="phone-screens">
                 <figure class="screenshot">
                   <a href="screenshots/today-phone.png">
-                    <img src="screenshots/today-phone.png" width="390" height="844" alt="Open the full-size Today screenshot with due tasks, study reviews, recent reading and journal sections." loading="lazy" decoding="async">
+                    <img src="screenshots/today-phone.png" width="390" height="932" alt="Open the full-size Today screenshot with due tasks, study reviews, recent reading and journal sections." loading="lazy" decoding="async">
                   </a>
                   <figcaption>Today on a phone</figcaption>
                 </figure>
                 <figure class="screenshot">
                   <a href="screenshots/focus-timer-phone.png">
-                    <img src="screenshots/focus-timer-phone.png" width="390" height="844" alt="Open the full-size focus timer screenshot showing Stopwatch and Countdown modes, remaining time, and pause and stop controls." loading="lazy" decoding="async">
+                    <img src="screenshots/focus-timer-phone.png" width="390" height="932" alt="Open the full-size focus timer screenshot showing Stopwatch and Countdown modes, remaining time, and pause and stop controls." loading="lazy" decoding="async">
                   </a>
                   <figcaption>Focus timer on a phone</figcaption>
                 </figure>
@@ -359,7 +384,7 @@
               <p>Pick a day in the calendar to revisit previous entries. On a wide screen, the selected day’s notes sit beside the calendar.</p>
               <figure class="screenshot">
                 <a href="screenshots/journal-tablet.png">
-                  <img src="screenshots/journal-tablet.png" width="1024" height="768" alt="Open the full-size tablet journal screenshot with a monthly calendar beside the selected day’s entry." loading="lazy" decoding="async">
+                  <img src="screenshots/journal-tablet.png" width="1024" height="900" alt="Open the full-size tablet journal screenshot with a monthly calendar beside the selected day’s entry." loading="lazy" decoding="async">
                 </a>
                 <figcaption>Journal on a tablet</figcaption>
               </figure>
@@ -380,7 +405,7 @@
           </p>
           <div class="grid">
             <article class="card">
-              <span class="symbol">✎</span>
+              <span class="symbol" aria-hidden="true">✎</span>
               <h3>
                 Handwriting
               </h3>
@@ -389,7 +414,7 @@
               </p>
             </article>
             <article class="card">
-              <span class="symbol">▤</span>
+              <span class="symbol" aria-hidden="true">▤</span>
               <h3>
                 PDF annotation
               </h3>
@@ -398,7 +423,7 @@
               </p>
             </article>
             <article class="card">
-              <span class="symbol">#</span>
+              <span class="symbol" aria-hidden="true">#</span>
               <h3>
                 Markdown knowledge base
               </h3>
@@ -407,7 +432,7 @@
               </p>
             </article>
             <article class="card">
-              <span class="symbol">✓</span>
+              <span class="symbol" aria-hidden="true">✓</span>
               <h3>
                 Tasks and quick capture
               </h3>
@@ -416,7 +441,7 @@
               </p>
             </article>
             <article class="card">
-              <span class="symbol">◷</span>
+              <span class="symbol" aria-hidden="true">◷</span>
               <h3>
                 Study and review
               </h3>
@@ -425,7 +450,7 @@
               </p>
             </article>
             <article class="card">
-              <span class="symbol">↺</span>
+              <span class="symbol" aria-hidden="true">↺</span>
               <h3>
                 Backups and recovery
               </h3>

@@ -20,7 +20,7 @@ The workspace starts on **Today** and uses the same destination order on every s
 | PDF toolbar and Tools and export | **Read**, **Draw**, **Pages** and **File menu** in the open PDF or notebook |
 | Formatted and Markdown | **Read** and **Edit** in the open text note. Links open in **Read**. |
 
-Holding a document tab open preserves its editor state. Use the back arrow to return to the originating section. On Android, the operating-system back gesture does the same. Press **Esc** to dismiss a menu or return from a secondary workspace destination. **Ctrl+F** opens the file picker. **More → Settings → Keyboard shortcuts** shows the installed bindings and lets you change them.
+Holding a document tab open preserves its editor state. Use the back arrow to return to the originating section. On Android, the operating-system back gesture does the same. Press **Esc** to dismiss a menu or return from a secondary workspace destination. **Ctrl+Shift+I** opens the file picker. In Files, **Ctrl+F** focuses title search. **More → Settings → Keyboard shortcuts** shows the installed bindings and lets you change them.
 
 ## Preview with example data
 
@@ -53,6 +53,6 @@ Images are written under `build/design-preview/`.
 - **Reading and drawing.** Reopen recent PDF and Markdown files from Today. Inspect the restored position. Switch PDF modes, draw with the pen, select a few strokes with the lasso, and resize the window before undoing the change. On a stylus device, check pressure, side-button erasing and pinch zoom. Confirm that Read still selects text.
 - **Files and recovery.** Select a PDF, a Markdown note and a media file. Move them together, export one file and move the selection to Trash. Restore a file and inspect its version history. Test permanent removal with disposable notes.
 - **Sync and Live Canvas.** In a test vault, simulate a network error and continue editing offline. Inspect the error and retry from the workspace header after restoring connectivity. Verify that a settings conflict can be applied or archived. Start Live Canvas on Android and watch it in the Linux or Windows app. Check page changes, zoom, marker width and a lasso transform.
-- **Keyboard and accessibility.** Use Tab, Shift+Tab, arrow keys, Enter and Esc. Check that selection, running timers and sync errors are announced by TalkBack, Orca or Narrator. Open the file picker with Ctrl+F and global search with Ctrl+K. With touch, repeat deletion through a visible task action and by swiping.
+- **Keyboard and accessibility.** Use Tab, Shift+Tab, arrow keys, Enter and Esc. Check that selection, running timers and sync errors are announced by TalkBack, Orca or Narrator. Open the file picker with Ctrl+Shift+I, the file title search with Ctrl+F, and global search with Ctrl+K. With touch, repeat deletion through a visible task action and by swiping.
 
 Record physical device findings by OS and version, logical size and input method. Keep rendering checks and simulated stylus tests separate from device measurements.
