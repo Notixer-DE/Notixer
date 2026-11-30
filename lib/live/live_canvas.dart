@@ -12,6 +12,75 @@ import '../editor/ink_gestures.dart';
 import '../editor/operations.dart' show strokeHitsPolygon;
 import '../input/stylus_eraser.dart';
 import '../ui/ink_layer.dart';
+import '../ui/selection_transform_overlay.dart' show SelectionTransform;
+
+/// Keeps a proposed selection transform within the actual A4 drawing surface.
+SelectionTransform constrainLiveSelection(
+  SelectionTransform transform,
+  List<InkStroke> strokes,
+) {
+  if (strokes.isEmpty || transform.isIdentity) return transform;
+  final width = PdfPageFormat.a4.width;
+  final height = PdfPageFormat.a4.height;
+  // Allow for the Float32 rounding used when the ink points are stored.
+  const margin = .01;
+  final withoutOffset = SelectionTransform(
+    origin: transform.origin,
+    scaleX: transform.scaleX,
+    scaleY: transform.scaleY,
+    rotation: transform.rotation,
+  );
+  Rect? envelope;
+  var widest = 0.0;
+  final strokeScale = math.sqrt(transform.scaleX * transform.scaleY);
+  for (final stroke in strokes) {
+    final points = stroke.bounds.deflate(stroke.width);
+    final corners = [
+      points.topLeft,
+      points.topRight,
+      points.bottomLeft,
+      points.bottomRight,
+    ].map(withoutOffset.map);
+    final bounds = corners
+        .fold(
+          Rect.fromPoints(corners.first, corners.first),
+          (rect, point) => rect.expandToInclude(Rect.fromPoints(point, point)),
+        )
+        .inflate(stroke.width * strokeScale);
+    widest = math.max(widest, stroke.width * strokeScale);
+    envelope = envelope?.expandToInclude(bounds) ?? bounds;
+  }
+  final bounds = envelope!;
+  final factor = math.min(
+    1.0,
+    math.min(
+      math.min(
+        (width - 2 * margin) / bounds.width,
+        (height - 2 * margin) / bounds.height,
+      ),
+      999.99 / widest,
+    ),
+  );
+  final origin = transform.origin;
+  final topLeft = origin + (bounds.topLeft - origin) * factor;
+  final bottomRight = origin + (bounds.bottomRight - origin) * factor;
+  return SelectionTransform(
+    origin: origin,
+    scaleX: transform.scaleX * factor,
+    scaleY: transform.scaleY * factor,
+    rotation: transform.rotation,
+    delta: Offset(
+      transform.delta.dx.clamp(
+        margin - topLeft.dx,
+        math.max(margin - topLeft.dx, width - margin - bottomRight.dx),
+      ),
+      transform.delta.dy.clamp(
+        margin - topLeft.dy,
+        math.max(margin - topLeft.dy, height - margin - bottomRight.dy),
+      ),
+    ),
+  );
+}
 
 class LiveCanvasModel {
   static const page = '1:0';

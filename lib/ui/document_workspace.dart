@@ -528,14 +528,13 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   Icons.school_outlined,
                   () => _action(_library.commands[AppShortcut.study]),
                 ),
-                if (Platform.isAndroid)
-                  entry(
-                    'Live Canvas',
-                    Icons.cast,
-                    () => _action(
-                      _library.actions[LibraryWorkspaceAction.liveCanvas],
-                    ),
+                entry(
+                  'Live Canvas',
+                  Icons.cast,
+                  () => _action(
+                    _library.actions[LibraryWorkspaceAction.liveCanvas],
                   ),
+                ),
                 entry(
                   'Search PDFs',
                   Icons.picture_as_pdf_outlined,
@@ -1246,7 +1245,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 ),
               ),
             ),
-          if (Platform.isLinux || Platform.isWindows)
+          if (Platform.isLinux || Platform.isWindows || Platform.isMacOS)
             DesktopLiveBroadcasts(sync: _sync),
           Expanded(
             child: Stack(
