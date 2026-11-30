@@ -139,7 +139,7 @@ void main() {
   );
 
   testWidgets(
-    'page manager paints immediately and refreshes after page operations',
+    'page grid paints immediately and refreshes after page operations',
     (tester) async {
       final session = await tester.runAsync(() async {
         final value = DocumentSession(
@@ -211,25 +211,34 @@ void main() {
       await frames(tester);
       await expectPage(0, 1);
       await expectPage(1, 1);
-      final scroll = tester.state<ScrollableState>(
-        find
-            .descendant(
-              of: find.byType(ReorderableListView),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
-      scroll.position.jumpTo(360);
-      await frames(tester);
       final entered = find.byWidgetPredicate(
         (widget) =>
             widget is PdfThumbnail &&
             session.editing.document.pageIndexOf(widget.page.dict) == 4,
       );
+      await tester.scrollUntilVisible(
+        entered,
+        160,
+        scrollable: find.descendant(
+          of: find.byType(GridView),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await frames(tester);
       expect(
         await pixel(tester, 'manager', at: tester.getCenter(entered)),
         rgb(3),
       );
+      final count = session.editing.document.pageCount;
+      await tester.tap(find.byTooltip('Add blank page'));
+      await frames(tester);
+      expect(session.editing.document.pageCount, count + 1);
+      await tester.tap(find.byTooltip('Undo'));
+      await frames(tester);
+      expect(session.editing.document.pageCount, count);
+      await tester.tap(find.byTooltip('Redo'));
+      await frames(tester);
+      expect(session.editing.document.pageCount, count + 1);
       await tester.pumpWidget(const SizedBox());
       session.dispose();
     },

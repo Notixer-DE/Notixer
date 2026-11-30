@@ -67,7 +67,7 @@ class _Pane {
   final region = GlobalKey();
 }
 
-enum _PdfWorkspaceMode { read, draw, pages }
+enum _PdfWorkspaceMode { read, draw }
 
 class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   final Map<String, DocumentSession> _sessions = {};
@@ -501,11 +501,16 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   });
   Future<void> _pages() async {
     final pane = active;
-    await showDialog<void>(
+    final route = DialogRoute<bool>(
       context: context,
       builder: (_) => PageManager(
         session: pane.session,
         currentPage: pane.key.currentState?.viewer.currentPage ?? 0,
+        shortcuts: _shortcuts,
+        canToggleThumbnails: true,
+        onSavePageTemplate: (page) =>
+            _saveTemplate(singlePage: true, pageIndex: page),
+        onSaveNotebookTemplate: () => _saveTemplate(singlePage: false),
         onPage: (page) {
           pane.key.currentState?.navigation.jumpToPage(page);
         },
@@ -538,11 +543,19 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
         },
       ),
     );
+    final showThumbnails = await Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push(route);
+    await route.completed;
+    if (showThumbnails == true && mounted) {
+      pane.key.currentState?.togglePageThumbnails();
+    }
   }
 
-  Future<void> _saveTemplate({required bool singlePage}) async {
+  Future<void> _saveTemplate({required bool singlePage, int? pageIndex}) async {
     final target = session;
-    final page = active.key.currentState?.viewer.currentPage ?? 0;
+    final page = pageIndex ?? active.key.currentState?.viewer.currentPage ?? 0;
     FocusManager.instance.primaryFocus?.unfocus();
     FocusManager.instance.applyFocusChangesIfNeeded();
     target.editing.finishInk();
@@ -781,6 +794,10 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
         key: pane.key,
         session: pane.session,
         onSaveAll: _saveAll,
+        onManagePages: () {
+          if (_active != index) setState(() => _active = index);
+          unawaited(_pages());
+        },
         shortcuts: _shortcuts,
         useDefaultSaveShortcut: _shortcuts == null,
         onOpenSourceNote: widget.tabController == null
@@ -932,7 +949,6 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               for (final (value, label, icon) in [
                 (_PdfWorkspaceMode.read, 'Read', Icons.menu_book_outlined),
                 (_PdfWorkspaceMode.draw, 'Draw', Icons.draw_outlined),
-                (_PdfWorkspaceMode.pages, 'Pages', Icons.view_module_outlined),
               ])
                 TextButton.icon(
                   key: ValueKey('pdf-mode-${value.name}'),
@@ -947,6 +963,12 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                   icon: Icon(icon),
                   label: Text(label),
                 ),
+              TextButton.icon(
+                key: const ValueKey('pdf-mode-pages'),
+                onPressed: _busy ? null : _pages,
+                icon: const Icon(Icons.view_module_outlined),
+                label: const Text('Pages'),
+              ),
               const SizedBox(width: 8),
               if (mode == _PdfWorkspaceMode.read)
                 IconButton(
@@ -959,45 +981,32 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                   onPressed: () => active.key.currentState?.toggleSearch(),
                   icon: const Icon(Icons.search),
                 ),
-              if (mode == _PdfWorkspaceMode.pages) ...[
-                Tooltip(
-                  message:
-                      _shortcuts?.tooltip(
-                        'Manage pages',
-                        AppShortcut.pdfPages,
-                      ) ??
-                      'Manage pages',
-                  child: TextButton(
-                    onPressed: _busy ? null : _pages,
-                    child: const Text('Manage pages'),
+              if (mode == _PdfWorkspaceMode.read)
+                ListenableBuilder(
+                  listenable: session.editing,
+                  builder: (context, _) => Row(
+                    children: [
+                      IconButton(
+                        tooltip:
+                            _shortcuts?.tooltip('Undo', AppShortcut.undo) ??
+                            'Undo',
+                        icon: const Icon(Icons.undo),
+                        onPressed: session.editing.canUndo
+                            ? session.undo
+                            : null,
+                      ),
+                      IconButton(
+                        tooltip:
+                            _shortcuts?.tooltip('Redo', AppShortcut.redo) ??
+                            'Redo',
+                        icon: const Icon(Icons.redo),
+                        onPressed: session.editing.canRedo
+                            ? session.redo
+                            : null,
+                      ),
+                    ],
                   ),
                 ),
-                IconButton(
-                  tooltip:
-                      _shortcuts?.tooltip('Add page', AppShortcut.pdfAddPage) ??
-                      'Add page',
-                  onPressed: _busy ? null : _addPage,
-                  icon: const Icon(Icons.note_add_outlined),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: 'Page templates',
-                  onSelected: _action,
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      value: 'insertTemplate',
-                      child: Text('Insert from template'),
-                    ),
-                    PopupMenuItem(
-                      value: 'pageTemplate',
-                      child: Text('Save current page as template'),
-                    ),
-                    PopupMenuItem(
-                      value: 'notebookTemplate',
-                      child: Text('Save note as template'),
-                    ),
-                  ],
-                ),
-              ],
             ],
           ),
         ),
