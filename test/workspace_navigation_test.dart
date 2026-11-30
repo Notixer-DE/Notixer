@@ -153,8 +153,6 @@ void main() {
     await launch(tester, const Size(390, 844));
     expect(find.text('Read chapter four'), findsOneWidget);
     await tester.tap(find.byTooltip('Open focus timer'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Start'));
     await settleFileIo(
       tester,
       () => find.text('Time tracked · Running').evaluate().isNotEmpty,
@@ -179,6 +177,19 @@ void main() {
     expect(find.byTooltip('Open focus timer'), findsOneWidget);
     final reopened = (await tester.runAsync(store.quickTodos.read))![due.id]!;
     expect(reopened.timerStartedAt, started.timerStartedAt);
+    await tester.tap(find.byTooltip('Open focus timer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Complete task'));
+    await settleFileIo(
+      tester,
+      () => find
+          .text('No open to-dos due today or overdue.')
+          .evaluate()
+          .isNotEmpty,
+    );
+    final completed = (await tester.runAsync(store.quickTodos.read))![due.id]!;
+    expect(completed.done, isTrue);
+    expect(completed.timerStartedAt, isNull);
     await _disposeWorkspace(tester, repository);
   });
 

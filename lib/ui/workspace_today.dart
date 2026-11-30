@@ -126,9 +126,9 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
 
   String _key(KnowledgeTask task) => '${task.note.id}:${task.anchor}';
 
-  Future<void> _change(KnowledgeTask task, bool? done) async {
+  Future<bool> _change(KnowledgeTask task, bool? done) async {
     final key = _key(task);
-    if (done == null || done == task.done || !_pending.add(key)) return;
+    if (done == null || done == task.done || !_pending.add(key)) return false;
     try {
       if (task.quickTodo case final quick?) {
         await _store.changeTaskStatus(quick, done);
@@ -136,6 +136,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
         await widget.changeDocumentTask(task);
       }
       _taskChanged(task, refresh: task.quickTodo != null);
+      return true;
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -145,6 +146,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
           _data = _load();
         });
       }
+      return false;
     } finally {
       _pending.remove(key);
     }
@@ -190,6 +192,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
     return TodoTimer(
       todo: todo,
       directStart: true,
+      onComplete: () => _change(current, true),
       onChanged: ({timer, workTime, countdown}) async {
         final updated = switch (current.quickTodo) {
           final quick? => current.afterQuickTodoTimerEdit(

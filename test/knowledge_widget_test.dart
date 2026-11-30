@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/file_gateway.dart';
 import 'package:noter/data/knowledge.dart';
@@ -237,6 +238,18 @@ void main() {
   testWidgets('countdown expiration keeps tracking task time after reopening', (
     tester,
   ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var alerts = 0;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemSound.play' &&
+          call.arguments == 'SystemSoundType.alert') {
+        alerts++;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
     final store = KnowledgeStore(repository);
     final task = (await tester.runAsync(
       () => store.addQuickTodo('Countdown task'),
@@ -289,11 +302,19 @@ void main() {
       tester,
       () => find.text('Time tracked · Running').evaluate().isNotEmpty,
     );
-    await tester.tap(find.byType(CloseButton));
-    await tester.pump(const Duration(milliseconds: 400));
+    final remaining = tester.widget<Text>(find.text('00:01 remaining'));
+    final tracked = tester.widget<Text>(find.text('12:00'));
+    expect(remaining.style!.fontSize!, greaterThan(tracked.style!.fontSize!));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 1150)),
     );
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Time is up'), findsOneWidget);
+    expect(alerts, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(alerts, 1);
+    await tester.tap(find.byType(CloseButton));
+    await tester.pump(const Duration(milliseconds: 400));
     await openTimer();
     expect(find.text('Time is up'), findsOneWidget);
     expect(find.text('Work time is still being tracked.'), findsOneWidget);
