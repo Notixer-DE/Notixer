@@ -53,19 +53,44 @@ void addTape(
   PdfRect rect, {
   int color = 0xF0C55B,
 }) {
+  addTapes(editing, {
+    page: [rect],
+  }, color: color);
+}
+
+/// Adds one cover per selected glyph rectangle in a single undoable operation.
+bool addTapes(
+  PdfEditingController editing,
+  Map<int, List<PdfRect>> rectangles, {
+  int color = 0xF0C55B,
+}) {
+  final covers = [
+    for (final MapEntry(key: page, value: rects) in rectangles.entries)
+      if (page >= 0 && page < editing.document.pageCount)
+        for (final rect in rects)
+          if (rect.width.isFinite &&
+              rect.height.isFinite &&
+              rect.width > 0 &&
+              rect.height > 0)
+            (page, rect),
+  ];
+  if (covers.isEmpty) return false;
   editing.finishInk();
-  editing.apply(
-    (e) => e.addSquare(
-      page,
-      rect,
-      strokeColor: null,
-      strokeWidth: 0,
-      fillColor: color,
-      opacity: 0,
-      contents: tapeMarker,
-      name: LocalNotebookRepository.newId(),
-    ),
-  );
+  editing.apply((editor) {
+    for (final (page, rect) in covers) {
+      editor.addSquare(
+        page,
+        rect,
+        strokeColor: null,
+        strokeWidth: 0,
+        fillColor: color,
+        opacity: 0,
+        contents: tapeMarker,
+        name: LocalNotebookRepository.newId(),
+      );
+    }
+  });
+  return true;
 }
 
 Uint8List exportPdf(PdfEditingController editing, {bool withTapes = false}) {

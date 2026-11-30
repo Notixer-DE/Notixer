@@ -226,6 +226,45 @@ void main() {
     });
   }
 
+  testWidgets('covers selected PDF text in one undoable action', (
+    tester,
+  ) async {
+    final pane = await open(tester);
+    pane.viewer.selectAllTextOn(0);
+    await tester.pumpAndSettle();
+    final selected = pane.viewer.selectionRectsOn(0).toList();
+    expect(selected.length, greaterThan(1));
+    await tester.tap(find.byTooltip('Cover selected text'));
+    await tester.pumpAndSettle();
+    expect(pane.viewer.hasSelection, isFalse);
+    final covers = pane.widget.session.tapes;
+    expect(covers, hasLength(selected.length));
+    for (final (index, rect) in selected.indexed) {
+      final actual = covers[index].rect;
+      // PDF serialization rounds coordinates to its supported precision.
+      expect(actual.left, closeTo(rect.left, .00001));
+      expect(actual.bottom, closeTo(rect.bottom, .00001));
+      expect(actual.right, closeTo(rect.right, .00001));
+      expect(actual.top, closeTo(rect.top, .00001));
+    }
+    final identities = covers.map((cover) => cover.id).toList();
+    pane.editing.undo();
+    expect(pane.widget.session.tapes, isEmpty);
+    pane.editing.redo();
+    expect(pane.widget.session.tapes.map((cover) => cover.id), identities);
+    await tester.runAsync(() async {
+      expect(await pane.widget.session.save(), isTrue);
+      final saved = PdfDocument.open(await repository.load(note.id));
+      expect(saved.page(0).annotations.length, selected.length);
+      expect(
+        PdfTextExtractor.extract(saved, 0).text,
+        contains('Alpha Beta Gamma'),
+      );
+    });
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('copies and dismisses text without changing the PDF', (
     tester,
   ) async {

@@ -250,7 +250,7 @@ void main() {
       await tester.tap(find.text('Remembered'));
       await waitStudyIo(
         tester,
-        () => find.textContaining('Review 2 · 1 due').evaluate().isNotEmpty,
+        () => find.textContaining('Review 2 of 2').evaluate().isNotEmpty,
       );
       expect(tester.state(find.byType(EditorPage)), same(editor));
       expect(find.text('Reveal answer'), findsOneWidget);

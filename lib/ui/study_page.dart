@@ -182,7 +182,9 @@ class _StudyPageState extends State<StudyPage> {
         }
         final schedule = note.learning.schedule(target.id);
         if (schedule != null && !schedule.isDue(_now)) {
-          next = _index.due(_now).firstOrNull;
+          if (!mounted) return;
+          setState(() => _tasks = _index.due(_now));
+          next = _tasks.firstOrNull;
           continue;
         }
         if (!mounted) return;
@@ -197,7 +199,8 @@ class _StudyPageState extends State<StudyPage> {
               initialPage: target.page,
               initialTapeId: target.id,
               reviewClock: widget.clock,
-              reviewProgress: 'Review ${reviewed + 1} · ${_tasks.length} due',
+              reviewProgress:
+                  'Review ${reviewed + 1} of ${reviewed + _tasks.length}',
               onReviewRated: (session) {
                 if (!mounted) return null;
                 reviewed++;
@@ -211,7 +214,8 @@ class _StudyPageState extends State<StudyPage> {
                 if (upcoming != null && upcoming.note.id == saved.id) {
                   return (
                     tapeId: upcoming.target.id,
-                    progress: 'Review ${reviewed + 1} · ${_tasks.length} due',
+                    progress:
+                        'Review ${reviewed + 1} of ${reviewed + _tasks.length}',
                   );
                 }
                 next = upcoming;
