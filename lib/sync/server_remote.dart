@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -24,15 +25,16 @@ bool isLoopbackServer(Uri uri) =>
     ['localhost', '127.0.0.1', '::1', '[::1]'].contains(uri.host.toLowerCase());
 
 Uri validateServerUrl(String value, {bool allowInsecureHttp = false}) {
-  final uri = Uri.parse(value.trim());
-  final loopback = isLoopbackServer(uri);
-  if (uri.host.isEmpty ||
+  final uri = Uri.tryParse(value.trim());
+  if (uri == null ||
+      uri.host.isEmpty ||
       uri.userInfo.isNotEmpty ||
       uri.hasQuery ||
       uri.hasFragment ||
       (uri.path.isNotEmpty && uri.path != '/') ||
       (uri.scheme != 'https' &&
-          !(uri.scheme == 'http' && (loopback || allowInsecureHttp)))) {
+          !(uri.scheme == 'http' &&
+              (isLoopbackServer(uri) || allowInsecureHttp)))) {
     throw const SyncFailure(
       'Enter a server address without a path. Use HTTPS or explicitly allow HTTP.',
     );
@@ -141,8 +143,10 @@ class ServerRemote implements RevisionRemote {
         'The server account or encryption key does not match.',
       );
     }
-    return '$server:${crypto.account}:${crypto.keyCheck}';
+    return cacheIdentity;
   }
+
+  String get cacheIdentity => '$server:${crypto.account}:${crypto.keyCheck}';
 
   Future<SyncRevision> _inspect(Map<String, dynamic> envelope) async {
     final id = envelope['id'] as String;
@@ -488,56 +492,81 @@ class _ServerHttp {
     int limit = 16 * 1024 * 1024,
   }) async {
     for (var attempt = 0; ; attempt++) {
-      final request = http.Request(method, server.resolve('/api/v1$path'))
-        ..followRedirects = false
-        ..headers['authorization'] = 'Bearer $token';
-      if (json != null) {
-        request.headers['content-type'] = 'application/json';
-        request.body = jsonEncode(json);
-      } else if (bytes != null) {
-        request.headers['content-type'] = 'application/octet-stream';
-        request.bodyBytes = bytes;
-      }
-      final response = await client
-          .send(request)
-          .timeout(const Duration(seconds: 30));
-      final output = BytesBuilder(copy: false);
-      await for (final chunk in response.stream.timeout(
-        const Duration(seconds: 60),
-      )) {
-        if (output.length + chunk.length > limit) {
+      try {
+        final (status, body) = await _send(
+          method,
+          path,
+          bytes: bytes,
+          json: json,
+          limit: limit,
+        );
+        final retryable =
+            status == 429 ||
+            status == 503 ||
+            (method == 'PUT' && path.startsWith('/blobs/') && status == 500);
+        if (!retryable || attempt >= 3) {
+          if (status >= 200 && status < 300) return body;
+          throw SyncFailure(switch (status) {
+            401 ||
+            403 => 'Device access is invalid or revoked. Please reconnect.',
+            409 =>
+              'The key or sync state does not match the server. Do not reset automatically.',
+            502 || 503 || 504 =>
+              'The sync server is unavailable ($status). Check that the server and its database are running.',
+            507 => 'Storage or revision quota exceeded.',
+            _ => 'Server request failed ($status). Please try again later.',
+          });
+        }
+      } on TimeoutException {
+        if (attempt >= 3) {
           throw const SyncFailure(
-            'The server response exceeds the size limit.',
+            'The sync server timed out. Check the connection and retry.',
           );
         }
-        output.add(chunk);
+      } on SocketException {
+        if (attempt >= 3) {
+          throw const SyncFailure(
+            'Could not reach the sync server. Check the network and address.',
+          );
+        }
       }
-      final retryable =
-          response.statusCode == 429 ||
-          response.statusCode == 503 ||
-          (method == 'PUT' &&
-              path.startsWith('/blobs/') &&
-              response.statusCode == 500);
-      if (retryable && attempt < 3) {
-        await Future<void>.delayed(
-          Duration(milliseconds: 500 * (1 << attempt) + Random().nextInt(500)),
-        );
-        continue;
-      }
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw SyncFailure(switch (response.statusCode) {
-          401 ||
-          403 => 'Device access is invalid or revoked. Please reconnect.',
-          409 =>
-            'The key or sync state does not match the server. Do not reset automatically.',
-          502 || 503 || 504 =>
-            'The sync server is unavailable (${response.statusCode}). Check that the server and its database are running.',
-          507 => 'Storage or revision quota exceeded.',
-          _ =>
-            'Server request failed (${response.statusCode}). Please try again later.',
-        });
-      }
-      return output.takeBytes();
+      // This transport uses reads, immutable blob writes and commits identified
+      // by revision ID. Replaying them after a connection drop is safe.
+      await Future<void>.delayed(
+        Duration(milliseconds: 500 * (1 << attempt) + Random().nextInt(500)),
+      );
     }
+  }
+
+  Future<(int, Uint8List)> _send(
+    String method,
+    String path, {
+    List<int>? bytes,
+    Map<String, dynamic>? json,
+    required int limit,
+  }) async {
+    final request = http.Request(method, server.resolve('/api/v1$path'))
+      ..followRedirects = false
+      ..headers['authorization'] = 'Bearer $token';
+    if (json != null) {
+      request.headers['content-type'] = 'application/json';
+      request.body = jsonEncode(json);
+    } else if (bytes != null) {
+      request.headers['content-type'] = 'application/octet-stream';
+      request.bodyBytes = bytes;
+    }
+    final response = await client
+        .send(request)
+        .timeout(const Duration(seconds: 30));
+    final output = BytesBuilder(copy: false);
+    await for (final chunk in response.stream.timeout(
+      const Duration(seconds: 60),
+    )) {
+      if (output.length + chunk.length > limit) {
+        throw const SyncFailure('The server response exceeds the size limit.');
+      }
+      output.add(chunk);
+    }
+    return (response.statusCode, output.takeBytes());
   }
 }

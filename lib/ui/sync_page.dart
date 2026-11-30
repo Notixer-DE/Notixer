@@ -339,7 +339,7 @@ class _SyncPageState extends State<SyncPage> {
                       ),
                     if (sync.enabled && !widget.hasOpenDocuments) ...[
                       const SizedBox(height: 12),
-                      if (sync.usesHttp)
+                      if (sync.warnsAboutHttp)
                         Material(
                           color: Theme.of(context).colorScheme.errorContainer,
                           borderRadius: BorderRadius.circular(12),
@@ -409,7 +409,7 @@ class _SyncPageState extends State<SyncPage> {
                       SwitchListTile.adaptive(
                         title: const Text('Sync settings on this device'),
                         subtitle: const Text(
-                          'Include drawing preferences, display settings, reading positions and journal preferences.',
+                          'Includes pen presets, drawing and display preferences, reading positions, keyboard shortcuts and journal preferences. Files, tasks, folders, templates and saved views sync independently.',
                         ),
                         value: sync.settingsSync,
                         onChanged: sync.busy || _validating

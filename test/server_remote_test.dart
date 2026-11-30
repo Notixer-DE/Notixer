@@ -11,6 +11,33 @@ import 'package:noter/sync/sync_crypto.dart';
 import 'package:noter/sync/sync_revision.dart';
 
 void main() {
+  test('invalid addresses produce a sync validation error', () {
+    expect(
+      () => validateServerUrl('http://[invalid'),
+      throwsA(isA<SyncFailure>()),
+    );
+  });
+
+  test(
+    'transport retries a dropped connection before returning the session',
+    () async {
+      var requests = 0;
+      final client = MockClient((request) async {
+        expect(request.url.path, '/api/v1/session');
+        if (requests++ == 0) throw const SocketException('Connection dropped');
+        return http.Response('{"account":"test"}', 200);
+      });
+      addTearDown(client.close);
+      final session = await ServerRemote.connect(
+        Uri.parse('https://example.org'),
+        'a' * 64,
+        client: client,
+      );
+      expect(session['account'], 'test');
+      expect(requests, 2);
+    },
+  );
+
   test(
     'AEAD rejects changed ciphertext, wrong keys and substituted context',
     () async {

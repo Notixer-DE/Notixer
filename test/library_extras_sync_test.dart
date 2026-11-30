@@ -1,9 +1,12 @@
 import "dart:typed_data";
 import 'dart:io';
 import 'dart:convert';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/widgets.dart' show SingleActivator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/catalog.dart';
 import 'package:noter/data/drawing_preferences.dart';
+import 'package:noter/data/keyboard_shortcuts.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
@@ -15,7 +18,13 @@ import 'package:noter/sync/sync_revision.dart';
 import 'sync_scenarios.dart';
 
 class CountingRemote extends MemoryRemote {
-  int downloads = 0, discoveries = 0;
+  int downloads = 0, discoveries = 0, connections = 0;
+  @override
+  Future<String> accountId() async {
+    connections++;
+    return super.accountId();
+  }
+
   @override
   Future<List<SyncRevision>> list() {
     discoveries++;
@@ -269,6 +278,55 @@ void main() {
       expect(await b.list(), isEmpty);
     },
   );
+  test(
+    'unchanged preferences use the cached identity without a server request',
+    () async {
+      await a.catalog.displayPreferences.set('readingZoom', 1.4);
+      final account = await remote.accountId();
+      await LibraryExtrasSync(a, remote, cachedAccountId: account).run();
+      final previous = (remote.connections, remote.discoveries);
+      final skipped = await LibraryExtrasSync(
+        a,
+        remote,
+        cachedAccountId: account,
+      ).run(onlyIfChanged: true);
+      expect(skipped.skipped, isTrue);
+      expect((remote.connections, remote.discoveries), previous);
+      await a.catalog.displayPreferences.set('readingZoom', 1.6);
+      final applied = await LibraryExtrasSync(
+        a,
+        remote,
+        cachedAccountId: account,
+      ).run(onlyIfChanged: true);
+      expect(applied.skipped, isFalse);
+      expect(remote.connections, greaterThan(previous.$1));
+    },
+  );
+
+  test('keyboard shortcuts sync between devices only when enabled', () async {
+    File file(LocalNotebookRepository repo) =>
+        File('${repo.directory.path}/${KeyboardShortcuts.fileName}');
+    final source = KeyboardShortcuts(file(a));
+    final target = KeyboardShortcuts(file(b));
+    addTearDown(source.dispose);
+    addTearDown(target.dispose);
+    const shortcut = AppShortcut.searchLibrary;
+    const custom = SingleActivator(
+      LogicalKeyboardKey.keyY,
+      control: true,
+      alt: true,
+    );
+    await source.assign(shortcut, custom);
+    await sync(a);
+    await sync(b, syncSettings: false);
+    expect(await file(b).exists(), isFalse);
+    await sync(b);
+    await target.load();
+    expect(target[shortcut]?.keys, custom.keys);
+    final next = await sync(b);
+    expect(next.uploaded, 0);
+  });
+
   test(
     'settings-only automatic sync skips discovery when the local fingerprint is unchanged',
     () async {
