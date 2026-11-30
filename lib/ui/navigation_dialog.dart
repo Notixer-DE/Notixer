@@ -19,10 +19,11 @@ class NavigationDialog extends StatelessWidget {
     List<int>? path,
     String? title,
   }) async {
-    final page = navigation.viewer.currentPage.clamp(
-      0,
-      editing.document.pageCount - 1,
-    );
+    final count = editing.document.pageCount;
+    if (count == 0 && path == null) return;
+    final page = count == 0
+        ? 0
+        : navigation.viewer.currentPage.clamp(0, count - 1);
     var text = title ?? 'Page ${page + 1}';
     final result = await showDialog<String>(
       context: context,
@@ -79,7 +80,7 @@ class NavigationDialog extends StatelessWidget {
         content: Text(
           '“${item.title}” will be deleted.'
           '${item.children.isEmpty ? '' : ' Child entries will also be deleted.'}'
-          'You can undo this in the editor.',
+          ' You can undo this in the editor.',
         ),
         actions: [
           TextButton(
@@ -171,7 +172,9 @@ class NavigationDialog extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: FilledButton.icon(
-              onPressed: () => _name(context),
+              onPressed: editing.document.pageCount == 0
+                  ? null
+                  : () => _name(context),
               icon: const Icon(Icons.bookmark_add_outlined),
               label: const Text('Bookmark current page'),
             ),

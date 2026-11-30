@@ -91,6 +91,7 @@ class _PageManagerState extends State<PageManager> {
         }
       }
     }
+    if (order.indexed.every((item) => item.$1 == item.$2)) return;
     final updated = [
       for (var i = 0; i < order.length; i++)
         if (selected.contains(order[i])) i,
@@ -310,7 +311,8 @@ class _PageManagerState extends State<PageManager> {
               itemCount: editing.document.pageCount,
               buildDefaultDragHandles: false,
               onReorderItem: (from, to) {
-                if (busy) return;
+                if (busy || from == to) return;
+                editing.finishInk();
                 editing.clearPageSelection();
                 editing.movePage(from, to);
                 setState(

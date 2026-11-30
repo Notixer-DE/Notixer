@@ -4,6 +4,7 @@ import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:pdf_document/pdf_document.dart' as pdf;
 import 'ink.dart';
 import 'ink_pages.dart';
+import 'tapes.dart';
 
 /// Keeps the library's shortcuts/toolbars on one chronological undo stack.
 /// The library still owns PDF edits; ink edits never become PDF revisions.
@@ -56,6 +57,7 @@ class InkPdfController extends PdfEditingController {
   });
 
   Future<bool> copyEditablePages(List<int> indices) async {
+    finishInk();
     final pages = await editablePages(indices);
     _setPageClipboard(pages);
     return true;
@@ -252,11 +254,38 @@ class InkPdfController extends PdfEditingController {
     double? cornerRadius,
     double? scale,
   }) => _transaction(() {
+    final selected = <(int, pdf.PdfAnnotation)>[];
+    if (opacity != null) {
+      for (final (page, index) in selectedAnnotationSlots) {
+        if (page < 0 || page >= document.pageCount) continue;
+        final annotations = document.page(page).annotations;
+        if (index >= 0 && index < annotations.length) {
+          selected.add((page, annotations[index]));
+        }
+      }
+    }
+    final coversSelected = selected.any((entry) => isTape(entry.$2));
+    final ordinaryOpacity = coversSelected
+        ? [
+            for (final (page, annotation) in selected)
+              if (!isTape(annotation) &&
+                  annotation.behavior.canRestyle &&
+                  annotation.behavior.supportsOpacity)
+                (page, annotation),
+          ]
+        : const <(int, pdf.PdfAnnotation)>[];
+    final appliedOpacity =
+        ordinaryOpacity.isNotEmpty &&
+        apply((editor) {
+          for (final (page, annotation) in ordinaryOpacity) {
+            editor.restyleAnnotation(page, annotation, opacity: opacity);
+          }
+        });
     final pdfChanged = super.restyleSelected(
       color: color,
       fill: fill,
       strokeWidth: strokeWidth,
-      opacity: opacity,
+      opacity: coversSelected ? null : opacity,
       lineStyle: lineStyle,
       cornerRadius: cornerRadius,
       scale: scale,
@@ -269,7 +298,7 @@ class InkPdfController extends PdfEditingController {
           scale: scale,
         ) ??
         false;
-    return pdfChanged || inkChanged;
+    return appliedOpacity || pdfChanged || inkChanged;
   });
 
   @override

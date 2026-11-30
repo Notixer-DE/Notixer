@@ -390,7 +390,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   Future<void> _export(bool archive) => _perform(() async {
     final target = session;
     bool withTapes = false;
-    if (!archive) {
+    if (!archive && target.tapes.isNotEmpty) {
       final result = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -459,14 +459,18 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   });
 
   Future<void> _addPage() => _perform(() async {
-    final s = session;
+    final pane = active;
+    final s = pane.session;
     final bytes = await createPaper(
       s.note.paper == 'pdf' ? 'blank' : s.note.paper,
       lineColor: s.note.lineColor,
     );
     if (!mounted) return;
     s.editing.finishInk();
+    final newPage = s.editing.document.pageCount;
     s.editing.insertPagesFromBytes(bytes);
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) pane.key.currentState?.navigation.jumpToPage(newPage);
   });
   Future<void> _image() => _perform(() async {
     final pane = active;
@@ -506,12 +510,14 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
           pane.key.currentState?.navigation.jumpToPage(page);
         },
         onCopyTo: (note, pages) async {
+          pane.session.editing.finishInk();
           final source = await pane.session.editing.editablePages(pages);
           final open =
               _sessions[note.id] ?? widget.workspaceSessions?.lookup(note.id);
           if (open != null) {
             await open.ready;
             if (!open.inkReady) throw StateError(open.error!);
+            open.editing.finishInk();
             open.editing.insertEditablePages(source);
             if (!await open.save()) throw StateError(open.error!);
           } else {

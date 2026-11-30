@@ -6,6 +6,7 @@ import 'package:dart_pdf_editor/dart_pdf_editor.dart' show PdfPageGeometry;
 import 'package:flutter/material.dart';
 import 'package:pdf_document/pdf_document.dart' show PdfRect, PdfPage;
 import '../data/ink.dart';
+import '../data/tapes.dart';
 import 'pdf_thumbnail.dart';
 
 /// Cached pressure ribbons: one filled path, not a draw call per sample.
@@ -787,23 +788,37 @@ class InkPagePreview extends StatelessWidget {
           ? page.cropBox.width / page.cropBox.height
           : page.cropBox.height / page.cropBox.width,
       child: LayoutBuilder(
-        builder: (context, c) => Stack(
-          fit: StackFit.expand,
-          children: [
-            PdfThumbnail(page: page),
-            InkLayer(
-              controller: controller,
-              page: pageId,
-              cache: cache,
-              geometry: PdfPageGeometry(
-                cropBox: page.cropBox,
-                rotation: page.rotation,
-                viewSize: c.biggest,
+        builder: (context, c) {
+          final geometry = PdfPageGeometry(
+            cropBox: page.cropBox,
+            rotation: page.rotation,
+            viewSize: c.biggest,
+          );
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              PdfThumbnail(page: page),
+              InkLayer(
+                controller: controller,
+                page: pageId,
+                cache: cache,
+                geometry: geometry,
+                visible: const Rect.fromLTWH(0, 0, 1, 1),
               ),
-              visible: const Rect.fromLTWH(0, 0, 1, 1),
-            ),
-          ],
-        ),
+              for (final (index, annotation) in page.annotations.indexed)
+                if (isTape(annotation))
+                  Positioned.fromRect(
+                    key: ValueKey('study-cover-preview-$pageId-$index'),
+                    rect: geometry.toViewRect(annotation.rect),
+                    child: ColoredBox(
+                      color: Color(
+                        0xFF000000 | (annotation.interiorColor ?? 0xF0C55B),
+                      ),
+                    ),
+                  ),
+            ],
+          );
+        },
       ),
     ),
   );
