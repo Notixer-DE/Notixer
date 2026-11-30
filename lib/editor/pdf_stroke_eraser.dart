@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart' show PdfEditingController;
 import 'package:pdf_document/pdf_document.dart';
 import 'operations.dart' show inkPressures;
+import 'ink_gestures.dart' show inkSweepHitsRect;
 
 /// Remove physical InkList strokes, not every glyph in a grouped annotation.
 class PdfWholeStrokeEraser {
@@ -23,7 +24,18 @@ class PdfWholeStrokeEraser {
   final List<PdfAnnotation> annotations;
   final _hit = <PdfAnnotation, Set<int>>{};
   Offset? _last;
-  void add(Offset point) {
+  Iterable<PdfRect> get preview => _hit.keys
+      .where((annotation) => annotation.subtype == 'Highlight')
+      .expand(_rectangles);
+
+  static List<PdfRect> _rectangles(PdfAnnotation annotation) =>
+      switch (annotation.behavior.markupQuads) {
+        final quads? when quads.isNotEmpty => quads,
+        _ => [annotation.rect],
+      };
+
+  bool add(Offset point) {
+    var changed = false;
     final from = _last ?? point;
     _last = point;
     final region = Rect.fromPoints(from, point).inflate(radius);
@@ -39,7 +51,18 @@ class PdfWholeStrokeEraser {
       }
       final strokes = annotation.inkList;
       if (strokes == null) {
-        _hit[annotation] = {};
+        if (!_hit.containsKey(annotation) &&
+            _rectangles(annotation).any(
+              (quad) => inkSweepHitsRect(
+                from,
+                point,
+                Rect.fromLTRB(quad.left, quad.bottom, quad.right, quad.top),
+                radius,
+              ),
+            )) {
+          _hit[annotation] = {};
+          changed = true;
+        }
         continue;
       }
       // Reuse the PDF writer's exact swept-circle intersection rule. We only
@@ -55,9 +78,11 @@ class PdfWholeStrokeEraser {
             ) !=
             null) {
           (_hit[annotation] ??= {}).add(i);
+          changed = true;
         }
       }
     }
+    return changed;
   }
 
   void finish({bool cancel = false}) {

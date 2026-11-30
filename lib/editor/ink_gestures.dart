@@ -47,6 +47,28 @@ bool inkHitsSegment(InkStroke s, Offset a, Offset b, double radius) {
   return false;
 }
 
+bool inkSweepHitsRect(Offset from, Offset to, Rect rect, double radius) {
+  if (rect.contains(from) || rect.contains(to)) return true;
+  final corners = [
+    rect.topLeft,
+    rect.topRight,
+    rect.bottomRight,
+    rect.bottomLeft,
+  ];
+  for (var i = 0; i < corners.length; i++) {
+    if (_segmentDistance(
+          from,
+          to,
+          corners[i],
+          corners[(i + 1) % corners.length],
+        ) <=
+        radius) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Provisional remainders live in the overlay, not PDF revisions or the journal.
 /// A complete eraser gesture lands as one durable/undoable edit.
 class InkEraserGesture {
@@ -134,20 +156,67 @@ class InkEraserGesture {
   }
 
   void finish({bool cancel = false}) {
-    if (!cancel && _original.isNotEmpty) {
-      controller.apply(
-        InkEdit(
-          add: _pieces.values.toList(),
-          remove: _original.values.toList(),
-        ),
-      );
+    try {
+      if (!cancel && _original.isNotEmpty) {
+        controller.apply(
+          wholeStroke
+              ? InkEdit(remove: _original.values)
+              : _separateRemainders(),
+        );
+      }
+    } finally {
+      controller.clearPreview(_pieces.keys);
+      for (final s in _original.values) {
+        controller.hide(s, false);
+      }
+      _pieces.clear();
+      _original.clear();
     }
-    controller.clearPreview(_pieces.keys);
-    for (final s in _original.values) {
-      controller.hide(s, false);
+  }
+
+  InkEdit _separateRemainders() {
+    final remove = Map.of(_original);
+    final add = <InkStroke>[];
+    final piecesByGroup = <String, List<InkStroke>>{};
+    for (final piece in _pieces.values) {
+      (piecesByGroup[piece.group] ??= []).add(piece);
     }
-    _pieces.clear();
-    _original.clear();
+    for (final group in _original.values.map((s) => s.group).toSet()) {
+      final remaining = <InkStroke>{
+        ...?piecesByGroup[group],
+        for (final chunk in controller.index.group(group))
+          if (!_original.containsKey(chunk.id)) chunk,
+      };
+      final ends = <(String, double, double), List<InkStroke>>{};
+      Iterable<(String, double, double)> joints(InkStroke s) sync* {
+        final p = s.points;
+        if (!s.capStart) yield (s.page, p[0], p[1]);
+        if (!s.capEnd) yield (s.page, p[p.length - 3], p[p.length - 2]);
+      }
+
+      for (final chunk in remaining) {
+        for (final joint in joints(chunk)) {
+          (ends[joint] ??= []).add(chunk);
+        }
+      }
+      // Only uncapped chunk boundaries belong to the same physical remainder.
+      while (remaining.isNotEmpty) {
+        final root = remaining.first;
+        final connected = [root];
+        remaining.remove(root);
+        for (var i = 0; i < connected.length; i++) {
+          final chunk = connected[i];
+          for (final joint in joints(chunk)) {
+            for (final neighbour in ends.remove(joint) ?? const <InkStroke>[]) {
+              if (remaining.remove(neighbour)) connected.add(neighbour);
+            }
+          }
+          if (!_pieces.containsKey(chunk.id)) remove[chunk.id] = chunk;
+          add.add(chunk.transform(group: root.id));
+        }
+      }
+    }
+    return InkEdit(add: add, remove: remove.values);
   }
 }
 
