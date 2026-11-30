@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -93,6 +94,52 @@ class LiveCanvasModel {
   final _redo = <InkEdit>[];
   void Function(Map<String, Object>)? onEvent;
   bool _oversizedStroke = false;
+  final laser = ValueNotifier<Offset?>(null);
+  Timer? _laserExpiry, _laserFrame;
+
+  void pointLaser(Offset? position, {bool send = true}) {
+    final wasVisible = laser.value != null;
+    if (position != null &&
+        (position.dx < 0 ||
+            position.dy < 0 ||
+            position.dx > PdfPageFormat.a4.width ||
+            position.dy > PdfPageFormat.a4.height)) {
+      position = null;
+    }
+    final point = position;
+    _laserExpiry?.cancel();
+    laser.value = point;
+    if (position != null) {
+      _laserExpiry = Timer(const Duration(milliseconds: 550), () {
+        laser.value = null;
+      });
+    }
+    if (!send) return;
+    if (point == null) {
+      _laserFrame?.cancel();
+      _laserFrame = null;
+      if (wasVisible) _sendLaser();
+    } else if (!wasVisible) {
+      _sendLaser();
+    } else {
+      _laserFrame ??= Timer(const Duration(milliseconds: 33), () {
+        _laserFrame = null;
+        _sendLaser();
+      });
+    }
+  }
+
+  void _sendLaser() {
+    final point = laser.value;
+    // Older viewers accept an empty points packet and ignore the laser field.
+    onEvent?.call({
+      'type': 'points',
+      'points': const <double>[],
+      'laser': [
+        if (point != null) ...[point.dx, point.dy],
+      ],
+    });
+  }
 
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
@@ -307,6 +354,7 @@ class LiveCanvasModel {
         );
         ink.apply(edit);
         cancel(send: false);
+        if (snapshot) pointLaser(null, send: false);
         if (brush != null) {
           begin(brush.$1, brush.$2, send: false);
           applyPoints(points!);
@@ -315,7 +363,26 @@ class LiveCanvasModel {
         final (color, width) = style();
         begin(color, width, send: false);
       case 'points':
-        applyPoints(readPoints());
+        final points = readPoints();
+        if (event.containsKey('laser')) {
+          switch (event['laser']) {
+            case []:
+              pointLaser(null, send: false);
+            case [final num x, final num y]
+                when x.isFinite &&
+                    y.isFinite &&
+                    x >= 0 &&
+                    y >= 0 &&
+                    x <= PdfPageFormat.a4.width &&
+                    y <= PdfPageFormat.a4.height:
+              pointLaser(Offset(x.toDouble(), y.toDouble()), send: false);
+            default:
+              throw const FormatException(
+                'Invalid Live Canvas laser position.',
+              );
+          }
+        }
+        applyPoints(points);
       case 'cancel':
         cancel(send: false);
       default:
@@ -323,8 +390,8 @@ class LiveCanvasModel {
     }
   }
 
-  InkDocument documentForPage(String actual) {
-    final snapshot = ink.snapshot();
+  InkDocument documentForPage(String actual, {InkDocument? drawing}) {
+    final snapshot = drawing ?? ink.snapshot();
     return InkDocument(
       generation: snapshot.generation,
       strokes: snapshot.strokes.map(
@@ -346,6 +413,9 @@ class LiveCanvasModel {
   }
 
   void dispose() {
+    _laserExpiry?.cancel();
+    _laserFrame?.cancel();
+    laser.dispose();
     live.dispose();
     ink.dispose();
   }
@@ -643,6 +713,22 @@ class _LiveCanvasSurfaceState extends State<LiveCanvasSurface> {
                                 cache: widget.model.cache,
                                 live: widget.model.live,
                               ),
+                              IgnorePointer(
+                                child: ValueListenableBuilder(
+                                  valueListenable: widget.model.laser,
+                                  builder: (context, position, _) =>
+                                      position == null
+                                      ? const SizedBox.shrink()
+                                      : CustomPaint(
+                                          painter: _LaserPainter(
+                                            geometry.toViewOffset(
+                                              position.dx,
+                                              position.dy,
+                                            ),
+                                          ),
+                                        ),
+                                ),
+                              ),
                               if (widget.lasso.isNotEmpty)
                                 IgnorePointer(
                                   child: CustomPaint(
@@ -758,4 +844,19 @@ class _LassoPainter extends CustomPainter {
   @override
   bool shouldRepaint(_LassoPainter old) =>
       old.points != points || old.geometry != geometry || old.color != color;
+}
+
+class _LaserPainter extends CustomPainter {
+  const _LaserPainter(this.center);
+  final Offset center;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawCircle(center, 8, Paint()..color = const Color(0x80e92534));
+    canvas.drawCircle(center, 4, Paint()..color = const Color(0xffe92534));
+    canvas.drawCircle(center, 1.5, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(_LaserPainter oldDelegate) => center != oldDelegate.center;
 }

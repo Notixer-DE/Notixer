@@ -5,13 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../sync/sync_controller.dart';
+import '../data/notebook.dart';
 import 'live_sessions.dart';
 import 'live_viewer_page.dart';
 
 /// Shared workspace notice, including when a desktop editor tab is open.
 class DesktopLiveBroadcasts extends StatefulWidget {
-  const DesktopLiveBroadcasts({super.key, required this.sync});
+  const DesktopLiveBroadcasts({super.key, required this.sync, this.onSaved});
   final SyncController sync;
+  final ValueChanged<Notebook>? onSaved;
 
   @override
   State<DesktopLiveBroadcasts> createState() => _DesktopLiveBroadcastsState();
@@ -133,6 +135,8 @@ class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => LiveViewerPage(
+            repository: widget.sync.repository,
+            onSaved: widget.onSaved,
             join: () async => (
               channel: await LiveSessions(credentials).channel(id),
               token: credentials.token,

@@ -1246,7 +1246,14 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
               ),
             ),
           if (Platform.isLinux || Platform.isWindows || Platform.isMacOS)
-            DesktopLiveBroadcasts(sync: _sync),
+            DesktopLiveBroadcasts(
+              sync: _sync,
+              onSaved: (note) {
+                if (!mounted) return;
+                unawaited(_library.refresh?.call());
+                unawaited(_library.syncFiles?.call([note.id]));
+              },
+            ),
           Expanded(
             child: Stack(
               fit: StackFit.expand,

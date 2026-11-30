@@ -4,24 +4,22 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:pdf_document/pdf_document.dart' show PdfDocument;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
-import '../data/ink.dart';
 import '../data/catalog.dart';
 import '../ui/editor_toolbar.dart' show drawingPalette;
 import '../data/notebook.dart';
-import '../data/paper.dart';
 import '../editor/ink_gestures.dart';
 import '../input/stylus_input.dart';
 import '../sync/sync_controller.dart';
 import '../ui/selection_transform_overlay.dart';
 import 'live_canvas.dart';
+import 'live_canvas_storage.dart';
 import 'live_channel.dart';
 import 'live_sessions.dart';
 import '../ui/busy_progress.dart';
 
-enum _CanvasTool { pen, marker, eraser, lasso }
+enum _CanvasTool { pen, marker, eraser, lasso, laser }
 
 final _viewerId = RegExp(r'^[a-f0-9]{32}$');
 
@@ -113,6 +111,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
         _eraser = null;
       } else if (_contactTool == _CanvasTool.lasso) {
         _finishLasso(cancel: cancel);
+      } else if (_contactTool == _CanvasTool.laser) {
+        _model.pointLaser(null);
       } else if (cancel) {
         _model.cancel();
       } else {
@@ -127,6 +127,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
     final tool = usesStylusEraser(event) ? _CanvasTool.eraser : _tool;
     if (_contactTool != tool) {
       if (_contactTool == _CanvasTool.lasso) _finishLasso(cancel: true);
+      if (_contactTool == _CanvasTool.laser) _model.pointLaser(null);
       if (_eraser case final gesture?) {
         _model.finishErase(gesture, cancel: false);
         _eraser = null;
@@ -157,7 +158,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
             wholeStroke:
                 widget.repository.catalog.drawingPreferences.wholeStrokeEraser,
           );
-        case _CanvasTool.lasso:
+        case _CanvasTool.lasso || _CanvasTool.laser:
           break;
       }
       setState(() {});
@@ -166,6 +167,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
       _updateLasso(point);
     } else if (tool == _CanvasTool.eraser) {
       _eraser?.add(point);
+    } else if (tool == _CanvasTool.laser) {
+      _model.pointLaser(point);
     } else {
       _model.point(
         point.dx,
@@ -520,21 +523,13 @@ class _LiveHostPageState extends State<LiveHostPage> {
   Future<void> _save() => _work(() async {
     final now = DateTime.now();
     final date = MaterialLocalizations.of(context).formatShortDate(now);
-    final bytes = await createPaper('blank');
-    if (!mounted) return;
-    final pdf = PdfDocument.open(bytes);
     final revision = _model.ink.sequence;
-    _savedNote = await widget.repository.saveWithInk(
-      _savedNote ??
-          Notebook(
-            id: LocalNotebookRepository.newId(),
-            title: 'Live Canvas · $date',
-            paper: 'blank',
-            created: now,
-            modified: now,
-          ),
-      bytes,
-      _model.documentForPage(inkPageId(pdf, 0)),
+    _savedNote = await saveLiveCanvas(
+      widget.repository,
+      _model,
+      now: now,
+      date: date,
+      existing: _savedNote,
     );
     _savedSequence = revision;
     widget.onSaved?.call(_savedNote!);
@@ -878,6 +873,11 @@ class _LiveHostPageState extends State<LiveHostPage> {
                   (_CanvasTool.marker, 'Highlighter', Icons.highlight_outlined),
                   (_CanvasTool.eraser, 'Eraser', Icons.auto_fix_off),
                   (_CanvasTool.lasso, 'Lasso selection', Icons.gesture),
+                  (
+                    _CanvasTool.laser,
+                    'Laser pointer',
+                    Icons.my_location_outlined,
+                  ),
                 ])
                   IconButton(
                     tooltip: label,

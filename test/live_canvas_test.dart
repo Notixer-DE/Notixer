@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/ink.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/live/live_canvas.dart';
+import 'package:noter/live/live_canvas_storage.dart';
 import 'package:noter/live/live_host_page.dart';
 import 'package:noter/live/live_viewer_page.dart';
 import 'package:noter/sync/sync_controller.dart';
@@ -18,6 +19,7 @@ import 'package:noter/sync/sync_crypto.dart';
 import 'package:noter/ui/ink_layer.dart';
 import 'package:noter/ui/selection_transform_overlay.dart';
 import 'package:pdf/pdf.dart' show PdfPageFormat;
+import 'package:pdf_document/pdf_document.dart' show PdfDocument;
 
 void main() {
   test('Live Canvas keeps rotated and oversized scaled ink within A4', () {
@@ -90,6 +92,83 @@ void main() {
       expect(await channel.stream.first, 'joined');
       await channel.sink.close();
     }, _RealHttp()),
+  );
+
+  testWidgets('laser packets are ephemeral and use the existing points event', (
+    tester,
+  ) async {
+    final host = LiveCanvasModel();
+    final viewer = LiveCanvasModel();
+    final events = <Map<String, Object>>[];
+    host.onEvent = (event) {
+      events.add(event);
+      viewer.receive(event);
+    };
+    host.pointLaser(const Offset(20, 30));
+    expect(viewer.laser.value, const Offset(20, 30));
+    host.pointLaser(const Offset(25, 35));
+    await tester.pump(const Duration(milliseconds: 33));
+    expect(viewer.laser.value, const Offset(25, 35));
+    expect(
+      events.every(
+        (event) =>
+            event['type'] == 'points' && (event['points'] as List).isEmpty,
+      ),
+      isTrue,
+    );
+    expect(host.canUndo, isFalse);
+    expect(host.snapshot().containsKey('laser'), isFalse);
+    expect(host.documentForPage('2:0').strokes, isEmpty);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(viewer.laser.value, isNull);
+    host.pointLaser(const Offset(12, 18));
+    host.pointLaser(null);
+    expect(viewer.laser.value, isNull);
+    host.dispose();
+    viewer.dispose();
+  });
+
+  test(
+    'saving a viewer snapshot creates editable ink and preserves its notebook',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'noter-live-snapshot-',
+      );
+      final repository = LocalNotebookRepository(directory);
+      final viewer = LiveCanvasModel();
+      addTearDown(() async {
+        viewer.dispose();
+        await repository.flush();
+        await directory.delete(recursive: true);
+      });
+      final now = DateTime.utc(2026, 11, 30);
+      viewer.begin(0xff123456, 3, send: false);
+      viewer.point(100, 150, .4, send: false);
+      viewer.point(120, 160, .6, send: false);
+      viewer.finish();
+      viewer.pointLaser(const Offset(20, 30), send: false);
+      final saved = await saveLiveCanvas(
+        repository,
+        viewer,
+        now: now,
+        date: '30.11.2026',
+      );
+      final (document, _, _) = await repository.openInk(saved.id);
+      expect(document.strokes.single.points.take(2), [100, 150]);
+      expect(
+        document.strokes.single.page,
+        inkPageId(PdfDocument.open(await repository.load(saved.id)), 0),
+      );
+      final updated = await saveLiveCanvas(
+        repository,
+        viewer,
+        now: now,
+        date: '30.11.2026',
+        existing: saved,
+      );
+      expect(updated.id, saved.id);
+      expect(await repository.list(), hasLength(1));
+    },
   );
 
   testWidgets(
