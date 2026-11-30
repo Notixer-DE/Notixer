@@ -18,7 +18,20 @@ class _PdfThumbnailState extends State<PdfThumbnail> {
   ScrollableState? _scrollable;
   ScrollPosition? _position;
   Animation<double>? _routeAnimation;
-  bool _visible = false, _scheduled = false;
+  bool _visible = false, _scheduled = false, _active = true;
+
+  @override
+  void activate() {
+    super.activate();
+    _active = true;
+    _scheduleVisibility();
+  }
+
+  @override
+  void deactivate() {
+    _active = false;
+    super.deactivate();
+  }
 
   @override
   void didChangeDependencies() {
@@ -47,7 +60,7 @@ class _PdfThumbnailState extends State<PdfThumbnail> {
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
-      if (!mounted) return;
+      if (!mounted || !_active) return;
       final box = context.findRenderObject();
       if (box is! RenderBox || !box.attached || !box.hasSize) return;
       // Keyed children may temporarily have no sliver position during reorder.

@@ -1,6 +1,7 @@
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
 import '../editor/operations.dart' show addTapes;
+import 'drawing_color_swatch.dart';
 import 'noter_theme.dart';
 import 'workspace_chrome.dart';
 
@@ -85,7 +86,7 @@ class NoterTextSelectionPresenter extends PdfEditorPresenter {
 
 /// Actions operate on PDF glyph rectangles, never on a freehand stroke.
 /// Kept over the viewport so selecting text does not shift the document.
-class NoterTextSelectionToolbar extends StatelessWidget {
+class NoterTextSelectionToolbar extends StatefulWidget {
   const NoterTextSelectionToolbar({
     super.key,
     required this.viewer,
@@ -96,6 +97,23 @@ class NoterTextSelectionToolbar extends StatelessWidget {
   final PdfViewerController viewer;
   final PdfEditingController editing;
   final VoidCallback? onCreateSourceNote;
+
+  @override
+  State<NoterTextSelectionToolbar> createState() =>
+      _NoterTextSelectionToolbarState();
+}
+
+class _NoterTextSelectionToolbarState extends State<NoterTextSelectionToolbar> {
+  static const _colors = [
+    (NoterTheme.markupYellow, 'Yellow'),
+    (NoterTheme.markupPink, 'Pink'),
+    (NoterTheme.markupBlue, 'Blue'),
+    (NoterTheme.markupGreen, 'Green'),
+    (Color(0xff169fb8), 'Turquoise'),
+  ];
+  Color _selectedColor = NoterTheme.markupYellow;
+  PdfViewerController get viewer => widget.viewer;
+  PdfEditingController get editing => widget.editing;
 
   void _coverText() {
     final added = addTapes(editing, {
@@ -168,40 +186,27 @@ class NoterTextSelectionToolbar extends StatelessWidget {
                             'Strikethrough',
                             Icons.format_strikethrough,
                           ),
-                        ]) ...[
-                          for (final (color, name) in const [
-                            (NoterTheme.markupPink, 'Pink'),
-                            (NoterTheme.markupYellow, 'Yellow'),
-                            (NoterTheme.markupBlue, 'Blue'),
-                            (NoterTheme.markupGreen, 'Green'),
-                            (Color(0xFF169FB8), 'Turquoise'),
-                          ])
-                            IconButton(
-                              tooltip: '$label · $name',
-                              onPressed: () => _mark(kind, color),
-                              icon: Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: color.withValues(alpha: .8),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.outlineVariant,
-                                  ),
-                                ),
-                                child: Icon(
-                                  icon,
-                                  color: NoterTheme.ink,
-                                  size: 17,
-                                ),
-                              ),
-                            ),
-                          const SizedBox(
-                            height: 24,
-                            child: VerticalDivider(width: 1),
+                        ])
+                          IconButton(
+                            tooltip: label,
+                            onPressed: () => _mark(kind, _selectedColor),
+                            icon: Icon(icon, size: 18),
                           ),
-                        ],
+                        const SizedBox(
+                          height: 26,
+                          child: VerticalDivider(width: 1),
+                        ),
+                        for (final (color, name) in _colors)
+                          IconButton(
+                            tooltip: 'Markup color · $name',
+                            isSelected: _selectedColor == color,
+                            onPressed: () =>
+                                setState(() => _selectedColor = color),
+                            icon: DrawingColorSwatch(
+                              color,
+                              selected: _selectedColor == color,
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -211,10 +216,10 @@ class NoterTextSelectionToolbar extends StatelessWidget {
                   onPressed: _coverText,
                   icon: const Icon(Icons.layers_outlined, size: 20),
                 ),
-                if (onCreateSourceNote != null)
+                if (widget.onCreateSourceNote != null)
                   IconButton(
                     tooltip: 'Create linked source note',
-                    onPressed: onCreateSourceNote,
+                    onPressed: widget.onCreateSourceNote,
                     icon: const Icon(Icons.add_link, size: 20),
                   ),
                 IconButton(
