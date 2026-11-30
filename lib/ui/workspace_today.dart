@@ -135,6 +135,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
       } else {
         await widget.changeDocumentTask(task);
       }
+      FileGateway.taskTimerChanged?.call(task, null);
       _taskChanged(task, refresh: task.quickTodo != null);
       return true;
     } catch (error) {
@@ -194,6 +195,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
       directStart: true,
       onComplete: () => _change(current, true),
       onChanged: ({timer, workTime, countdown}) async {
+        final previous = current;
         final updated = switch (current.quickTodo) {
           final quick? => current.afterQuickTodoTimerEdit(
             await _store.changeQuickTodoTimer(
@@ -211,7 +213,10 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
             ),
           ),
         };
-        if (updated != null) current = updated;
+        if (updated != null) {
+          current = updated;
+          FileGateway.taskTimerChanged?.call(previous, updated);
+        }
         _taskChanged(task);
         return updated?.todo;
       },

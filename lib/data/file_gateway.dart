@@ -16,6 +16,8 @@ import 'package:path_provider/path_provider.dart';
 class FileGateway {
   static Future<void> Function(Notebook, {String? anchor})? openDocument;
   static Future<KnowledgeTask?> Function(KnowledgeTask)? changeKnowledgeTask;
+  static void Function(KnowledgeTask previous, KnowledgeTask? current)?
+  taskTimerChanged;
   static Future<void> Function()? refreshOpenDocuments;
   static Map<String, String> Function()? openMarkdownSources;
   static Future<void> Function(

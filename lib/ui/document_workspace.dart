@@ -24,6 +24,7 @@ import 'library.dart';
 import 'keyboard_settings.dart';
 import 'markdown_editor.dart';
 import 'todo_list_page.dart';
+import 'todo_timer.dart';
 import 'knowledge_page.dart';
 import 'study_page.dart';
 import 'sync_page.dart';
@@ -107,6 +108,154 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
   String? get activeNotebookId =>
       _selected < 0 ? null : _tabs[_selected].note.id;
 
+  final _runningTimers = <String, KnowledgeTask>{};
+  final _timerChanges = <String, int>{};
+  int _timerRevision = 0, _timerDiscovery = 0;
+  bool _discoveringTimers = false;
+  late final _timerListener = _timerChanged;
+
+  String _timerKey(KnowledgeTask task) => '${task.note.id}:${task.anchor}';
+
+  void _timerChanged(KnowledgeTask previous, KnowledgeTask? current) {
+    if (!mounted) return;
+    final key = _timerKey(previous);
+    final todo = current?.todo;
+    final added = todo != null && todo.timerStartedAt != null && !todo.done
+        ? current
+        : null;
+    if (added == null &&
+        !_runningTimers.containsKey(key) &&
+        previous.todo?.timerStartedAt == null) {
+      return;
+    }
+    if (_discoveringTimers) {
+      final revision = ++_timerRevision;
+      _timerChanges[key] = revision;
+      if (added != null) _timerChanges[_timerKey(added)] = revision;
+    }
+    setState(() {
+      _runningTimers.remove(key);
+      if (added != null) _runningTimers[_timerKey(added)] = added;
+    });
+  }
+
+  Future<void> _discoverRunningTimers() async {
+    final request = ++_timerDiscovery;
+    final revision = _timerRevision;
+    _discoveringTimers = true;
+    try {
+      final scan = await KnowledgeStore(widget.repository).scan(
+        const KnowledgeView('', openTasks: true),
+        includeNote: _sync.includesNote,
+        cancelled: () => !mounted || request != _timerDiscovery,
+      );
+      if (!mounted || request != _timerDiscovery) return;
+      final found = {
+        for (final task in scan.tasks)
+          if (task.todo?.timerStartedAt != null && !task.todo!.done)
+            _timerKey(task): task,
+      };
+      final next = {
+        for (final entry in found.entries)
+          if ((_timerChanges[entry.key] ?? 0) <= revision)
+            entry.key: entry.value,
+        for (final entry in _runningTimers.entries)
+          if ((_timerChanges[entry.key] ?? 0) > revision)
+            entry.key: entry.value,
+      };
+      if (next.isEmpty && _runningTimers.isEmpty) return;
+      setState(() {
+        _runningTimers
+          ..clear()
+          ..addAll(next);
+      });
+    } on FileSystemException {
+      // A failed background scan does not discard the known running timers.
+    } finally {
+      if (request == _timerDiscovery) {
+        _discoveringTimers = false;
+        _timerChanges.clear();
+      }
+    }
+  }
+
+  Widget _timerHeader(KnowledgeTask task) {
+    var current = task;
+    final store = KnowledgeStore(widget.repository);
+    return TodoTimer(
+      key: ValueKey(_timerKey(task)),
+      headerIndicator: true,
+      todo: task.todo!,
+      onChanged: ({timer, workTime, countdown}) async {
+        try {
+          final previous = current;
+          final updated = switch (current.quickTodo) {
+            final quick? => current.afterQuickTodoTimerEdit(
+              await store.changeQuickTodoTimer(
+                quick.id,
+                timer: timer,
+                workTime: workTime,
+                countdown: countdown,
+              ),
+            ),
+            null => await _changeHeaderDocumentTask(
+              current.withTimer(
+                timer: timer,
+                workTime: workTime,
+                countdown: countdown,
+              ),
+            ),
+          };
+          if (updated == null) return null;
+          current = updated;
+          _timerChanged(previous, current);
+          _syncHeaderTask(current);
+          return current.todo;
+        } catch (_) {
+          unawaited(_discoverRunningTimers());
+          rethrow;
+        }
+      },
+      onComplete: () async {
+        if (current.quickTodo case final quick?) {
+          await store.changeTaskStatus(quick, true);
+        } else {
+          await _changeHeaderDocumentTask(current);
+        }
+        _timerChanged(current, null);
+        if (mounted) setState(() => _homeRevision++);
+        _syncHeaderTask(current);
+        return true;
+      },
+    );
+  }
+
+  Future<KnowledgeTask?> _changeHeaderDocumentTask(KnowledgeTask task) async {
+    if (!await FileGateway.prepareClose()) {
+      throw const FormatException(
+        'Save open files before changing the focus timer.',
+      );
+    }
+    return _changeKnowledgeTask(task);
+  }
+
+  void _syncHeaderTask(KnowledgeTask task) {
+    final note = task.quickTodo == null ? task.note : null;
+    if (note != null && openNotebookIds.contains(note.id)) return;
+    unawaited(_library.syncJournal?.call(note));
+  }
+
+  KnowledgeTask? get _activeTimer {
+    KnowledgeTask? latest;
+    for (final task in _runningTimers.values) {
+      if (latest == null ||
+          task.todo!.timerStartedAt!.isAfter(latest.todo!.timerStartedAt!)) {
+        latest = task;
+      }
+    }
+    return latest;
+  }
+
   Future<KnowledgeTask?> _changeKnowledgeTask(KnowledgeTask task) async {
     final tabs = _tabs.where((tab) => tab.note.id == task.note.id);
     final updated = tabs.firstOrNull?.controller.changeTask;
@@ -122,6 +271,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     for (final tab in _tabs.toList()) {
       await tab.controller.refreshMetadata?.call();
     }
+    if (mounted) unawaited(_discoverRunningTimers());
   }
 
   Map<String, String> _openMarkdownSources() => {
@@ -165,6 +315,10 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     };
     FileGateway.openDocument = openNotebook;
     FileGateway.changeKnowledgeTask = _changeKnowledgeTask;
+    FileGateway.taskTimerChanged = _timerListener;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_discoverRunningTimers());
+    });
     FileGateway.refreshOpenDocuments = _refreshOpenDocuments;
     FileGateway.openMarkdownSources = _openMarkdownSources;
     FileGateway.syncLinkedTask = _syncLinkedTask;
@@ -964,11 +1118,23 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       },
       child: Column(
         children: [
+          if (_activeTimer case final timer?)
+            Material(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              child: SafeArea(
+                bottom: false,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: _timerHeader(timer),
+                ),
+              ),
+            ),
           if (_tabs.isNotEmpty && _showTabs)
             Material(
               color: Theme.of(context).colorScheme.surfaceContainerLow,
               child: SafeArea(
                 bottom: false,
+                top: _activeTimer == null,
                 child: SizedBox(
                   key: const ValueKey('document-tabs-bar'),
                   height: 44,
@@ -1014,7 +1180,8 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   ignoring: _busy,
                   child: MediaQuery.removePadding(
                     context: context,
-                    removeTop: _tabs.isNotEmpty && _showTabs,
+                    removeTop:
+                        _activeTimer != null || (_tabs.isNotEmpty && _showTabs),
                     child: DocumentTabsChrome(
                       tabsVisible: _tabs.isNotEmpty && _showTabs,
                       onShowTabs: _tabs.isNotEmpty && !_showTabs
@@ -1133,6 +1300,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
 
   @override
   void dispose() {
+    if (identical(FileGateway.taskTimerChanged, _timerListener)) {
+      FileGateway.taskTimerChanged = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     FileGateway.openDocument = null;
     FileGateway.changeKnowledgeTask = null;
