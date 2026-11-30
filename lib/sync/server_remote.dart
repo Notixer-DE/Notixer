@@ -132,8 +132,14 @@ class ServerRemote implements RevisionRemote {
     await _request('PUT', '/key-check', json: {'value': crypto.keyCheck});
   }
 
-  @override
-  Future<String> accountId() async {
+  Future<String?> deviceName() async =>
+      (await _verifiedSession())['device_name'] as String?;
+
+  Future<void> setDeviceName(String? name) async {
+    await _request('PUT', '/device/name', json: {'name': name});
+  }
+
+  Future<Map<String, dynamic>> _verifiedSession() async {
     final session =
         jsonDecode(utf8.decode(await _request('GET', '/session')))
             as Map<String, dynamic>;
@@ -143,6 +149,12 @@ class ServerRemote implements RevisionRemote {
         'The server account or encryption key does not match.',
       );
     }
+    return session;
+  }
+
+  @override
+  Future<String> accountId() async {
+    await _verifiedSession();
     return cacheIdentity;
   }
 

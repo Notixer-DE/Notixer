@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/io_client.dart';
+import 'package:http/http.dart' as http;
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/live/live_sessions.dart';
@@ -90,6 +91,15 @@ void main() {
         token: Platform.environment['NOTER_TEST_TOKEN_B']!,
         crypto: await SyncCrypto.create(key, account),
       ));
+      final named = await http.put(
+        server.resolve('/api/v1/device/name'),
+        headers: {
+          'Authorization': 'Bearer ${host.credentials.token}',
+          'Content-Type': 'application/json',
+        },
+        body: '{"name":"Studio tablet"}',
+      );
+      expect(named.statusCode, 204);
       final channel = await host.start();
       addTearDown(
         () => HttpOverrides.runWithHttpOverrides(
@@ -107,6 +117,7 @@ void main() {
 
       final plans = await desktop.active();
       expect(plans.single.id, channel.id);
+      expect(plans.single.hostName, 'Studio tablet');
       final receiver = await desktop.channel(plans.single.id);
       final viewer = await receiver.join(
         'account-viewer',
