@@ -24,6 +24,7 @@ import 'noter_theme.dart';
 import 'workspace_chrome.dart';
 import 'text_selection_toolbar.dart';
 import 'ink_layer.dart';
+import 'pdf_thumbnail.dart';
 import 'single_page_view.dart';
 import 'eraser_cursor.dart';
 import 'selection_transform_overlay.dart';
@@ -95,11 +96,11 @@ class EditorPaneState extends State<EditorPane> {
   int? _inkPointer;
   Offset _lastInkPosition = Offset.zero;
   PdfPageGeometry? _inkGeometry;
+  int? _inkPage;
   Offset _inkOrigin = Offset.zero;
   double _inkPressure = .5;
   bool _pressureSensitive = true;
-  final _inkPages = <int>{};
-  (int, int)? _overviewPreviewKey;
+  (int, int, InkController?)? _overviewPreviewKey;
   Widget? _overviewPreview;
   int _inkSelectionCount = 0;
   String? _tappedCover;
@@ -1188,16 +1189,19 @@ class EditorPaneState extends State<EditorPane> {
       editing.document.pageCount - 1,
     );
     final page = editing.document.page(pageIndex);
-    final previewKey = (editing.revisionId, pageIndex);
+    final ink = widget.session.loadingInk ? null : widget.session.ink;
+    final previewKey = (editing.revisionId, pageIndex, ink);
     if (_overviewPreviewKey != previewKey) {
       _overviewPreviewKey = previewKey;
       _overviewPreview = RepaintBoundary(
-        child: InkPagePreview(
-          page: page,
-          pageId: inkPageId(editing.document, pageIndex),
-          controller: widget.session.ink,
-          cache: _inkCache,
-        ),
+        child: ink == null
+            ? PdfThumbnail(page: page)
+            : InkPagePreview(
+                page: page,
+                pageId: inkPageId(editing.document, pageIndex),
+                controller: ink,
+                cache: _inkCache,
+              ),
       );
     }
     final sideways = page.rotation % 180 != 0;
@@ -1320,12 +1324,6 @@ class EditorPaneState extends State<EditorPane> {
     int page,
     PdfPageGeometry geometry,
   ) {
-    _inkPages.removeWhere(
-      (index) =>
-          index >= editing.document.pageCount ||
-          viewer.visiblePageRegion(index) == null,
-    );
-    if (viewer.visiblePageRegion(page) != null) _inkPages.add(page);
     final annotations = editing.document.page(page).annotations;
     return [
       if (!widget.session.loadingInk)
@@ -1375,6 +1373,34 @@ class EditorPaneState extends State<EditorPane> {
     return box is RenderBox &&
         box.hasSize &&
         (box.localToGlobal(Offset.zero) & box.size).contains(position);
+  }
+
+  Iterable<int> _visibleInkPages() sync* {
+    final count = editing.document.pageCount;
+    if (count == 0) return;
+    final current = viewer.currentPage.clamp(0, count - 1);
+    yield current;
+    if (singlePage) return;
+    for (final direction in [-1, 1]) {
+      for (
+        var page = current + direction;
+        page >= 0 && page < count;
+        page += direction
+      ) {
+        if (viewer.visiblePageRegion(page) == null) break;
+        yield page;
+      }
+    }
+  }
+
+  void _updateInkGeometry(int page, PdfRect cropBox, Rect bounds) {
+    _inkGeometry = PdfPageGeometry(
+      cropBox: cropBox,
+      rotation:
+          (editing.document.page(page).rotation + viewer.viewRotation) % 360,
+      viewSize: bounds.size,
+    );
+    _inkOrigin = bounds.topLeft;
   }
 
   /// Custom page gestures run before the library's own editing overlay. That
@@ -1605,6 +1631,14 @@ class EditorPaneState extends State<EditorPane> {
       _lastInkPosition = event.position;
       final erasing = _inkErase != null;
       final wholeErasing = _pdfWholeErase != null;
+      final page = _inkPage!;
+      if (page < editing.document.pageCount) {
+        final crop = editing.document.page(page).cropBox;
+        if (viewer.globalRectOf(page, crop) case final bounds?
+            when !bounds.isEmpty) {
+          _updateInkGeometry(page, crop, bounds);
+        }
+      }
       final p = _inkGeometry!.toPagePoint(event.position - _inkOrigin);
       if (event is PointerMoveEvent) {
         if (wholeErasing) _updateEraserContact(event.position);
@@ -1662,6 +1696,7 @@ class EditorPaneState extends State<EditorPane> {
         } finally {
           _eraserContact.value = null;
           _inkPointer = null;
+          _inkPage = null;
           _inkErase = null;
           _pdfWholeErase = null;
           _inkMove = null;
@@ -1698,19 +1733,14 @@ class EditorPaneState extends State<EditorPane> {
       // gestures are blocked, so the unchanged PDF can still be inspected.
       return editing.tool == PdfEditTool.select ? null : true;
     }
-    for (final page in {viewer.currentPage, ..._inkPages}) {
-      if (page >= editing.document.pageCount) continue;
+    for (final page in _visibleInkPages()) {
       final model = editing.document.page(page);
       final bounds = viewer.globalRectOf(page, model.cropBox);
       if (bounds == null || !bounds.contains(event.position)) continue;
-      _inkGeometry = PdfPageGeometry(
-        cropBox: model.cropBox,
-        rotation: (model.rotation + viewer.viewRotation) % 360,
-        viewSize: bounds.size,
-      );
-      _inkOrigin = bounds.topLeft;
+      _updateInkGeometry(page, model.cropBox, bounds);
       final p = _inkGeometry!.toPagePoint(event.position - _inkOrigin);
       _inkPointer = event.pointer;
+      _inkPage = page;
       _lastInkPosition = event.position;
       final key = inkPageId(editing.document, page);
       if (editing.tool == PdfEditTool.select) {
@@ -1721,6 +1751,7 @@ class EditorPaneState extends State<EditorPane> {
             .toList();
         if (hits.isEmpty) {
           _inkPointer = null;
+          _inkPage = null;
           final selectedPdfHit = editing.selectedAnnotationSlots.any(
             (slot) =>
                 slot.$1 == page &&

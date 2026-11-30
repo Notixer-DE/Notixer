@@ -82,6 +82,11 @@ class InkStroke {
   late final Rect bounds;
   int get pointCount => points.length ~/ 3;
 
+  static int byOrder(InkStroke a, InkStroke b) {
+    final order = a.order.compareTo(b.order);
+    return order == 0 ? a.id.compareTo(b.id) : order;
+  }
+
   InkStroke transform({
     String? id,
     String? page,
@@ -355,7 +360,7 @@ class InkIndex {
     return [
       for (final id in ids)
         if (_strokes[id] case final s? when s.bounds.overlaps(bounds)) s,
-    ]..sort((a, b) => a.order.compareTo(b.order));
+    ]..sort(InkStroke.byOrder);
   }
 }
 
@@ -377,18 +382,19 @@ class InkController extends ChangeNotifier {
   final hidden = <String>{};
   final selected = <String>{};
   final _pages = <String, ValueNotifier<int>>{};
+  final _pageRevisions = <String, int>{};
   final _tiles = <(String, int, int), int>{};
   final _pageEpochs = <String, int>{};
   void Function(InkEdit)? onEdit;
   ValueListenable<int> pageChanges(String page) =>
-      _pages.putIfAbsent(page, () => ValueNotifier(0));
+      _pages.putIfAbsent(page, () => ValueNotifier(_pageRevisions[page] ?? 0));
   int tileRevision(String page, int x, int y) =>
       ((_pageEpochs[page] ?? 0) << 32) + (_tiles[(page, x, y)] ?? 0);
   int areaRevision(String page, Rect bounds) {
     if ((bounds.width / InkIndex.cellSize + 2) *
             (bounds.height / InkIndex.cellSize + 2) >
         256) {
-      return _pages[page]?.value ?? 0;
+      return _pageRevisions[page] ?? 0;
     }
     var revision = (_pageEpochs[page] ?? 0) << 32;
     for (final c in InkIndex.cells(bounds)) {
@@ -420,8 +426,13 @@ class InkController extends ChangeNotifier {
       }
     }
     for (final page in pages) {
+      final revision = _pageRevisions.update(
+        page,
+        (value) => value + 1,
+        ifAbsent: () => 1,
+      );
       final notifier = _pages[page];
-      if (notifier != null) notifier.value++;
+      if (notifier != null) notifier.value = revision;
     }
   }
 
@@ -529,6 +540,7 @@ class InkController extends ChangeNotifier {
     double? opacity,
     double? scale,
   }) {
+    if (opacity?.isNaN == true) opacity = null;
     if (color == null && width == null && opacity == null && scale == null) {
       return false;
     }
@@ -573,34 +585,43 @@ Uint8List pdfWithInk(Uint8List bytes, InkDocument ink) {
     for (var p = 0; p < document.pageCount; p++) inkPageId(document, p): p,
   };
   final editor = PdfEditor(document);
-  final groups = <(String, String, int, double), List<InkStroke>>{};
+  final byPage = <String, List<InkStroke>>{};
   for (final s in ink.strokes) {
-    (groups[(s.page, s.group, s.color, s.width)] ??= []).add(s);
+    if (pages.containsKey(s.page)) (byPage[s.page] ??= []).add(s);
   }
-  final ordered = groups.values.toList()
-    ..sort((a, b) => a.first.order.compareTo(b.first.order));
-  for (final strokes in ordered) {
-    final s = strokes.first;
-    final page = pages[s.page];
-    if (page == null) continue;
-    editor.addInk(
-      page,
-      [
-        for (final part in strokes)
-          [
-            for (var i = 0; i < part.points.length; i += 3)
-              (part.points[i], part.points[i + 1]),
-          ],
-      ],
-      pressures: [
-        for (final part in strokes)
-          [for (var i = 2; i < part.points.length; i += 3) part.points[i]],
-      ],
-      color: s.color & 0xffffff,
-      opacity: (s.color >> 24) / 255,
-      strokeWidth: s.width,
-      name: 'noter-ink-${s.group}',
-    );
+  for (final pageStrokes in byPage.values) {
+    pageStrokes.sort(InkStroke.byOrder);
+    for (var start = 0; start < pageStrokes.length;) {
+      final first = pageStrokes[start];
+      var end = start + 1;
+      while (end < pageStrokes.length &&
+          pageStrokes[end].group == first.group &&
+          pageStrokes[end].color == first.color &&
+          pageStrokes[end].width == first.width) {
+        end++;
+      }
+      final strokes = pageStrokes.getRange(start, end);
+      start = end;
+      final s = strokes.first;
+      editor.addInk(
+        pages[s.page]!,
+        [
+          for (final part in strokes)
+            [
+              for (var i = 0; i < part.points.length; i += 3)
+                (part.points[i], part.points[i + 1]),
+            ],
+        ],
+        pressures: [
+          for (final part in strokes)
+            [for (var i = 2; i < part.points.length; i += 3) part.points[i]],
+        ],
+        color: s.color & 0xffffff,
+        opacity: (s.color >> 24) / 255,
+        strokeWidth: s.width,
+        name: 'noter-ink-${s.id}',
+      );
+    }
   }
   return editor.hasChanges ? editor.save() : bytes;
 }
