@@ -128,6 +128,38 @@ void main() {
     },
   );
 
+  test(
+    'disconnect removes derived cache and preserves local baselines',
+    () async {
+      final controller = SyncController(repository);
+      addTearDown(controller.dispose);
+      final disposable = [
+        '.sync-cache/account/blocks/cached',
+        '.sync-extras/.history/old.noter',
+        '.sync-extras/.trash/removed.noter',
+      ];
+      final retained = [
+        '.history/old.noter',
+        '.trash/removed.noter',
+        '.sync-state-account.json',
+        '.sync-extras/.sync-state-account.json',
+        '.sync-extras/current.noter',
+      ];
+      File file(String path) => File('${directory.path}/$path');
+      for (final path in [...disposable, ...retained]) {
+        await file(path).create(recursive: true);
+      }
+      await controller.disconnect();
+      expect(controller.error, isNull);
+      for (final path in disposable) {
+        expect(await file(path).exists(), isFalse, reason: path);
+      }
+      for (final path in retained) {
+        expect(await file(path).exists(), isTrue, reason: path);
+      }
+    },
+  );
+
   testWidgets(
     'HTTP warning requires confirmation and address changes reset form consent',
     (tester) async {

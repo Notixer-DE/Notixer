@@ -305,6 +305,15 @@ class SyncController extends ChangeNotifier {
     _remote = null;
     status =
         'Disconnected. Notes are preserved; server access has not been revoked.';
+    try {
+      final cache = Directory('${repository.directory.path}/.sync-cache');
+      if (await cache.exists()) await cache.delete(recursive: true);
+      await LibraryExtrasSync.clearStagingHistory(repository.directory);
+    } on FileSystemException {
+      throw const SyncFailure(
+        'Disconnected, but the local sync cache could not be cleared.',
+      );
+    }
   });
 
   Future<LiveCredentials?> liveCredentials() async {

@@ -284,6 +284,27 @@ void main() {
         expect(peakUploads, inInclusiveRange(2, 4));
         expect(peakDownloads, inInclusiveRange(2, 4));
         expect(downloadRequests, 5);
+        final cache = Directory('${root.path}/b');
+        expect(await Directory('${cache.path}/blocks').list().length, 5);
+        await for (final index in Directory('${cache.path}/chunks').list()) {
+          expect(index, isA<File>());
+          expect(
+            await (index as File).readAsString(),
+            matches(syncHashPattern),
+          );
+        }
+        expect(await Directory('${cache.path}/downloaded').exists(), isFalse);
+        await (await Directory('${cache.path}/history').list().single).delete();
+        final committed = commits.removeLast();
+        await expectLater(b.list(), throwsA(isA<SyncFailure>()));
+        expect(requestedCursors.last, 0);
+        expect(await File('${cache.path}/cursor').readAsString(), '1');
+        commits.add(committed);
+        final beforeRepair = requestedCursors.length;
+        expect((await b.list()).single.revision, r.revision);
+        expect(requestedCursors.skip(beforeRepair), [0, 1]);
+        await b.list();
+        expect(requestedCursors.last, 1);
         final reopened = remote('b');
         await reopened.list();
         expect(requestedCursors.last, 1);
@@ -294,9 +315,7 @@ void main() {
           reason: 'Validated cached blocks do not need the server again',
         );
         expect(downloadRequests, 5);
-        await for (final file in Directory(
-          '${root.path}/b/downloaded',
-        ).list()) {
+        await for (final file in Directory('${root.path}/b/blocks').list()) {
           if (file is File) await file.writeAsBytes([0]);
         }
         await expectLater(reopened.download(r), throwsA(isA<SyncFailure>()));

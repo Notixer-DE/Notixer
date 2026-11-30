@@ -183,6 +183,13 @@ class LibraryExtrasSync {
     }
   }
 
+  static Future<void> clearStagingHistory(Directory library) async {
+    for (final name in ['.trash', '.history']) {
+      final directory = Directory(p.join(library.path, '.sync-extras', name));
+      if (await directory.exists()) await directory.delete(recursive: true);
+    }
+  }
+
   Future<SyncReport> run({bool onlyIfChanged = false}) async {
     final directory = Directory(
       p.join(repository.directory.path, '.sync-extras'),
@@ -222,6 +229,11 @@ class LibraryExtrasSync {
       }
     } finally {
       await backup.delete(recursive: true);
+      try {
+        await clearStagingHistory(repository.directory);
+      } on FileSystemException {
+        // Staging history can be removed after the next sync or disconnect.
+      }
     }
   }
 
