@@ -160,7 +160,7 @@ void main() {
 
         await tester.tap(find.byTooltip('Open library and another note'));
         final today = find.byKey(const ValueKey('workspace-today'));
-        await io(() => today.evaluate().isNotEmpty);
+        await io(() => today.hitTestable().evaluate().isNotEmpty);
         await tester.tap(today);
         await io();
         expect(find.byTooltip('Local library'), findsOneWidget);

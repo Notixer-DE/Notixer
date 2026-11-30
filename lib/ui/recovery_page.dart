@@ -191,97 +191,106 @@ class _RecoveryPageState extends State<RecoveryPage> {
           ],
         ),
         body: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  history
-                      ? '${widget.note!.title}\nBefore overwriting, a previous version is saved at most '
-                            'once every five minutes; before '
-                            'sync replacements, always. Maximum 20 versions / 512 MiB per '
-                            'note. Restoring creates a new copy.'
-                      : 'Deleted notes stay here without a time limit. '
-                            'Restoring creates a new copy; the original '
-                            'stays in the trash. Trash and history are only '
-                            'available on this device.',
-                ),
-              ),
-              if (_entries.isNotEmpty)
-                Text(
-                  '${_entries.length} ${_entries.length == 1 ? 'entry' : 'entries'} · '
-                  '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB',
-                ),
-              BusyProgress(busy: _busy),
-              if (_unreadableEntries > 0)
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    'Could not read $_unreadableEntries recovery '
-                    '${_unreadableEntries == 1 ? 'file' : 'files'}.',
-                  ),
-                ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+          child: ListView.builder(
+            itemCount: _entries.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ExpansionTile(
+                      title: Text(history ? widget.note!.title : 'About Trash'),
+                      subtitle: history
+                          ? const Text('How version recovery works')
+                          : null,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          child: Text(
+                            history
+                                ? 'Restoring creates a new copy. Versions stay on this device. '
+                                      'The app keeps up to 20 versions or 512 MiB per note, '
+                                      'including a copy before sync replaces a file.'
+                                : 'Deleted notes stay on this device until you empty the trash. '
+                                      'Restoring creates a separate copy and keeps the trash entry.',
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-              Expanded(
-                child:
-                    _entries.isEmpty &&
+                    if (_entries.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(
+                          '${_entries.length} ${_entries.length == 1 ? 'entry' : 'entries'} · '
+                          '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB',
+                        ),
+                      ),
+                    BusyProgress(busy: _busy),
+                    if (_unreadableEntries > 0)
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(
+                          'Could not read $_unreadableEntries recovery '
+                          '${_unreadableEntries == 1 ? 'file' : 'files'}.',
+                        ),
+                      ),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(
+                          _error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    if (_entries.isEmpty &&
                         _unreadableEntries == 0 &&
                         !_busy &&
-                        _error == null
-                    ? Center(
+                        _error == null)
+                      Padding(
+                        padding: const EdgeInsets.all(24),
                         child: Text(
                           history
                               ? 'No previous versions yet.'
                               : 'The trash is empty.',
                         ),
-                      )
-                    : ListView.builder(
-                        itemCount: _entries.length,
-                        itemBuilder: (context, index) {
-                          final entry = _entries[index];
-                          return ListTile(
-                            leading: const Icon(Icons.restore_page_outlined),
-                            title: Text(entry.note.title),
-                            subtitle: Text(
-                              '${history ? 'Saved' : 'Last edited'}: '
-                              '${_date(context, history ? entry.recorded : entry.note.modified)}\n'
-                              'Open a preview and restore as a new note',
-                            ),
-                            isThreeLine: true,
-                            onTap: _busy ? null : () => _preview(entry),
-                            trailing: history
-                                ? null
-                                : PopupMenuButton<String>(
-                                    enabled: !_busy,
-                                    tooltip: 'Trash actions',
-                                    onSelected: (value) => value == 'history'
-                                        ? _history(entry)
-                                        : _purge(entry),
-                                    itemBuilder: (_) => const [
-                                      PopupMenuItem(
-                                        value: 'history',
-                                        child: Text('Version history'),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'purge',
-                                        child: Text('Delete permanently'),
-                                      ),
-                                    ],
-                                  ),
-                          );
-                        },
                       ),
-              ),
-            ],
+                  ],
+                );
+              }
+              final entry = _entries[index - 1];
+              return ListTile(
+                leading: const Icon(Icons.restore_page_outlined),
+                title: Text(entry.note.title),
+                subtitle: Text(
+                  '${history ? 'Saved' : 'Last edited'}: '
+                  '${_date(context, history ? entry.recorded : entry.note.modified)}\n'
+                  'Open a preview and restore as a new note',
+                ),
+                isThreeLine: true,
+                onTap: _busy ? null : () => _preview(entry),
+                trailing: history
+                    ? null
+                    : PopupMenuButton<String>(
+                        enabled: !_busy,
+                        tooltip: 'Trash actions',
+                        onSelected: (value) => value == 'history'
+                            ? _history(entry)
+                            : _purge(entry),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'history',
+                            child: Text('Version history'),
+                          ),
+                          PopupMenuItem(
+                            value: 'purge',
+                            child: Text('Delete permanently'),
+                          ),
+                        ],
+                      ),
+              );
+            },
           ),
         ),
       ),
