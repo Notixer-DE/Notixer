@@ -205,7 +205,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('restores the selected page and refits after viewport resizing', (
+  testWidgets('restores the selected page and keeps manual zoom on resize', (
     tester,
   ) async {
     await mount(tester);
@@ -225,7 +225,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(420, 850));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await frames(tester);
-    expectFit(tester, 1);
+    expect(viewer.zoom, closeTo(zoom, .01));
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets(

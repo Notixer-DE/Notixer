@@ -35,12 +35,46 @@ void main() {
       );
       handled = false;
       route(const PointerDownEvent(pointer: 2, kind: PointerDeviceKind.touch));
-      expect(forwarded.map((e) => e.pointer), [2]);
+      expect(forwarded.map((e) => e.pointer), palm ? [] : [2]);
       requested = 1;
       route(const PointerDownEvent(pointer: 3, kind: PointerDeviceKind.touch));
-      expect(forwarded.map((e) => e.pointer), palm ? [2, 3] : [2, 1, 3]);
+      expect(forwarded.map((e) => e.pointer), palm ? [] : [2, 1, 3]);
       if (!palm) expect(forwarded[1].position, const Offset(30, 40));
     }
+  });
+
+  test('a stylus cancels a palm already forwarded to the viewer', () {
+    final replay = CapturedTouchReplay();
+    final forwarded = <PointerEvent>[];
+    final intercepted = <PointerEvent>[];
+    void route(PointerEvent event, {bool stylus = false}) => replay.route(
+      event,
+      intercept: (event) {
+        intercepted.add(event);
+        return false;
+      },
+      forward: forwarded.add,
+      replayPointer: () => null,
+      stylusActive: stylus,
+    );
+    route(const PointerDownEvent(pointer: 1, kind: PointerDeviceKind.touch));
+    route(
+      const PointerDownEvent(pointer: 2, kind: PointerDeviceKind.stylus),
+      stylus: true,
+    );
+    route(
+      const PointerMoveEvent(pointer: 1, kind: PointerDeviceKind.touch),
+      stylus: true,
+    );
+    route(
+      const PointerUpEvent(pointer: 2, kind: PointerDeviceKind.stylus),
+      stylus: true,
+    );
+    route(const PointerUpEvent(pointer: 1, kind: PointerDeviceKind.touch));
+    route(const PointerDownEvent(pointer: 3, kind: PointerDeviceKind.touch));
+    expect(forwarded.map((event) => event.pointer), [1, 1, 2, 2, 3]);
+    expect(forwarded[1], isA<PointerCancelEvent>());
+    expect(intercepted, forwarded);
   });
 
   for (final single in [false, true]) {

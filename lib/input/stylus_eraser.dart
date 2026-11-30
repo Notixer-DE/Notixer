@@ -241,6 +241,32 @@ class StylusEraser {
 class CapturedTouchReplay {
   PointerDownEvent? _down;
   Offset? _position;
+  final _contacts = <int, PointerEvent>{};
+  final _forwardedContacts = <int>{};
+  final _palms = <int>{};
+
+  void _cancelTouches(
+    bool Function(PointerEvent) intercept,
+    void Function(PointerEvent) forward,
+  ) {
+    _down = null;
+    _position = null;
+    for (final contact in _contacts.values) {
+      final cancel = PointerCancelEvent(
+        pointer: contact.pointer,
+        viewId: contact.viewId,
+        device: contact.device,
+        kind: contact.kind,
+        position: contact.position,
+        timeStamp: contact.timeStamp,
+      );
+      intercept(cancel);
+      if (_forwardedContacts.remove(contact.pointer)) forward(cancel);
+      _palms.add(contact.pointer);
+    }
+    _contacts.clear();
+  }
+
   void route(
     PointerEvent event, {
     required bool Function(PointerEvent) intercept,
@@ -248,14 +274,33 @@ class CapturedTouchReplay {
     required int? Function() replayPointer,
     bool stylusActive = false,
   }) {
+    if (stylusActive && _contacts.isNotEmpty) {
+      _cancelTouches(intercept, forward);
+    }
+    final touch = event.kind == PointerDeviceKind.touch;
+    final finished =
+        event is PointerUpEvent ||
+        event is PointerCancelEvent ||
+        event is PointerRemovedEvent;
+    if (touch) {
+      if (event is PointerDownEvent && stylusActive) _palms.add(event.pointer);
+      if (_palms.contains(event.pointer)) {
+        if (finished) _palms.remove(event.pointer);
+        return;
+      }
+      if (event is PointerDownEvent || _contacts.containsKey(event.pointer)) {
+        _contacts[event.pointer] = event;
+      }
+    }
     final handled = intercept(event);
-    if (event is PointerDownEvent && event.kind == PointerDeviceKind.touch) {
+    if (event is PointerDownEvent && touch) {
       final first = _down;
       if (first != null &&
           replayPointer() == first.pointer &&
           !handled &&
           !stylusActive) {
         _down = null;
+        _forwardedContacts.add(first.pointer);
         forward(
           first.copyWith(
             position: _position ?? first.position,
@@ -280,6 +325,15 @@ class CapturedTouchReplay {
       _down = null;
       _position = null;
     }
-    if (!handled) forward(event);
+    if (!handled) {
+      if (touch && event is PointerDownEvent) {
+        _forwardedContacts.add(event.pointer);
+      }
+      forward(event);
+    }
+    if (touch && finished) {
+      _contacts.remove(event.pointer);
+      _forwardedContacts.remove(event.pointer);
+    }
   }
 }

@@ -12,6 +12,22 @@ import 'ink_pdf_controller.dart';
 import 'drawing_preferences.dart';
 import '../editor/operations.dart' show exportPdfBytes;
 
+class _DocumentPreferences extends PdfEditingPreferences {
+  _DocumentPreferences({super.store});
+
+  final suspendedTouchInk = <Object>{};
+  bool fingerChoiceChanged = false;
+
+  @override
+  bool get fingerDrawsInk => suspendedTouchInk.isEmpty && super.fingerDrawsInk;
+
+  @override
+  set fingerDrawsInk(bool value) {
+    fingerChoiceChanged = true;
+    super.fingerDrawsInk = value;
+  }
+}
+
 /// A document owns revisions and saves. Views only own their viewport.
 class DocumentSession extends ChangeNotifier {
   DocumentSession(
@@ -23,8 +39,8 @@ class DocumentSession extends ChangeNotifier {
     this.checkpointInterval = const Duration(seconds: 5),
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now {
-    preferences = PdfEditingPreferences(store: preferencesStore)
-      ..fingerDrawsInk = false;
+    _preferences = _DocumentPreferences(store: preferencesStore);
+    inputPreferencesReady = _restoreInputPreferences(preferencesStore);
     editing = InkPdfController(bytes, preferences: preferences)
       ..tool = PdfEditTool.ink;
     editing
@@ -62,19 +78,53 @@ class DocumentSession extends ChangeNotifier {
       toolReady = _restoreTool();
     }
     _checkpoint = Timer.periodic(checkpointInterval, (_) => _autosave());
-    preferences.ready.then((_) {
-      if (!_disposed) preferences.fingerDrawsInk = false;
-    });
   }
   Notebook note;
   final NotebookRepository repository;
   final DateTime Function() _clock;
-  late final PdfEditingPreferences preferences;
+  late final _DocumentPreferences _preferences;
+  PdfEditingPreferences get preferences => _preferences;
   late final InkPdfController editing;
   late final StylusEraser eraser;
   InkController ink = InkController(InkDocument(generation: newInkId()));
   late final Future<void> ready;
   late final Future<void> toolReady;
+  late final Future<void> inputPreferencesReady;
+
+  Future<void> _restoreInputPreferences(PdfPreferencesStore? supplied) async {
+    const fingerKey = 'dart_pdf_editor.editing.fingerDrawsInk';
+    PdfPreferencesStore? store = supplied;
+    try {
+      store ??= await PdfPreferencesStore.sharedPreferences();
+    } catch (_) {
+      // The editor can still use the application default without storage.
+    }
+    await preferences.ready;
+    if (!_disposed &&
+        !_preferences.fingerChoiceChanged &&
+        store?.getBool(fingerKey) == null) {
+      preferences.fingerDrawsInk = false;
+    }
+  }
+
+  void suspendTouchInk(Object owner, bool suspend) {
+    if (suspend) {
+      _preferences.suspendedTouchInk.add(owner);
+    } else {
+      _preferences.suspendedTouchInk.remove(owner);
+    }
+  }
+
+  final _drawingContacts = <Object>{};
+
+  void setDrawingContact(Object owner, bool active) {
+    if (active && !_disposed) {
+      _drawingContacts.add(owner);
+    } else {
+      _drawingContacts.remove(owner);
+    }
+  }
+
   bool temporaryTool = false, _restoringTool = true;
   DrawingToolChoice? _lastTool;
   PdfEditTool? get baseTool {
@@ -422,7 +472,9 @@ class DocumentSession extends ChangeNotifier {
         (!dirty && ink.sequence - _savedInk < 256)) {
       return;
     }
-    if (eraser.contactActive || editing.isEditingText) {
+    if (_drawingContacts.isNotEmpty ||
+        eraser.contactActive ||
+        editing.isEditingText) {
       _timer?.cancel();
       _timer = Timer(const Duration(milliseconds: 250), _autosave);
       return;
@@ -440,6 +492,7 @@ class DocumentSession extends ChangeNotifier {
   }
 
   Future<bool> save() {
+    if (_disposed) return Future.value(false);
     _timer?.cancel();
     if (loadingInk) return ready.then((_) => save());
     if (_inkLoadFailed) return Future.value(false);
@@ -466,9 +519,10 @@ class DocumentSession extends ChangeNotifier {
   Future<bool> _drain() async {
     await Future<void>.value();
     try {
-      while (_saved != editing.revisionId ||
-          _savedInk != ink.sequence ||
-          _savedLearning != _learningRevision) {
+      while (!_disposed &&
+          (_saved != editing.revisionId ||
+              _savedInk != ink.sequence ||
+              _savedLearning != _learningRevision)) {
         final revision = editing.revisionId;
         final learningRevision = _learningRevision;
         final inkRevision = ink.sequence;
@@ -496,7 +550,7 @@ class DocumentSession extends ChangeNotifier {
       }
       _journalFailed = false;
       error = null;
-      return true;
+      return !_disposed;
     } catch (e) {
       error = 'Could not save: $e';
       return false;
@@ -509,6 +563,7 @@ class DocumentSession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _drawingContacts.clear();
     _timer?.cancel();
     _checkpoint?.cancel();
     editing.removeListener(_changed);

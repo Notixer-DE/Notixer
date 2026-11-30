@@ -135,6 +135,50 @@ void main() {
   );
 
   test(
+    'disposal prevents deferred document saves from using closed controllers',
+    () async {
+      final freshRepository = LocalNotebookRepository(directory);
+      final closed = DocumentSession(
+        session.note,
+        session.editing.bytes,
+        freshRepository,
+        preferencesStore: PdfMemoryPreferencesStore(),
+      );
+      final queued = closed.save();
+      closed.dispose();
+      expect(await queued, isFalse);
+      expect(await closed.save(), isFalse);
+      await closed.toolReady;
+    },
+  );
+
+  test(
+    'finger ink preference survives opening and transient touch navigation',
+    () async {
+      const key = 'dart_pdf_editor.editing.fingerDrawsInk';
+      final store = PdfMemoryPreferencesStore({key: true});
+      final reopened = DocumentSession(
+        session.note,
+        session.editing.bytes,
+        repo,
+        preferencesStore: store,
+      );
+      final owner = Object();
+      try {
+        await reopened.inputPreferencesReady;
+        expect(reopened.preferences.fingerDrawsInk, isTrue);
+        reopened.suspendTouchInk(owner, true);
+        expect(reopened.preferences.fingerDrawsInk, isFalse);
+        expect(store.getBool(key), isTrue);
+        reopened.suspendTouchInk(owner, false);
+        expect(reopened.preferences.fingerDrawsInk, isTrue);
+      } finally {
+        reopened.dispose();
+      }
+    },
+  );
+
+  test(
     'legacy journal survives metadata changes and partial headers',
     () async {
       final note = session.note;

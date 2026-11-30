@@ -198,7 +198,6 @@ class EditorPaneState extends State<EditorPane> {
   final _maskedPointers = <int>{};
   final _touches = <int>{};
   bool _touchNavigation = false;
-  bool _restoreFingerDrawing = false;
 
   void toggleSinglePage() {
     if (_inkPointer != null || _customPointer != null) return;
@@ -231,7 +230,10 @@ class EditorPaneState extends State<EditorPane> {
       editing.selectedAnnotationSlots.isNotEmpty,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await widget.session.toolReady;
+      await Future.wait([
+        widget.session.toolReady,
+        widget.session.inputPreferencesReady,
+      ]);
       if (!mounted) return;
       _normalTool =
           widget.session.baseTool ??
@@ -1421,12 +1423,14 @@ class EditorPaneState extends State<EditorPane> {
       }
     }
     if (event.kind == PointerDeviceKind.touch) {
+      if (event is PointerDownEvent && NoterBinding.stylusContactActive) {
+        return _within(_pdfKey, event.position);
+      }
       if (event is PointerDownEvent && _within(_pdfKey, event.position)) {
         _touches.add(event.pointer);
         if (_touches.length > 1 && !NoterBinding.stylusContactActive) {
           if (!_touchNavigation) {
             NoterBinding.replayTouchPointer = _touches.first;
-            _restoreFingerDrawing = widget.session.preferences.fingerDrawsInk;
             _touchNavigation = true;
             // Cancel provisional edits before allowing the viewer to pinch.
             if (_inkPointer != null) {
@@ -1441,11 +1445,13 @@ class EditorPaneState extends State<EditorPane> {
             _customPointer = null;
             _customPage = null;
             _customPoints = [];
-            widget.session.preferences.fingerDrawsInk = false;
+            widget.session.suspendTouchInk(this, true);
           }
         }
       }
-      if (event is PointerUpEvent || event is PointerCancelEvent) {
+      if (event is PointerUpEvent ||
+          event is PointerCancelEvent ||
+          event is PointerRemovedEvent) {
         _touches.remove(event.pointer);
       }
       if (_touchNavigation) {
@@ -1453,7 +1459,7 @@ class EditorPaneState extends State<EditorPane> {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted || _touches.isNotEmpty) return;
             _touchNavigation = false;
-            widget.session.preferences.fingerDrawsInk = _restoreFingerDrawing;
+            widget.session.suspendTouchInk(this, false);
           });
         }
         return false;
@@ -1608,7 +1614,7 @@ class EditorPaneState extends State<EditorPane> {
     _touches.clear();
     if (_touchNavigation) {
       _touchNavigation = false;
-      widget.session.preferences.fingerDrawsInk = _restoreFingerDrawing;
+      widget.session.suspendTouchInk(this, false);
     }
     if (_customPointer != null) {
       setState(() {
@@ -1697,6 +1703,7 @@ class EditorPaneState extends State<EditorPane> {
           _eraserContact.value = null;
           _inkPointer = null;
           _inkPage = null;
+          widget.session.setDrawingContact(this, false);
           _inkErase = null;
           _pdfWholeErase = null;
           _inkMove = null;
@@ -1741,6 +1748,7 @@ class EditorPaneState extends State<EditorPane> {
       final p = _inkGeometry!.toPagePoint(event.position - _inkOrigin);
       _inkPointer = event.pointer;
       _inkPage = page;
+      widget.session.setDrawingContact(this, true);
       _lastInkPosition = event.position;
       final key = inkPageId(editing.document, page);
       if (editing.tool == PdfEditTool.select) {
@@ -1752,6 +1760,7 @@ class EditorPaneState extends State<EditorPane> {
         if (hits.isEmpty) {
           _inkPointer = null;
           _inkPage = null;
+          widget.session.setDrawingContact(this, false);
           final selectedPdfHit = editing.selectedAnnotationSlots.any(
             (slot) =>
                 slot.$1 == page &&
@@ -1866,6 +1875,8 @@ class EditorPaneState extends State<EditorPane> {
   @override
   void dispose() {
     if (!_initialPosition.isCompleted) _initialPosition.complete();
+    widget.session.setDrawingContact(this, false);
+    widget.session.suspendTouchInk(this, false);
     _clearTransformPreview();
     _inkMove?.finish(cancel: true);
     _inkErase?.finish(cancel: true);
@@ -1882,9 +1893,29 @@ class EditorPaneState extends State<EditorPane> {
     super.dispose();
   }
 
+  static const _paneTools = {
+    PdfEditTool.select,
+    PdfEditTool.ink,
+    PdfEditTool.highlight,
+    PdfEditTool.eraser,
+    PdfEditTool.freeText,
+    PdfEditTool.image,
+  };
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
+      final viewerTheme = PdfViewerThemeData(
+        canvasColor: NoterTheme.workspace,
+        selectionColor: NoterTheme.accent.withValues(alpha: .16),
+        selectionHandleColor: NoterTheme.accent,
+        annotationChromeColor: NoterTheme.accent,
+        elementChromeColor: NoterTheme.accent,
+        searchMatchColor: NoterTheme.markupYellow.withValues(alpha: .4),
+        currentSearchMatchColor: NoterTheme.markupYellow.withValues(alpha: .75),
+        chipColor: Colors.white,
+        chipForegroundColor: NoterTheme.ink,
+      );
       final compact =
           constraints.maxHeight < 360 ||
           (constraints.maxWidth < 480 &&
@@ -2067,35 +2098,42 @@ class EditorPaneState extends State<EditorPane> {
                                 !_learning &&
                                 _inkPointer == null &&
                                 _customPointer == null,
-                            child: PdfViewer(
-                              key: _pdfKey,
-                              editing: editing,
-                              controller: viewer,
-                              minZoom: .001,
-                              backgroundColor: NoterTheme.workspace,
-                              pageColor: Colors.white,
-                              presenter: NoterTextSelectionPresenter(
-                                hideAnnotationActions: () =>
-                                    widget.session.ink.selected.isNotEmpty,
+                            child: PdfViewerTheme(
+                              data: viewerTheme,
+                              child: PdfViewer(
+                                key: _pdfKey,
+                                editing: editing,
+                                controller: viewer,
+                                minZoom: .001,
+                                toolShortcuts: {
+                                  for (final tool in _paneTools)
+                                    tool: ?pdfEditToolShortcuts[tool],
+                                },
+                                backgroundColor: NoterTheme.workspace,
+                                pageColor: Colors.white,
+                                presenter: NoterTextSelectionPresenter(
+                                  hideAnnotationActions: () =>
+                                      widget.session.ink.selected.isNotEmpty,
+                                ),
+                                onAnnotationTap: (details) {
+                                  final action = details.annotation.action;
+                                  final target = switch (action) {
+                                    PdfGoToAction() =>
+                                      action.destination.pageIndex,
+                                    PdfNamedAction(name: 'NextPage') =>
+                                      viewer.currentPage + 1,
+                                    PdfNamedAction(name: 'PrevPage') =>
+                                      viewer.currentPage - 1,
+                                    PdfNamedAction(name: 'FirstPage') => 0,
+                                    PdfNamedAction(name: 'LastPage') =>
+                                      editing.document.pageCount - 1,
+                                    _ => null,
+                                  };
+                                  if (target != null) viewer.jumpToPage(target);
+                                },
+                                imagePicker: (_) => FileGateway().pickImage(),
+                                pageOverlayBuilder: _overlays,
                               ),
-                              onAnnotationTap: (details) {
-                                final action = details.annotation.action;
-                                final target = switch (action) {
-                                  PdfGoToAction() =>
-                                    action.destination.pageIndex,
-                                  PdfNamedAction(name: 'NextPage') =>
-                                    viewer.currentPage + 1,
-                                  PdfNamedAction(name: 'PrevPage') =>
-                                    viewer.currentPage - 1,
-                                  PdfNamedAction(name: 'FirstPage') => 0,
-                                  PdfNamedAction(name: 'LastPage') =>
-                                    editing.document.pageCount - 1,
-                                  _ => null,
-                                };
-                                if (target != null) viewer.jumpToPage(target);
-                              },
-                              imagePicker: (_) => FileGateway().pickImage(),
-                              pageOverlayBuilder: _overlays,
                             ),
                           )
                         else
@@ -2105,21 +2143,7 @@ class EditorPaneState extends State<EditorPane> {
                             viewerController: viewer,
                             backgroundColor: NoterTheme.workspace,
                             pageColor: Colors.white,
-                            viewerTheme: PdfViewerThemeData(
-                              canvasColor: NoterTheme.workspace,
-                              selectionColor: NoterTheme.accent.withValues(
-                                alpha: .16,
-                              ),
-                              selectionHandleColor: NoterTheme.accent,
-                              annotationChromeColor: NoterTheme.accent,
-                              elementChromeColor: NoterTheme.accent,
-                              searchMatchColor: NoterTheme.markupYellow
-                                  .withValues(alpha: .4),
-                              currentSearchMatchColor: NoterTheme.markupYellow
-                                  .withValues(alpha: .75),
-                              chipColor: Colors.white,
-                              chipForegroundColor: NoterTheme.ink,
-                            ),
+                            viewerTheme: viewerTheme,
                             showSaveButton: false,
                             presenter: NoterTextSelectionPresenter(
                               hideAnnotationActions: () =>
@@ -2148,14 +2172,7 @@ class EditorPaneState extends State<EditorPane> {
                               markup: true,
                               flatten: false,
                               colorProcessing: false,
-                              tools: {
-                                PdfEditTool.select,
-                                PdfEditTool.ink,
-                                PdfEditTool.highlight,
-                                PdfEditTool.eraser,
-                                PdfEditTool.freeText,
-                                PdfEditTool.image,
-                              },
+                              tools: _paneTools,
                             ),
                           ),
                         if (widget.active &&
@@ -2197,8 +2214,7 @@ class EditorPaneState extends State<EditorPane> {
                 ],
               ),
             ),
-            if (widget.showChrome || singlePage)
-              _navigationBar(pagesVisible, compactPages),
+            if (widget.showChrome) _navigationBar(pagesVisible, compactPages),
           ],
         ),
       );
