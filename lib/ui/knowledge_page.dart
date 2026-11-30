@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/document_task.dart';
 import '../data/file_gateway.dart';
 import '../data/knowledge.dart';
+import '../data/ink.dart';
 import '../data/keyboard_shortcuts.dart';
 import '../data/library_backup.dart';
 import '../data/notebook.dart';
@@ -25,6 +26,7 @@ import 'workspace_chrome.dart';
 import 'todo_timer.dart';
 import 'task_row_actions.dart';
 import 'inbox_capture_dialog.dart';
+import 'organize_dialog.dart';
 import 'busy_progress.dart';
 
 class KnowledgePage extends StatefulWidget {
@@ -124,6 +126,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   final _searchFocus = FocusNode();
   final _hubFocus = FocusNode();
   String _tag = '', _folder = '', _kind = 'all';
+  String _tagSearch = '';
   bool? _filtersExpanded;
   bool _completedOnly = false;
   bool _completedAllTasksOnly = false;
@@ -437,6 +440,52 @@ class KnowledgePageState extends State<KnowledgePage> {
         if (mounted) _open(note, 'edit:end');
       });
     }
+  }
+
+  Future<void> _organizeInboxNote(Notebook note) async {
+    final repository = widget.repository;
+    late Uint8List raw, payload;
+    late InkDocument? ink;
+    Notebook? draft;
+    await _work(() async {
+      if (!await FileGateway.prepareClose()) {
+        throw const FormatException('Could not save open files.');
+      }
+      final snapshot = await repository.snapshotForSync(note.id);
+      if (snapshot == null) throw StateError('This file was removed.');
+      final (current, bytes, drawing) =
+          await LocalNotebookRepository.decodeInkValidated(snapshot.archive);
+      raw = snapshot.raw;
+      payload = bytes;
+      ink = drawing;
+      draft = current.copy(
+        tags: current.tags
+            .where((tag) => tag.toLowerCase() != 'inbox')
+            .toList(),
+      );
+    });
+    final initial = draft;
+    if (!mounted || !_fixedTag || initial == null) return;
+    final updated = await showDialog<Notebook>(
+      context: context,
+      builder: (_) => OrganizeDialog(note: initial, repository: repository),
+    );
+    if (updated == null || !mounted) return;
+    final saved = updated.copy(modified: DateTime.now());
+    var organized = false;
+    await _work(() async {
+      final archive = await LocalNotebookRepository.encodeAsync(
+        saved,
+        payload,
+        ink: ink,
+      );
+      await repository.applySync(note.id, raw, archive);
+      organized = true;
+      await FileGateway.refreshOpenDocuments?.call();
+    });
+    if (!mounted || !organized) return;
+    await _reload();
+    if (mounted) unawaited(_syncMetadataChanges([saved]));
   }
 
   Future<void> _template([MarkdownTemplate? template]) async {
@@ -1226,6 +1275,51 @@ class KnowledgePageState extends State<KnowledgePage> {
                 taskResult ? task : null,
                 today,
               );
+              final width = MediaQuery.sizeOf(context).width;
+              final stackActions =
+                  width < 400 ||
+                  (width < 620 &&
+                      MediaQuery.textScalerOf(context).scale(14) >= 24);
+              final actions = _view.tasksOnly && task != null
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (task.todo != null) _timerFor(task),
+                        if (widget.embedded)
+                          PopupMenuButton<String>(
+                            tooltip: 'Task actions',
+                            enabled: !_busy,
+                            onSelected: (action) => switch (action) {
+                              'source' => _open(hit.note, hit.anchor),
+                              'plan' => unawaited(_planTodo(task)),
+                              _ => unawaited(_removeTask(task)),
+                            },
+                            itemBuilder: (_) => [
+                              if (task.quickTodo == null)
+                                const PopupMenuItem(
+                                  value: 'source',
+                                  child: Text('Open source'),
+                                ),
+                              if (task.canPlan && !task.done)
+                                const PopupMenuItem(
+                                  value: 'plan',
+                                  child: Text('Plan to-do'),
+                                ),
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete to-do'),
+                              ),
+                            ],
+                          )
+                        else if (task.canPlan && !task.done)
+                          IconButton(
+                            tooltip: 'Plan to-do',
+                            onPressed: _busy ? null : () => _planTodo(task),
+                            icon: const Icon(Icons.edit_calendar_outlined),
+                          ),
+                      ],
+                    )
+                  : null;
               final row = ListTile(
                 leading: _view.tasksOnly && task != null
                     ? Checkbox(
@@ -1271,46 +1365,15 @@ class KnowledgePageState extends State<KnowledgePage> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                trailing: _view.tasksOnly && task != null
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (task.todo != null) _timerFor(task),
-                          if (widget.embedded)
-                            PopupMenuButton<String>(
-                              tooltip: 'Task actions',
-                              enabled: !_busy,
-                              onSelected: (action) => switch (action) {
-                                'source' => _open(hit.note, hit.anchor),
-                                'plan' => unawaited(_planTodo(task)),
-                                _ => unawaited(_removeTask(task)),
-                              },
-                              itemBuilder: (_) => [
-                                if (task.quickTodo == null)
-                                  const PopupMenuItem(
-                                    value: 'source',
-                                    child: Text('Open source'),
-                                  ),
-                                if (task.canPlan && !task.done)
-                                  const PopupMenuItem(
-                                    value: 'plan',
-                                    child: Text('Plan to-do'),
-                                  ),
-                                const PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text('Delete to-do'),
-                                ),
-                              ],
-                            )
-                          else if (task.canPlan && !task.done)
-                            IconButton(
-                              tooltip: 'Plan to-do',
-                              onPressed: _busy ? null : () => _planTodo(task),
-                              icon: const Icon(Icons.edit_calendar_outlined),
-                            ),
-                        ],
+                trailing: _fixedTag
+                    ? IconButton(
+                        tooltip: 'Organize inbox file',
+                        onPressed: _busy
+                            ? null
+                            : () => _organizeInboxNote(hit.note),
+                        icon: const Icon(Icons.drive_file_move_outline),
                       )
-                    : null,
+                    : (stackActions ? null : actions),
                 onTap: _busy && (!_searching || task?.quickTodo != null)
                     ? null
                     : task?.quickTodo != null
@@ -1322,7 +1385,24 @@ class KnowledgePageState extends State<KnowledgePage> {
                   : TaskRowActions(
                       key: ValueKey((hit.note.id, hit.anchor)),
                       onDelete: _busy ? null : () => _removeTask(task),
-                      child: row,
+                      child: stackActions && actions != null
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                row,
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(
+                                    end: 16,
+                                    bottom: 4,
+                                  ),
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerEnd,
+                                    child: actions,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : row,
                     );
             },
           ),
@@ -1739,69 +1819,101 @@ class KnowledgePageState extends State<KnowledgePage> {
         ),
     ],
   );
-  Widget _tags() {
-    final tags = <String, (String, int)>{};
-    for (final note in _notes) {
-      final unique = <String, String>{
-        for (final tag
-            in note.tags
-                .map((tag) => tag.trim())
-                .where((tag) => tag.isNotEmpty))
-          tag.toLowerCase(): tag,
-      };
-      for (final tag in unique.values) {
-        final key = tag.toLowerCase();
-        tags[key] = (tags[key]?.$1 ?? tag, (tags[key]?.$2 ?? 0) + 1);
-      }
+  void _browseTag(String tag) {
+    final view = KnowledgeView('Files tagged $tag', tag: tag);
+    if (widget.onUseSavedView case final open?) {
+      open(view);
+    } else {
+      setState(() => _applySavedView(view));
+      unawaited(_search());
     }
-    return ListView(
-      padding: const EdgeInsets.all(16),
+  }
+
+  Future<void> _renameTag(String tag) async {
+    final value = await _name(
+      'Rename or merge tag',
+      initial: tag,
+      helper: 'Empty name removes the tag.',
+    );
+    if (value == null || !mounted) return;
+    await _work(() async {
+      if (!await FileGateway.prepareClose()) {
+        throw const FormatException('Could not save open files.');
+      }
+      final changed = await _store.renameTag(tag, value);
+      await FileGateway.refreshOpenDocuments?.call();
+      _notes = await widget.repository.list();
+      if (_tag.toLowerCase() == tag.toLowerCase()) _tag = value.trim();
+      if (mounted) unawaited(_syncMetadataChanges(changed));
+    });
+  }
+
+  List<Notebook>? _countedTagNotes;
+  List<(String, int)> _tagCounts = const [];
+  Widget _tags() {
+    if (!identical(_notes, _countedTagNotes)) {
+      final counts = <String, (String, int)>{};
+      for (final note in _notes) {
+        final unique = <String, String>{};
+        for (final value in note.tags) {
+          final tag = value.trim();
+          if (tag.isNotEmpty) unique.putIfAbsent(tag.toLowerCase(), () => tag);
+        }
+        for (final MapEntry(key: key, value: tag) in unique.entries) {
+          counts[key] = (counts[key]?.$1 ?? tag, (counts[key]?.$2 ?? 0) + 1);
+        }
+      }
+      _tagCounts = counts.values.toList()
+        ..sort(
+          (first, second) =>
+              first.$1.toLowerCase().compareTo(second.$1.toLowerCase()),
+        );
+      _countedTagNotes = _notes;
+    }
+    final query = _tagSearch.trim().toLowerCase();
+    final visible = _tagCounts
+        .where((tag) => tag.$1.toLowerCase().contains(query))
+        .toList();
+    return Column(
       children: [
-        const Text(
-          'Rename a tag or merge it into an existing tag. Leave the new name empty to remove that tag from all files.',
-        ),
-        for (final entry in tags.entries)
-          ListTile(
-            title: Text('#${entry.value.$1}'),
-            subtitle: Text('${entry.value.$2} files'),
-            trailing: isSystemTag(entry.value.$1)
-                ? null
-                : const Icon(Icons.edit_outlined),
-            onTap: _busy || isSystemTag(entry.value.$1)
-                ? null
-                : () async {
-                    final value = await _name(
-                      'Rename or merge tag',
-                      initial: entry.value.$1,
-                      helper: 'Empty name removes the tag.',
-                    );
-                    if (value == null || !mounted) return;
-                    await _work(() async {
-                      if (!await FileGateway.prepareClose()) {
-                        throw const FormatException(
-                          'Could not save open files.',
-                        );
-                      }
-                      final changed = await _store.renameTag(
-                        entry.value.$1,
-                        value,
-                      );
-                      await FileGateway.refreshOpenDocuments?.call();
-                      _notes = await widget.repository.list();
-                      if (_tag.toLowerCase() == entry.value.$1.toLowerCase()) {
-                        _tag = value.trim();
-                      }
-                      if (mounted) {
-                        unawaited(_syncRenamedTags(changed));
-                      }
-                    });
-                  },
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: TextFormField(
+            initialValue: _tagSearch,
+            decoration: const InputDecoration(
+              labelText: 'Search tags',
+              prefixIcon: Icon(Icons.search),
+            ),
+            onChanged: (value) => setState(() => _tagSearch = value),
           ),
+        ),
+        Expanded(
+          child: visible.isEmpty
+              ? const Center(child: Text('No matching tags.'))
+              : ListView.builder(
+                  itemCount: visible.length,
+                  itemBuilder: (context, index) {
+                    final (tag, total) = visible[index];
+                    return ListTile(
+                      title: Text('#$tag'),
+                      subtitle: Text('$total ${total == 1 ? 'file' : 'files'}'),
+                      trailing: isSystemTag(tag)
+                          ? null
+                          : IconButton(
+                              tooltip: 'Rename or merge tag: $tag',
+                              onPressed: _busy ? null : () => _renameTag(tag),
+                              icon: const Icon(Icons.edit_outlined),
+                            ),
+                      onTap: _busy ? null : () => _browseTag(tag),
+                    );
+                  },
+                ),
+        ),
       ],
     );
   }
 
-  Future<void> _syncRenamedTags(List<Notebook> changed) async {
+  Future<void> _syncMetadataChanges(List<Notebook> changed) async {
     try {
       if (widget.onTagsChanged case final sync?) {
         await sync(changed.map((note) => note.id));
@@ -1814,7 +1926,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _error = 'Could not sync renamed tags: $error');
+        setState(() => _error = 'Could not sync metadata changes: $error');
       }
     }
   }

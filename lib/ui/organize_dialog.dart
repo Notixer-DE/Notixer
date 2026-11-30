@@ -22,6 +22,68 @@ class _OrganizeDialogState extends State<OrganizeDialog> {
       ? ''
       : widget.note.folderId!;
   late final tags = TextEditingController(text: widget.note.tags.join(', '));
+  late final _availableTags = widget.repository.list().then((notes) {
+    final unique = <String, String>{};
+    for (final note in notes) {
+      for (final tag in note.tags) {
+        final value = tag.trim();
+        if (value.isNotEmpty) {
+          unique.putIfAbsent(value.toLowerCase(), () => value);
+        }
+      }
+    }
+    return unique.values.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  });
+
+  Widget _tagSuggestions() => FutureBuilder<List<String>>(
+    future: _availableTags,
+    builder: (context, snapshot) => ValueListenableBuilder(
+      valueListenable: tags,
+      builder: (context, value, _) {
+        final tagParts = value.text.split(',');
+        final entered = tagParts
+            .map((part) => part.trim().toLowerCase())
+            .toSet();
+        final last = tagParts.last.trim().toLowerCase();
+        final available = snapshot.data ?? const <String>[];
+        final partial =
+            last.isNotEmpty &&
+            !available.any((tag) => tag.toLowerCase() == last) &&
+            available.any((tag) => tag.toLowerCase().startsWith(last));
+        return Wrap(
+          spacing: 6,
+          children: [
+            for (final tag
+                in available
+                    .where(
+                      (tag) =>
+                          !entered.contains(tag.toLowerCase()) &&
+                          (!partial || tag.toLowerCase().startsWith(last)),
+                    )
+                    .take(8))
+              ActionChip(
+                label: Text(tag),
+                onPressed: () {
+                  final values = [...tagParts];
+                  if (partial) values.removeLast();
+                  final combined = [
+                    ...values
+                        .map((tag) => tag.trim())
+                        .where((tag) => tag.isNotEmpty),
+                    tag,
+                  ].join(', ');
+                  tags.value = TextEditingValue(
+                    text: combined,
+                    selection: TextSelection.collapsed(offset: combined.length),
+                  );
+                },
+              ),
+          ],
+        );
+      },
+    ),
+  );
   @override
   void dispose() {
     tags.dispose();
@@ -53,6 +115,7 @@ class _OrganizeDialogState extends State<OrganizeDialog> {
             ),
             maxLines: 2,
           ),
+          _tagSuggestions(),
         ],
       ),
     ),
