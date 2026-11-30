@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart' show PdfPageFormat;
@@ -24,6 +25,8 @@ import '../ui/busy_progress.dart';
 
 enum _CanvasTool { pen, marker, eraser, lasso }
 
+final _viewerId = RegExp(r'^[a-f0-9]{32}$');
+
 class LiveHostPage extends StatefulWidget {
   const LiveHostPage({super.key, required this.repository, required this.sync});
   final LocalNotebookRepository repository;
@@ -36,7 +39,9 @@ class LiveHostPage extends StatefulWidget {
 class _LiveHostPageState extends State<LiveHostPage> {
   final _model = LiveCanvasModel();
   final _queue = Queue<Map<String, Object>>();
-  Timer? _flush, _retry;
+  final _recoveryTargets = <String>{};
+  Timer? _flush, _retry, _recoveryTimer;
+  bool _relayRouting = false, _recoverAll = false, _recoveryReady = false;
   WebSocketChannel? _socket;
   LiveChannel? _session;
   LiveSessions? _sharing;
@@ -78,6 +83,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
     _model.dispose();
     _flush?.cancel();
     _retry?.cancel();
+    _resetRecovery();
     final socket = _socket;
     if (socket != null) unawaited(socket.sink.close());
     final session = _session;
@@ -162,7 +168,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
         point.dy,
         drawingPressure(event, sensitive: _pressureSensitive),
       );
-      _flush ??= Timer(const Duration(milliseconds: 16), () {
+      _flush ??= Timer(const Duration(milliseconds: 32), () {
         _flush = null;
         _model.flush();
       });
@@ -314,7 +320,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
     if (!mounted || _session != session) return;
     setState(() => _status = 'Connecting…');
     try {
-      final socket = await session.join('host', token);
+      final socket = await session.join('host', token, relayRouting: true);
       if (!mounted || _session != session) {
         await socket.sink.close();
         return;
@@ -335,12 +341,23 @@ class _LiveHostPageState extends State<LiveHostPage> {
             return;
           }
           if (control case {'viewers': final int viewers}) {
+            _relayRouting = control['targeted'] == true;
             setState(() {
               _viewers = viewers;
               _attempts = 0;
               _status = 'Live · $_viewers watching';
             });
-            if (_viewers > 0) _enqueue(_model.snapshot());
+            if (viewers > 0 && (!_relayRouting || control['refresh'] == true)) {
+              _scheduleRecovery();
+            }
+          } else if (control case {
+            'recovery': final String target,
+          } when _relayRouting) {
+            if (target == 'all') {
+              _scheduleRecovery();
+            } else if (_viewerId.hasMatch(target)) {
+              _scheduleRecovery(target: target);
+            }
           }
         },
         onError: (Object _) => _lost(session, socket),
@@ -356,6 +373,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
     _socket = null;
     _viewers = 0;
     _queue.clear();
+    _resetRecovery();
     if (socket != null) unawaited(socket.sink.close());
     if (++_attempts > 12) {
       unawaited(_stopSharing('Sharing disconnected · Drawing locally'));
@@ -375,31 +393,107 @@ class _LiveHostPageState extends State<LiveHostPage> {
     if (socket == null || session == null || _viewers == 0) return;
     if (_queue.length >= 128) {
       _queue.clear();
-      _queue.add(_model.snapshot());
-    } else {
-      _queue.add(event);
+      _scheduleRecovery(immediately: true);
+      return;
     }
+    _queue.add(event);
     if (!_sending) unawaited(_send());
+  }
+
+  void _resetRecovery() {
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
+    _recoveryReady = false;
+    _recoverAll = false;
+    _recoveryTargets.clear();
+  }
+
+  void _scheduleRecovery({String? target, bool immediately = false}) {
+    if (target == null || _recoveryTargets.length >= liveRecoveryRecipients) {
+      _recoverAll = true;
+      _recoveryTargets.clear();
+    } else if (!_recoverAll) {
+      _recoveryTargets.add(target);
+    }
+    void ready() {
+      _recoveryTimer = null;
+      _recoveryReady = true;
+      if (!_sending) unawaited(_send());
+    }
+
+    if (immediately) {
+      _recoveryTimer?.cancel();
+      ready();
+    } else if (!_recoveryReady) {
+      _recoveryTimer ??= Timer(const Duration(milliseconds: 300), ready);
+    }
   }
 
   Future<void> _send() async {
     _sending = true;
     try {
-      while (_queue.isNotEmpty) {
+      while (_queue.isNotEmpty || _recoveryReady) {
         final session = _session;
         final socket = _socket;
         if (session == null || socket == null) break;
-        final sequence = _sequence + 1;
-        final bytes = await session.encode(_queue.removeFirst(), sequence);
-        if (_socket == socket && _session == session) {
-          socket.sink.add(bytes);
-          _sequence = sequence;
+        final routing = _relayRouting;
+        if (_recoveryReady && (_recoverAll || _queue.isEmpty)) {
+          final broadcast = _recoverAll || _sequence == 0 || !routing;
+          if (broadcast) {
+            _queue.clear();
+          } else {
+            // A private snapshot must include only the public prefix already
+            // sent, otherwise the receiving viewer would replay these points.
+            _model.flush();
+            if (_queue.isNotEmpty) continue;
+          }
+          final targets = _recoveryTargets.toList();
+          _resetRecovery();
+          final snapshot = _model.snapshot();
+          final sequence = broadcast ? _sequence + 1 : _sequence;
+          await for (final bytes in session.encodeSnapshot(
+            snapshot,
+            sequence,
+            relayRouting: routing,
+            direct: !broadcast,
+          )) {
+            if (_socket != socket || _session != session) break;
+            if (broadcast) {
+              socket.sink.add(routing ? LiveChannel.routedFrame(bytes) : bytes);
+              _sequence++;
+            } else {
+              socket.sink.add(
+                LiveChannel.routedFrame(bytes, recipients: targets),
+              );
+            }
+          }
+        } else {
+          final sequence = _sequence + 1;
+          final event = _queue.removeFirst();
+          final Uint8List bytes;
+          try {
+            bytes = await session.encode(
+              event,
+              sequence,
+              relayRouting: routing,
+            );
+          } on FormatException {
+            if (_socket == socket && _session == session) {
+              _scheduleRecovery(immediately: true);
+            }
+            continue;
+          }
+          if (_socket == socket && _session == session) {
+            socket.sink.add(routing ? LiveChannel.routedFrame(bytes) : bytes);
+            _sequence = sequence;
+          }
         }
       }
-    } catch (_) {
+    } catch (error) {
       _queue.clear();
+      _resetRecovery();
       if (mounted) {
-        setState(() => _error = 'The current canvas could not be sent.');
+        setState(() => _error = 'The current canvas could not be sent: $error');
       }
     } finally {
       _sending = false;
@@ -409,6 +503,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
   void _clear(String status) {
     _retry?.cancel();
     _queue.clear();
+    _resetRecovery();
     final socket = _socket;
     _socket = null;
     _session = null;

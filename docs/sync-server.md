@@ -112,6 +112,8 @@ Live Canvas uses stylus pressure from the drawing preferences. The stylus side b
 
 The proxy must forward `/api/v1/live` and WebSocket upgrades on `/api/v1/live/*`. Caddy's `reverse_proxy` handles upgrades automatically. Send all Live Canvas traffic to the same sync server instance. Sessions are kept in memory, expire after two hours and allow up to 12 viewers. The sync server relays encrypted drawing messages. Live Canvas connections require a native app and a device token for the host's sync account.
 
+Update the server and host app for recovery snapshots targeted to the viewers who need them. Large recovery snapshots also require current host and viewer apps. Each encrypted part fits the existing WebSocket message limit, so reverse proxies keep the same configuration.
+
 #### Verify Live Canvas latency
 
 The Docker integration check measures WebSocket relay latency from frame send to receive in one process. This measures the relay and does not include Android input, encryption before send, or desktop rendering.

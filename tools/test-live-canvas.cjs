@@ -17,7 +17,7 @@ async function request(method, path, token) {
   });
 }
 
-function socketFor(path, role, token) {
+function socketFor(path, role, token, options = {}) {
   const url = new URL(path, origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const socket = new WebSocket(url);
@@ -29,7 +29,7 @@ function socketFor(path, role, token) {
     queue.push(value);
     notify?.();
   };
-  socket.addEventListener('open', () => socket.send(JSON.stringify({role, token})));
+  socket.addEventListener('open', () => socket.send(JSON.stringify({role, token, ...options})));
   socket.addEventListener('message', event => put(event.data));
   socket.addEventListener('close', () => put(null));
   socket.addEventListener('error', () => put(null));
@@ -89,6 +89,44 @@ async function measureRelay(host, viewer) {
   const median = samples[samples.length / 2].toFixed(2);
   assert(p95 < 1000, 'Local relay p95 exceeded the CI regression ceiling');
   console.log(`Live Canvas relay only (30 frames): p50 ${median} ms, p95 ${p95.toFixed(2)} ms`);
+}
+
+async function verifyTargetedRecovery() {
+  const response = await request('POST', '/api/v1/live', hostToken);
+  assert.equal(response.status, 200);
+  const path = '/api/v1/live/' + (await response.json()).id;
+  const host = socketFor(path, 'host', hostToken, {targeted_recovery: true});
+  assert.deepEqual(JSON.parse(await host.next()), {viewers: 0, targeted: true, refresh: false});
+  async function joinViewer() {
+    const viewer = socketFor(path, 'account-viewer', desktopToken);
+    assert.equal(await viewer.next(), 'joined');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const control = JSON.parse(await host.next());
+      if (control.recovery) {
+        assert.match(control.recovery, /^[0-9a-f]{32}$/);
+        return [viewer, control.recovery];
+      }
+    }
+    assert.fail('Viewer did not request a snapshot');
+  }
+  const [first, firstId] = await joinViewer();
+  const [second, secondId] = await joinViewer();
+  assert.notEqual(firstId, secondId);
+  const snapshot = Buffer.from([9, 8, 7]);
+  const delta = Buffer.from([6, 5, 4]);
+  host.socket.send(Buffer.concat([Buffer.from([1]), Buffer.from(secondId, 'hex'), snapshot]));
+  host.socket.send(Buffer.concat([Buffer.from([0]), delta]));
+  assert.deepEqual(Buffer.from(await first.next()), delta);
+  assert.deepEqual(Buffer.from(await second.next()), snapshot);
+  assert.deepEqual(Buffer.from(await second.next()), delta);
+  host.socket.send(Buffer.concat([
+    Buffer.from([2]), Buffer.from(firstId, 'hex'), Buffer.from(secondId, 'hex'), snapshot,
+  ]));
+  assert.deepEqual(Buffer.from(await first.next()), snapshot);
+  assert.deepEqual(Buffer.from(await second.next()), snapshot);
+  assert.equal((await request('DELETE', path, hostToken)).status, 204);
+  assert.equal(await first.next(), 'ended');
+  assert.equal(await second.next(), 'ended');
 }
 
 async function main() {
@@ -152,6 +190,7 @@ async function main() {
   assert.equal(await host.next(), 'ended');
   assert.equal(await socketFor(path, 'account-viewer', desktopToken).next(), null);
   assert.deepEqual(await (await request('GET', '/api/v1/live', desktopToken)).json(), []);
+  await verifyTargetedRecovery();
   console.log('PASS: private app broadcasts, isolation, relay, reconnect and termination');
 
   const desktopId = process.env.NOTIXER_LIVE_DESKTOP_ID;
