@@ -12,8 +12,8 @@ Notixer is an offline-first notes and knowledge management app for Android, Linu
 - Create multipage notebooks with blank, ruled or grid paper; import PDFs; create Markdown text notes and checklists.
 - **Today** is the start page. See due tasks, study reviews, recently opened documents and today's journal in one place.
 - Use **Create → New file** or **Create → Import file** in the workspace header. **Files** holds folders, tags, the Inbox and Trash. Use the title filter to narrow the visible list or use **Search** (**Ctrl+K**) to search content across the library.
-- Select **To-do list** as the file type to open a dedicated task editor. Type a task and press Enter or tap **Add task**. These checkboxes also appear in **Tasks → All tasks**. Use **File menu → Save file to device** to export the list as a `.noter` file.
-- Use **Select notes** next to the title search, or long-press a list row or grid card. Select different file types together and move them to a folder or to Trash. **Select all visible notes** respects the current filters.
+- Select **To-do list** as the file type to open a dedicated task editor. Type a task and press Enter or tap **Add task**. These checkboxes also appear in **Tasks → All tasks**. Use **File menu → Export as Notixer file (.noter)** to export the list as a `.noter` file.
+- Use **Select files** next to the title search, or long-press a list row or grid card. Select different file types together and move them to a folder or to Trash. **Select all visible files** respects the current filters.
 - Keep several documents open in tabs. Hide or show the tab strip without closing documents or losing their state. Use the restore button or **Ctrl+Alt+T** (**Cmd+Alt+T** on macOS).
 - Open two views side by side or stacked, including two views of the same note. Each view keeps its own navigation position.
 - The workspace uses bottom navigation on small displays and a navigation rail when there is room. The rail can collapse on wide displays. Inside a document, **Hide toolbars** gives the page more space.
@@ -133,7 +133,7 @@ The packaging script writes `dist/notixer_<version>_preview.apk`. The release AP
 ### Debian 13 (amd64)
 
 ```sh
-sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev
+sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libstdc++-14-dev
 bash tools/build-deb.sh
 sudo apt install ./dist/notixer_1.4.0_amd64.deb
 ```
@@ -167,7 +167,7 @@ Desktop library and Markdown navigation sidebars can be hidden and restored usin
 
 ### Media library
 
-Choose **New note → Add media** to add images, videos or audio to the current folder and tag filter. Existing files can be imported on Android, Windows and Linux. Android additionally provides **Take photo**, **Record video** and **Record voice message**. Microphone access is requested only when recording starts. Cancel discards the recording; **Stop and add** stores it. Recording stops when the app enters the background, and is limited to ten minutes. Failed saves retain the pending import with a retry action. **Recover captured media** exposes captures left unfinished by a camera/app restart; imports can be retried or discarded.
+Choose **Create → New file → Add media** to add images, videos or audio to the current folder and tag filter. Existing files can be imported on Android, Windows and Linux. Android additionally provides **Take photo**, **Record video** and **Record voice message**. Microphone access is requested only when recording starts. Cancel discards the recording; **Stop and add** stores it. Recording stops when the app enters the background, and is limited to ten minutes. Failed saves retain the pending import with a retry action. **Recover captured media** exposes captures left unfinished by a camera/app restart; imports can be retried or discarded.
 
 Images open in a zoomable viewer. Android plays voice/audio in the app with pause and seek controls and opens video in an in-app system player. Windows/Linux use the installed default media player. Format and codec support are device-dependent. Supported containers are PNG/JPEG/WebP/GIF, MP4/MOV/WebM, and M4A/MP3/WAV/Ogg/AAC/FLAC. Library media is limited to 128 MB per file; Markdown attachments are limited to 32 MB each and 64 MB per note. Markdown uses portable image syntax and ordinary audio/video attachment links; clicking an attachment opens its viewer/player. ZIP collection export includes referenced attachments and linked standalone media.
 

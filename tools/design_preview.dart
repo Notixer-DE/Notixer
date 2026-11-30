@@ -1,5 +1,7 @@
 // Real-font screenshots of the existing application. Not an alternative UI.
 // Run with tools/design_preview.py; all documents are disposable sample data.
+// Website captures use NOTER_DESIGN_WEBSITE=1 and
+// NOTER_DESIGN_DEVICES=desktop,phone,tablet-landscape.
 import 'dart:io';
 import 'package:noter/data/media.dart';
 import 'package:noter/ui/media_page.dart';
@@ -85,15 +87,21 @@ Future<Element> _waitFor(bool Function(Widget) matches) async {
 }
 
 Future<void> main() async {
+  await _run();
+  exit(0);
+}
+
+Future<void> _run() async {
   const interactive = bool.fromEnvironment('NOTIXER_DESIGN_INTERACTIVE');
   final device = Platform.environment['NOTER_DESIGN_DEVICE'] ?? 'desktop';
+  final website = Platform.environment['NOTER_DESIGN_WEBSITE'] == '1';
   PreviewBinding.size = switch (device) {
-    'phone' || 'phone-large-text' => const Size(390, 844),
+    'phone' || 'phone-large-text' => Size(390, website ? 932 : 844),
     'phone-landscape' => const Size(844, 390),
     'phone-small' => const Size(320, 568),
     'tablet-600' => const Size(600, 960),
     'tablet-768' => const Size(768, 1024),
-    'tablet-landscape' => const Size(1024, 768),
+    'tablet-landscape' => Size(1024, website ? 900 : 768),
     'desktop-small' => const Size(1280, 720),
     'small-desktop' => const Size(1024, 768),
     'tablet' => const Size(1024, 1000),
@@ -282,11 +290,42 @@ Future<void> main() async {
       _find((widget) => widget.key == ValueKey('workspace-${area.name}')),
     );
     await _show(_app(DocumentWorkspace(repository: repository)));
-    final startTimer = await _waitFor(
-      (widget) => widget is IconButton && widget.tooltip == 'Open focus timer',
+    if (website && device == 'desktop') {
+      final workspace =
+          (_find((widget) => widget is DocumentWorkspace) as StatefulElement)
+                  .state
+              as DocumentWorkspaceState;
+      await workspace.openNotebook(pdfNote);
+      await tapElement(
+        await _waitFor(
+          (widget) => widget.key == const ValueKey('pdf-mode-draw'),
+        ),
+      );
+      final hideTabs = await _waitFor(
+        (widget) =>
+            widget is IconButton && widget.tooltip == 'Hide document tabs',
+      );
+      (hideTabs.widget as IconButton).onPressed!();
+      await _pause();
+      await _capture('pdf-desktop');
+      return;
+    }
+    if (website && device == 'tablet-landscape') {
+      await destination(WorkspaceArea.journal);
+      await _pause();
+      await _capture('journal-tablet');
+      return;
+    }
+    final timeOptions = await _waitFor(
+      (widget) => widget is PopupMenuButton && widget.tooltip == 'Time options',
     );
     await _capture('today-$device');
-    await tapElement(startTimer);
+    await tapElement(timeOptions);
+    await tapElement(
+      await _waitFor(
+        (widget) => widget is Text && widget.data == 'Open focus timer',
+      ),
+    );
     await tapElement(
       await _waitFor((widget) => widget is Text && widget.data == 'Countdown'),
     );
@@ -296,7 +335,9 @@ Future<void> main() async {
     final running = await _waitFor(
       (widget) => widget is Text && widget.data == 'Time tracked · Running',
     );
+    await _pause();
     await _capture('focus-timer-$device');
+    if (website) return;
     Navigator.of(running).pop();
     await _pause();
     await destination(WorkspaceArea.journal);
@@ -405,5 +446,4 @@ Future<void> main() async {
     await repository.flush();
     await directory.delete(recursive: true);
   }
-  exit(0);
 }
