@@ -39,8 +39,10 @@ class EditorPage extends StatefulWidget {
     this.onLibrary,
     this.onReviewRated,
     this.reviewProgress,
+    this.reviewClock,
   });
   final String? reviewProgress;
+  final DateTime Function()? reviewClock;
   final Notebook note;
   final Uint8List bytes;
   final NotebookRepository repository;
@@ -52,7 +54,8 @@ class EditorPage extends StatefulWidget {
   final KeyboardShortcuts? shortcuts;
   final WorkspacePdfSessions? workspaceSessions;
   final Future<void> Function()? onLibrary;
-  final VoidCallback? onReviewRated;
+  final ({String tapeId, String progress})? Function(DocumentSession)?
+  onReviewRated;
   @override
   State<EditorPage> createState() => _EditorPageState();
 }
@@ -82,6 +85,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       _drawingTool ?? session.baseTool ?? PdfEditTool.ink;
   bool _showToolProperties = false;
   final _showBarsKey = GlobalKey();
+  late String? _reviewProgress = widget.reviewProgress;
   bool? _stacked;
   double _fraction = 0.5;
   _Pane get active => _panes[_active];
@@ -780,15 +784,21 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               },
         onReviewRated: widget.onReviewRated == null
             ? null
-            : () {
-                widget.onReviewRated!();
-                _leave();
+            : () async {
+                final next = widget.onReviewRated!(pane.session);
+                if (next == null) {
+                  await _leave();
+                  return;
+                }
+                setState(() => _reviewProgress = next.progress);
+                await pane.key.currentState?.beginReview(next.tapeId);
               },
         onModeChanged: _changed,
         active: _active == index,
         split: _panes.length > 1,
         showChrome: _showChrome,
-        reviewProgress: widget.reviewProgress,
+        reviewProgress: _reviewProgress,
+        reviewClock: widget.reviewClock,
         readOnlyMode: _workspaceModes && _pdfMode != _PdfWorkspaceMode.draw,
         startDrawing: index == 0 && widget.startDrawing,
         initialPage: index == 0 ? widget.initialPage : null,

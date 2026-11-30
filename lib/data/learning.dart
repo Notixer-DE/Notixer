@@ -73,11 +73,26 @@ class ReviewSchedule {
   final List<String> heads;
   final int count;
   bool get concurrent => heads.length > 1;
-  bool isDue(DateTime now) => !due.isAfter(now.toUtc());
+  bool isDue(DateTime now) =>
+      !due.isAfter(now) || reviewedAt.difference(now) > _clockTolerance;
+
+  /// Follows up on forgotten covers first, then overdue reviews, then new ones.
+  static int compareDue(ReviewSchedule? first, ReviewSchedule? second) {
+    if (first == null) return second == null ? 0 : 1;
+    if (second == null) return -1;
+    final firstRetry = first.interval == _retry;
+    final secondRetry = second.interval == _retry;
+    if (firstRetry != secondRetry) return firstRetry ? -1 : 1;
+    return first.due.compareTo(second.due);
+  }
 }
 
-/// Version 1: again = 10 minutes; unsure = 1 day; known = double the previous
-/// interval in whole days (at least 1, at most 180). A new card is due now.
+const _clockTolerance = Duration(minutes: 5);
+const _retry = Duration(minutes: 10);
+
+/// A forgotten cover is due in 10 minutes. Unsure uses half the former
+/// interval, with a 4-hour minimum. Remembered doubles whole days, from 1 to
+/// 180 days. A new cover is due now.
 /// Concurrent tips use the earliest due date and shortest interval. A subsequent
 /// assessment acknowledges all tips and resumes the ordinary schedule.
 class LearningProgress {
@@ -120,15 +135,22 @@ class LearningProgress {
       final heads = tips.putIfAbsent(event.tapeId, () => {});
       for (final parent in event.parents) {
         final state = states[parent]!;
-        if (state.reviewedAt.isAfter(at)) at = state.reviewedAt;
+        final difference = state.reviewedAt.difference(event.at);
+        if (difference > Duration.zero &&
+            difference <= _clockTolerance &&
+            state.reviewedAt.isAfter(at)) {
+          at = state.reviewedAt;
+        }
         if (previousInterval == null || state.interval < previousInterval) {
           previousInterval = state.interval;
         }
         heads.remove(parent);
       }
       final interval = switch (event.rating) {
-        ReviewRating.again => const Duration(minutes: 10),
-        ReviewRating.unsure => const Duration(days: 1),
+        ReviewRating.again => _retry,
+        ReviewRating.unsure => Duration(
+          hours: ((previousInterval?.inHours ?? 0) ~/ 2).clamp(4, 90 * 24),
+        ),
         ReviewRating.known => Duration(
           days: ((previousInterval?.inDays ?? 0) * 2).clamp(1, 180),
         ),
