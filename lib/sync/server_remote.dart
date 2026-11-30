@@ -63,7 +63,40 @@ class ServerRemote implements RevisionRemote {
   late final _transport = _ServerHttp(server, token, _client);
   final _envelopes = <String, Map<String, dynamic>>{};
 
+  final _history = <String, SyncRevision>{};
+  int? _historyCursor;
+  Future<void> _transfers = Future<void>.value();
+  bool _cacheNeedsPruning = true;
+
   void close() => _client.close();
+
+  Future<T> _serialize<T>(Future<T> Function() operation) {
+    final result = _transfers.then((_) => operation());
+    _transfers = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  Future<T> _transfer<T>(Future<T> Function() operation) =>
+      _serialize(() async {
+        try {
+          return await operation();
+        } finally {
+          final cache = _cache;
+          if (_cacheNeedsPruning && cache is DiskSyncFiles) {
+            try {
+              await cache.prune('blocks/', maxSyncBytes + 64 * 28, 256);
+              await cache.prune('chunks/', 256 * 1024, 2048);
+              await cache.prune('downloaded/', 0, 0);
+              _cacheNeedsPruning = false;
+            } on FileSystemException {
+              // Cache eviction can be retried after the next transfer.
+            }
+          }
+        }
+      });
 
   static Future<Map<String, dynamic>> connect(
     Uri server,
@@ -147,27 +180,63 @@ class ServerRemote implements RevisionRemote {
     return revision;
   }
 
-  @override
-  Future<List<SyncRevision>> list() async {
-    final all = <String, SyncRevision>{};
-    for (final key in await _cache.list('history/')) {
-      if (!key.endsWith('.json')) continue;
-      final data = await _cache.read(key);
-      if (data == null) {
-        throw const SyncFailure('The local sync journal is incomplete.');
+  Future<({int after, int? previousCursor})> _loadHistory() async {
+    final keys = (await _cache.list(
+      'history/',
+    )).where((key) => key.endsWith('.json')).toSet();
+    final cursorBytes = await _cache.read('cursor', maxBytes: 32);
+    final cursor = cursorBytes == null
+        ? (keys.isEmpty ? 0 : null)
+        : int.tryParse(utf8.decode(cursorBytes, allowMalformed: true));
+    if (cursor != null &&
+        cursor == _historyCursor &&
+        keys.length == _history.length &&
+        keys.containsAll(_history.keys)) {
+      return (after: cursor, previousCursor: null);
+    }
+    _historyCursor = null;
+    _history.clear();
+    _envelopes.clear();
+    try {
+      if (cursor == null || cursor < 0 || cursor > keys.length) {
+        throw const FormatException('Incomplete local sync journal.');
       }
-      final revision = await _inspect(
-        jsonDecode(utf8.decode(data)) as Map<String, dynamic>,
-      );
-      all[revision.revision] = revision;
+      for (final key in keys) {
+        final data = await _cache.read(key);
+        if (data == null) {
+          throw const FormatException('Missing local revision.');
+        }
+        final envelope = jsonDecode(utf8.decode(data)) as Map<String, dynamic>;
+        if (key != 'history/${envelope['id']}.json') {
+          throw const FormatException('Unexpected local revision.');
+        }
+        _history[key] = await _inspect(envelope);
+      }
+      return (after: cursor, previousCursor: null);
+    } catch (error) {
+      if (error is FileSystemException ||
+          (error is! Exception && error is! TypeError)) {
+        rethrow;
+      }
+      // Only the server's copy of the journal is authoritative. Clear the
+      // cached envelopes, preserving the old cursor as a lower bound until
+      // the server has provided a complete replacement.
+      for (final key in keys) {
+        await _cache.delete(key);
+      }
+      _history.clear();
+      _envelopes.clear();
+      return (after: 0, previousCursor: cursor);
     }
-    final cursorBytes = await _cache.read('cursor');
-    var cursor = cursorBytes == null ? 0 : int.parse(utf8.decode(cursorBytes));
-    if (cursor < 0 || all.length < cursor) {
-      throw const SyncFailure(
-        'The local sync journal is incomplete. Check the cache before running a full sync again.',
-      );
-    }
+  }
+
+  @override
+  Future<List<SyncRevision>> list() => _serialize(_list);
+
+  Future<List<SyncRevision>> _list() async {
+    final history = await _loadHistory();
+    var cursor = history.after;
+    _historyCursor = null;
     while (true) {
       final page =
           jsonDecode(
@@ -183,21 +252,40 @@ class ServerRemote implements RevisionRemote {
         final envelope = raw as Map<String, dynamic>;
         final revision = await _inspect(envelope);
         // Persist before advancing the cursor; crashes may replay, never skip.
+        final key = 'history/${envelope['id']}.json';
         await _cache.write(
-          'history/${envelope['id']}.json',
+          key,
           Uint8List.fromList(utf8.encode(jsonEncode(envelope))),
         );
-        all[revision.revision] = revision;
+        _history[key] = revision;
       }
-      await _cache.write('cursor', Uint8List.fromList(utf8.encode('$next')));
-      cursor = next;
       if (items.isEmpty) break;
+      cursor = next;
+      if (history.previousCursor == null) {
+        await _cache.write(
+          'cursor',
+          Uint8List.fromList(ascii.encode('$cursor')),
+        );
+      }
     }
-    return all.values.toList();
+    final previousCursor = history.previousCursor;
+    if (previousCursor != null) {
+      if (cursor < previousCursor) {
+        throw const SyncFailure(
+          'The server journal is shorter than the last successful sync.',
+        );
+      }
+      await _cache.write('cursor', Uint8List.fromList(ascii.encode('$cursor')));
+    }
+    _historyCursor = cursor;
+    return _history.values.toList();
   }
 
   @override
-  Future<void> upload(SyncRevision revision, Uint8List bytes) async {
+  Future<void> upload(SyncRevision revision, Uint8List bytes) =>
+      _transfer(() => _upload(revision, bytes));
+
+  Future<void> _upload(SyncRevision revision, Uint8List bytes) async {
     if (bytes.length > maxSyncBytes || (revision.deleted && bytes.isNotEmpty)) {
       throw const SyncFailure('The note exceeds the sync limit.');
     }
@@ -210,26 +298,45 @@ class ServerRemote implements RevisionRemote {
       // Neither this lookup nor the plaintext hash is sent to the server.
       final lookup = crypto.identify('chunk:${await _hashBlock(plain)}');
       final location = 'chunks/$lookup';
-      Uint8List? encrypted;
       final cached = await _cache.read(location, maxBytes: syncBlockBytes + 28);
+      Uint8List? encrypted;
+      String? reference;
       if (cached != null) {
         try {
-          final restored = await crypto.decrypt(cached, 'chunk');
-          if (crypto.identify('chunk:${await _hashBlock(restored)}') ==
-              lookup) {
-            encrypted = cached;
+          if (cached.length == 64) {
+            final id = utf8.decode(cached, allowMalformed: true);
+            if (syncHashPattern.hasMatch(id)) reference = id;
           }
-        } catch (_) {
-          // A damaged local cache is disposable; never publish its bad bytes.
+          final candidate = reference == null
+              ? cached // Older clients stored ciphertext directly.
+              : await _cache.read(
+                  'blocks/$reference',
+                  maxBytes: syncBlockBytes + 28,
+                );
+          if (candidate != null &&
+              (reference == null || await _hashBlock(candidate) == reference)) {
+            final restored = await crypto.decrypt(candidate, 'chunk');
+            if (crypto.identify('chunk:${await _hashBlock(restored)}') ==
+                lookup) {
+              encrypted = candidate;
+            }
+          }
+        } on Exception {
+          // A damaged local cache is disposable.
         }
       }
-      if (encrypted == null) {
-        encrypted = await crypto.encrypt(plain, 'chunk');
-        await _cache.write(location, encrypted);
+      final block = encrypted ?? await crypto.encrypt(plain, 'chunk');
+      final id = encrypted == null || reference == null
+          ? await _hashBlock(block)
+          : reference;
+      final blockKey = 'blocks/$id';
+      if (encrypted == null || reference == null) {
+        _cacheNeedsPruning = true;
+        await _cache.write(blockKey, block);
+        await _cache.write(location, Uint8List.fromList(ascii.encode(id)));
       }
-      final id = await _hashBlock(encrypted);
       blobs.add(id);
-      locations[id] = location;
+      locations[id] = blockKey;
     }
     final missing =
         (jsonDecode(
@@ -286,7 +393,10 @@ class ServerRemote implements RevisionRemote {
   }
 
   @override
-  Future<Uint8List> download(SyncRevision revision) async {
+  Future<Uint8List> download(SyncRevision revision) =>
+      _transfer(() => _download(revision));
+
+  Future<Uint8List> _download(SyncRevision revision) async {
     final envelope = _envelopes[revision.revision];
     if (envelope == null) {
       throw const SyncFailure('Revision missing from the local journal.');
@@ -295,13 +405,22 @@ class ServerRemote implements RevisionRemote {
     final ids = (envelope['blobs'] as List).cast<String>();
     final chunkWrites = <String, Future<void>>{};
     Future<Uint8List> block(String id) async {
-      final location = 'downloaded/$id';
+      final location = 'blocks/$id';
       Uint8List? encrypted;
       var reused = false;
       final cached = await _cache.read(location, maxBytes: syncBlockBytes + 28);
       if (cached != null && await _hashBlock(cached) == id) {
         encrypted = cached;
         reused = true;
+      }
+      if (encrypted == null) {
+        final legacy = await _cache.read(
+          'downloaded/$id',
+          maxBytes: syncBlockBytes + 28,
+        );
+        if (legacy != null && await _hashBlock(legacy) == id) {
+          encrypted = legacy;
+        }
       }
       if (encrypted == null) {
         encrypted = await _request(
@@ -314,12 +433,19 @@ class ServerRemote implements RevisionRemote {
         }
       }
       final plain = await crypto.decrypt(encrypted, 'chunk');
-      if (!reused) await _cache.write(location, encrypted);
+      if (!reused) {
+        _cacheNeedsPruning = true;
+        await _cache.write(location, encrypted);
+      }
       final lookup = crypto.identify('chunk:${await _hashBlock(plain)}');
       await chunkWrites.putIfAbsent(lookup, () async {
         final chunkKey = 'chunks/$lookup';
-        if (await _cache.read(chunkKey) == null) {
-          await _cache.write(chunkKey, encrypted!);
+        final pointer = Uint8List.fromList(ascii.encode(id));
+        final existing = await _cache.read(chunkKey, maxBytes: 64);
+        if (existing == null ||
+            ascii.decode(existing, allowInvalid: true) != id) {
+          _cacheNeedsPruning = true;
+          await _cache.write(chunkKey, pointer);
         }
       });
       return plain;

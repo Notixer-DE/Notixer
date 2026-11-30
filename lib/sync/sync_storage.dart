@@ -4,6 +4,7 @@ abstract interface class SyncFiles {
   Future<Uint8List?> read(String key, {int? maxBytes});
   Future<void> write(String key, Uint8List bytes);
   Future<List<String>> list(String prefix);
+  Future<void> delete(String key);
 }
 
 abstract interface class SyncNotebookRepository {
