@@ -5,6 +5,8 @@ import 'dart:typed_data';
 class MediaFormat {
   const MediaFormat(this.extension, this.kind, this.mime);
   final String extension, kind, mime;
+  String get kindLabel => '${kind[0].toUpperCase()}${kind.substring(1)}';
+
   static const maxBytes = 128 * 1024 * 1024;
   static const formats = [
     MediaFormat('jpg', 'image', 'image/jpeg'),

@@ -68,7 +68,9 @@ fn document() -> &'static utoipa::openapi::OpenApi {
         );
         components.add_security_scheme(
             "admin_session",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new("noter_admin_session"))),
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(
+                crate::admin::ADMIN_SESSION_COOKIE,
+            ))),
         );
         doc
     })

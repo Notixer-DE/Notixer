@@ -646,8 +646,8 @@ class EditorPaneState extends State<EditorPane> {
                         widget.onManagePages == null &&
                         !compact &&
                         pagesVisible,
-                    icon: const Icon(Icons.view_module_outlined),
-                    selectedIcon: const Icon(Icons.view_module),
+                    icon: const Icon(Icons.grid_view_outlined),
+                    selectedIcon: const Icon(Icons.grid_view),
                   ),
                   IconButton(
                     tooltip: singlePage
@@ -655,7 +655,7 @@ class EditorPaneState extends State<EditorPane> {
                         : 'Single-page view',
                     onPressed: toggleSinglePage,
                     isSelected: singlePage,
-                    icon: const Icon(Icons.menu_book_outlined),
+                    icon: const Icon(Icons.view_carousel_outlined),
                   ),
                   IconButton(
                     tooltip: 'Back to previous position',

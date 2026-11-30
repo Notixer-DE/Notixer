@@ -26,7 +26,7 @@ Use Docker Compose 2.20 or newer. Compose uses `notixer` as both the PostgreSQL 
 3. Once the health check succeeds, initialize the dashboard administrator:
 
    ```sh
-   docker compose exec server noter-server admin init-admin
+   docker compose exec server notixer-server admin init-admin
    ```
 
    The command creates the `admin` account and displays a randomly generated password once. Save it and use it to sign in at `/admin`. If an administrator already exists, the command exits without overwriting the credentials.
@@ -76,8 +76,8 @@ Existing dashboard and sync accounts are retained.
 Public registration is disabled. Manage sync accounts and device access in the dashboard or with the server CLI.
 
 ```sh
-docker compose exec server noter-server admin create-account
-docker compose exec server noter-server admin add-device ACCOUNT_UUID
+docker compose exec server notixer-server admin create-account
+docker compose exec server notixer-server admin add-device ACCOUNT_UUID
 ```
 
 `add-device` displays the device ID and a random 256-bit access token **once**. The server stores only its SHA-256 hash. Generate a separate token for each device and keep it secret.
@@ -128,7 +128,7 @@ To check the 150 ms end-to-end target from [issue #31](https://github.com/Notixe
 ### Revoke a lost device
 
 ```sh
-docker compose exec server noter-server admin revoke-device DEVICE_UUID
+docker compose exec server notixer-server admin revoke-device DEVICE_UUID
 ```
 
 Revocation blocks new requests from that device. It does not delete data already downloaded or rotate the vault key. If the vault key is compromised, create a new account with a new key.

@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../data/catalog.dart';
-import '../ui/editor_toolbar.dart' show drawingPalette;
+import '../ui/drawing_palette.dart';
 import '../data/notebook.dart';
 import '../editor/ink_gestures.dart';
 import '../input/stylus_input.dart';
@@ -64,8 +64,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
   bool _transforming = false, _invalidTransform = false;
   bool get _editingCanvas => _pointer != null || _transforming;
 
-  Color _penColor = const Color(0xff17232c);
-  Color _markerColor = const Color(0xfff4ca22);
+  Color _penColor = const Color(defaultPenColor);
+  Color _markerColor = const Color(defaultHighlighterColor);
   double _penWidth = 3, _markerWidth = 15;
   double _penOpacity = 1, _markerOpacity = 0x75 / 255;
   double _eraserDiameter = 22;
@@ -871,7 +871,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
                 for (final (tool, label, icon) in [
                   (_CanvasTool.pen, 'Pen', Icons.edit_outlined),
                   (_CanvasTool.marker, 'Highlighter', Icons.highlight_outlined),
-                  (_CanvasTool.eraser, 'Eraser', Icons.auto_fix_off),
+                  (_CanvasTool.eraser, 'Eraser', Icons.auto_fix_normal),
                   (_CanvasTool.lasso, 'Lasso selection', Icons.gesture),
                   (
                     _CanvasTool.laser,

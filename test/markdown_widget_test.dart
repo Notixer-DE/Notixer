@@ -445,9 +445,9 @@ void main() {
     tester,
   ) async {
     await open(tester, const Size(1440, 1000));
-    await tester.tap(find.byTooltip('Note actions'));
+    await tester.tap(find.byTooltip('File actions'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Folders and tags'));
+    await tester.tap(find.text('Folder and tags'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Tags'),
@@ -706,7 +706,7 @@ void main() {
     );
     await open(tester, const Size(390, 844));
     Future<void> openNavigation() async {
-      await tester.tap(find.byTooltip('Note actions'));
+      await tester.tap(find.byTooltip('File actions'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Outline and backlinks'));
       await tester.pumpAndSettle();
@@ -922,7 +922,7 @@ void main() {
     );
     expect(find.byType(TodoListPage), findsOneWidget);
     expect(find.byType(MarkdownEditorPage), findsNothing);
-    final input = find.widgetWithText(TextField, 'New task');
+    final input = find.widgetWithText(TextField, 'New to-do');
     await tester.enterText(input, 'Buy [tea]');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();

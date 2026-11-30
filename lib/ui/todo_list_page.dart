@@ -624,11 +624,11 @@ class _TodoListEditorState extends State<_TodoListEditor> {
               itemBuilder: (_) => const [
                 PopupMenuItem(
                   value: 'organize',
-                  child: Text('Folders and tags'),
+                  child: Text('Folder and tags'),
                 ),
                 PopupMenuItem(
                   value: 'export',
-                  child: Text('Export as Notixer file (.noter)'),
+                  child: Text('Export Notixer archive'),
                 ),
               ],
             ),
@@ -648,7 +648,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                       textInputAction: TextInputAction.done,
                       onEditingComplete: _add,
                       decoration: InputDecoration(
-                        labelText: 'New task',
+                        labelText: 'New to-do',
                         suffixIcon: ValueListenableBuilder(
                           valueListenable: _input,
                           builder: (context, value, _) => IconButton(

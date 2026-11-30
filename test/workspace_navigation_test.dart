@@ -52,7 +52,7 @@ void main() {
     );
     await settleFileIo(
       tester,
-      () => find.text('Due tasks').evaluate().isNotEmpty,
+      () => find.text('Due to-dos').evaluate().isNotEmpty,
     );
   }
 
@@ -69,7 +69,7 @@ void main() {
       await tester.pumpWidget(NoterApp(repository: repository));
       await settleFileIo(
         tester,
-        () => find.text('Due tasks').evaluate().isNotEmpty,
+        () => find.text('Due to-dos').evaluate().isNotEmpty,
       );
       Brightness appearance() =>
           Theme.of(tester.element(find.byType(DocumentWorkspace))).brightness;

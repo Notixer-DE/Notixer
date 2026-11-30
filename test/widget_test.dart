@@ -64,7 +64,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(home: LibraryPage(repository: repository)),
     );
-    final actions = find.byTooltip('Note actions');
+    final actions = find.byTooltip('File actions');
     await settleFileIo(tester, () => actions.evaluate().isNotEmpty);
     await tester.tap(actions);
     await tester.pumpAndSettle();
@@ -99,9 +99,9 @@ void main() {
     await openWorkspaceFiles(tester);
     await settleFileIo(
       tester,
-      () => find.byTooltip('Note actions').evaluate().isNotEmpty,
+      () => find.byTooltip('File actions').evaluate().isNotEmpty,
     );
-    await tester.tap(find.byTooltip('Note actions'));
+    await tester.tap(find.byTooltip('File actions'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Export file'));
     await settleFileIo(
@@ -144,7 +144,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Note actions'));
+      await tester.tap(find.byTooltip('File actions'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
@@ -229,12 +229,12 @@ void main() {
           find.text('Studies · #Mathsmatics · #Exam preparation'),
           findsOneWidget,
         );
-        await tester.ensureVisible(find.byTooltip('Note actions'));
+        await tester.ensureVisible(find.byTooltip('File actions'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Note actions'));
+        await tester.tap(find.byTooltip('File actions'));
         await tester.pumpAndSettle();
         expect(find.text('Rename'), findsOneWidget);
-        expect(find.text('Folders and tags'), findsOneWidget);
+        expect(find.text('Folder and tags'), findsOneWidget);
         expect(find.text('Delete'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },

@@ -947,7 +947,11 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
           child: Row(
             children: [
               for (final (value, label, icon) in [
-                (_PdfWorkspaceMode.read, 'Read', Icons.menu_book_outlined),
+                (
+                  _PdfWorkspaceMode.read,
+                  'Read',
+                  Icons.chrome_reader_mode_outlined,
+                ),
                 (_PdfWorkspaceMode.draw, 'Draw', Icons.draw_outlined),
               ])
                 TextButton.icon(
@@ -966,7 +970,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               TextButton.icon(
                 key: const ValueKey('pdf-mode-pages'),
                 onPressed: _busy ? null : _pages,
-                icon: const Icon(Icons.view_module_outlined),
+                icon: const Icon(Icons.grid_view_outlined),
                 label: const Text('Pages'),
               ),
               const SizedBox(width: 8),
@@ -1098,7 +1102,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                         session.repository is LocalNotebookRepository)
                       const PopupMenuItem(
                         value: 'organize',
-                        child: Text('Folders and tags'),
+                        child: Text('Folder and tags'),
                       ),
                     if (session.editing.hasAnnotationClipboard)
                       const PopupMenuItem(
@@ -1163,7 +1167,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                     ),
                     const PopupMenuItem(
                       value: 'noter',
-                      child: Text('Export as Notixer file (.noter)'),
+                      child: Text('Export Notixer archive'),
                     ),
                   ],
                 ),

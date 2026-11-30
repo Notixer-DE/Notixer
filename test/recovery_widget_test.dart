@@ -104,11 +104,11 @@ void main() {
             .isNotEmpty,
       );
       await tester.scrollUntilVisible(
-        find.byTooltip('Note actions'),
+        find.byTooltip('File actions'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.byTooltip('Note actions'));
+      await tester.tap(find.byTooltip('File actions'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();

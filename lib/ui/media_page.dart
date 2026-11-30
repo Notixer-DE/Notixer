@@ -409,7 +409,7 @@ class _MediaPageState extends State<MediaPage> {
                 const PopupMenuItem(value: 'rename', child: Text('Rename')),
                 const PopupMenuItem(
                   value: 'organize',
-                  child: Text('Folders and tags'),
+                  child: Text('Folder and tags'),
                 ),
                 const PopupMenuItem(
                   value: 'delete',
