@@ -13,9 +13,19 @@ class KeyboardSettingsPage extends StatefulWidget {
   State<KeyboardSettingsPage> createState() => _KeyboardSettingsPageState();
 }
 
+enum _ShortcutMenu { reset, unassign }
+
 class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
   bool _saving = false;
   String? _error;
+  String _query = '';
+
+  bool _matches(AppShortcut action) {
+    final label = widget.shortcuts.displayLabel(action);
+    return '${action.label} ${action.section.label} $label'
+        .toLowerCase()
+        .contains(_query);
+  }
 
   Future<void> _save(Future<void> Function() action) async {
     setState(() {
@@ -130,6 +140,15 @@ class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
                   'Select an action, then press the keys you want to use.',
                 ),
                 const SizedBox(height: 8),
+                TextField(
+                  decoration: const InputDecoration(
+                    labelText: 'Find a shortcut',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (value) =>
+                      setState(() => _query = value.trim().toLowerCase()),
+                ),
+                const SizedBox(height: 8),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton(
@@ -147,26 +166,58 @@ class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                for (final section in ShortcutSection.values) ...[
-                  const Divider(),
-                  Text(
-                    section.label,
-                    style: Theme.of(context).textTheme.titleMedium,
+                if (!AppShortcut.values.any(_matches))
+                  const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text('No matching shortcuts'),
                   ),
-                  for (final action in AppShortcut.values.where(
-                    (action) => action.section == section,
-                  ))
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(action.label),
-                      subtitle: Text(
-                        widget.shortcuts[action]?.label ?? 'Unassigned',
-                      ),
-                      trailing: const Icon(Icons.edit_outlined),
-                      enabled: !_saving,
-                      onTap: () => _edit(action),
+                for (final section in ShortcutSection.values)
+                  if (AppShortcut.values.any(
+                    (action) => action.section == section && _matches(action),
+                  )) ...[
+                    const Divider(),
+                    Text(
+                      section.label,
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
-                ],
+                    for (final action in AppShortcut.values.where(
+                      (action) => action.section == section && _matches(action),
+                    ))
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(action.label),
+                        subtitle: Text(
+                          widget.shortcuts[action] == null
+                              ? 'Unassigned'
+                              : widget.shortcuts.displayLabel(action),
+                        ),
+                        trailing: PopupMenuButton<_ShortcutMenu>(
+                          tooltip: 'Options for ${action.label}',
+                          enabled: !_saving,
+                          onSelected: (option) => _save(
+                            () => switch (option) {
+                              _ShortcutMenu.reset =>
+                                widget.shortcuts.resetAction(action),
+                              _ShortcutMenu.unassign =>
+                                widget.shortcuts.unassign(action),
+                            },
+                          ),
+                          itemBuilder: (_) => [
+                            const PopupMenuItem(
+                              value: _ShortcutMenu.reset,
+                              child: Text('Restore default shortcut'),
+                            ),
+                            PopupMenuItem(
+                              value: _ShortcutMenu.unassign,
+                              enabled: widget.shortcuts[action] != null,
+                              child: const Text('Remove shortcut'),
+                            ),
+                          ],
+                        ),
+                        enabled: !_saving,
+                        onTap: () => _edit(action),
+                      ),
+                  ],
               ],
             ),
           ),

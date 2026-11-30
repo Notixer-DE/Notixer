@@ -1064,6 +1064,12 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
         event.logicalKey == LogicalKeyboardKey.escape &&
         _selected < 0 &&
         !_destinations.contains(_area)) {
+      final focus = FocusManager.instance.primaryFocus;
+      if (focus?.context?.findAncestorWidgetOfExactType<EditableText>() !=
+          null) {
+        _workspaceFocus.requestFocus();
+        return KeyEventResult.handled;
+      }
       _backArea();
       return KeyEventResult.handled;
     }
@@ -1080,6 +1086,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     return switch (action) {
       AppShortcut.settings => _openSettings,
       AppShortcut.syncSettings => _openSync,
+      AppShortcut.templates => () => _openArea(WorkspaceArea.templates),
       AppShortcut.showLibrary => () => _openArea(WorkspaceArea.files),
       AppShortcut.quickSwitcher => _openQuickSwitcher,
       AppShortcut.knowledgeSearch => () => _openArea(WorkspaceArea.search),
@@ -1106,10 +1113,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       },
       AppShortcut.searchLibrary
           when tab?.note.isMarkdown == true &&
-              !tab!.note.isTodoList &&
               _shortcuts[AppShortcut.searchLibrary]?.keys ==
                   AppShortcut.searchLibrary.defaultBinding.keys =>
-        tab.controller.commandFor?.call(AppShortcut.searchLibrary),
+        tab?.controller.commandFor?.call(AppShortcut.searchLibrary),
       AppShortcut.searchLibrary
           when tab?.note.isPdf == true &&
               _shortcuts[AppShortcut.searchLibrary]?.keys ==

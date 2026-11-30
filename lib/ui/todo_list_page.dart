@@ -16,6 +16,7 @@ import '../data/quick_todos.dart';
 import '../data/todo_list.dart';
 import 'document_tab.dart';
 import 'noter_theme.dart';
+import 'quick_switcher.dart';
 import 'organize_dialog.dart';
 import 'plan_todo_dialog.dart';
 import 'todo_timer.dart';
@@ -121,8 +122,11 @@ class _TodoListEditorState extends State<_TodoListEditor> {
       tab.changeTask = _changeTask;
       tab.currentSource = () => _source;
       tab.syncLinkedTask = _syncLinkedTaskFromPeer;
-      tab.commandFor = (action) =>
-          action == AppShortcut.export ? _export : null;
+      tab.commandFor = (action) => switch (action) {
+        AppShortcut.export => _export,
+        AppShortcut.searchLibrary => _findTask,
+        _ => null,
+      };
       tab.refreshMetadata = () async {
         final notes = await _page.repository.list();
         if (!mounted) return;
@@ -334,6 +338,30 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     if (!mounted || confirmed != true || source != _source) return;
     _removeActiveTimer(item);
     _replace(deleteDocumentTaskLine(source, item.offset));
+  }
+
+  Future<void> _findTask() async {
+    final result = await showDialog<QuickSwitchEntry>(
+      context: context,
+      builder: (_) => QuickSwitcher(
+        label: 'Find in to-do list',
+        hint: 'Search task text',
+        emptyMessage: 'No matching tasks',
+        commands: const [],
+        loadFiles: () async {
+          final entries = [
+            for (final item in _items)
+              QuickSwitchEntry(
+                item.text,
+                item.done ? Icons.check_box : Icons.check_box_outline_blank,
+                () => _reveal('line=${item.line}'),
+              ),
+          ];
+          return (recent: entries.take(12).toList(), files: entries);
+        },
+      ),
+    );
+    if (mounted) await result?.run();
   }
 
   Future<void> _reveal(String anchor) async {
@@ -559,6 +587,8 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     bindings: {
       if (_page.tabController == null)
         AppShortcut.save.defaultBinding: _session.save,
+      if (_page.tabController == null)
+        AppShortcut.searchLibrary.defaultBinding: _findTask,
     },
     child: PopScope(
       canPop: _page.tabController != null,
@@ -576,6 +606,16 @@ class _TodoListEditorState extends State<_TodoListEditor> {
           leadingWidth: DocumentTabsChrome.leadingWidth(context),
           leading: DocumentNavigation(child: BackButton(onPressed: _leave)),
           actions: [
+            IconButton(
+              tooltip:
+                  _page.tabController?.shortcuts?.tooltip(
+                    'Find in to-do list',
+                    AppShortcut.searchLibrary,
+                  ) ??
+                  'Find in to-do list',
+              onPressed: _findTask,
+              icon: const Icon(Icons.search),
+            ),
             PopupMenuButton<String>(
               tooltip: 'File menu',
               enabled: !_exporting,

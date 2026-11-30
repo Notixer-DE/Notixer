@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -297,7 +299,7 @@ extension ShortcutBinding on SingleActivator {
     if (control) 'Ctrl',
     if (alt) 'Alt',
     if (shift) 'Shift',
-    if (meta) 'Meta',
+    if (meta) defaultTargetPlatform == TargetPlatform.macOS ? 'Cmd' : 'Meta',
     trigger.keyLabel,
   ].join(' + ');
 
@@ -330,54 +332,92 @@ class KeyboardShortcuts extends ChangeNotifier {
 
   SingleActivator? operator [](AppShortcut action) => _bindings[action];
 
-  String tooltip(String label, AppShortcut action) {
+  String displayLabel(AppShortcut action) {
     final binding = this[action];
-    return binding == null ? label : '$label (${binding.label})';
+    if (binding == null) return '';
+    return _usesMacDefault(action, binding)
+        ? _defaultAliases(action, binding).first.label
+        : binding.label;
   }
+
+  String tooltip(String label, AppShortcut action) {
+    final shortcut = displayLabel(action);
+    return shortcut.isEmpty ? label : '$label ($shortcut)';
+  }
+
+  bool _usesMacDefault(AppShortcut action, SingleActivator binding) =>
+      defaultTargetPlatform == TargetPlatform.macOS &&
+      binding.keys == action.defaultBinding.keys &&
+      binding.trigger != LogicalKeyboardKey.tab;
+
+  static const _zoomActions = [
+    AppShortcut.zoomIn,
+    AppShortcut.zoomOut,
+    AppShortcut.resetZoom,
+  ];
 
   AppShortcut? match(KeyEvent event) {
     final keyboard = HardwareKeyboard.instance;
-    for (final entry in _bindings.entries) {
-      if (entry.value.accepts(event, keyboard)) return entry.key;
+    for (final MapEntry(key: action, value: binding) in _bindings.entries) {
+      final accepts = event is KeyRepeatEvent && _zoomActions.contains(action)
+          ? SingleActivator(
+              binding.trigger,
+              control: binding.control,
+              alt: binding.alt,
+              shift: binding.shift,
+              meta: binding.meta,
+            ).accepts(event, keyboard)
+          : binding.accepts(event, keyboard);
+      if (accepts) return action;
     }
-    // Keep the alternate document shortcuts only while their defaults are active.
-    for (final action in const [
-      AppShortcut.toggleTabs,
-      AppShortcut.save,
-      AppShortcut.zoomIn,
-      AppShortcut.zoomOut,
-      AppShortcut.resetZoom,
-    ]) {
-      final binding = action.defaultBinding;
-      if (this[action]?.keys != binding.keys) continue;
-      for (final key in [
-        binding.trigger,
-        if (action == AppShortcut.zoomIn) ...[
-          LogicalKeyboardKey.add,
-          LogicalKeyboardKey.numpadAdd,
-        ],
-        if (action == AppShortcut.zoomOut) LogicalKeyboardKey.numpadSubtract,
-      ]) {
-        if (SingleActivator(
-              key,
-              meta: true,
-              alt: binding.alt,
-              includeRepeats: false,
-            ).accepts(event, keyboard) ||
-            SingleActivator(
-              key,
-              control: true,
-              alt: binding.alt,
-              shift:
-                  action == AppShortcut.zoomIn &&
-                  key == LogicalKeyboardKey.equal,
-              includeRepeats: false,
-            ).accepts(event, keyboard)) {
-          return action;
-        }
+    for (final MapEntry(key: action, value: binding) in _bindings.entries) {
+      if (binding.keys != action.defaultBinding.keys) continue;
+      if (_defaultAliases(
+        action,
+        binding,
+      ).any((alias) => alias.accepts(event, keyboard))) {
+        return action;
       }
     }
     return null;
+  }
+
+  Iterable<SingleActivator> _defaultAliases(
+    AppShortcut action,
+    SingleActivator binding,
+  ) sync* {
+    final zoom = _zoomActions.contains(action);
+    if (_usesMacDefault(action, binding) ||
+        zoom ||
+        action == AppShortcut.save ||
+        action == AppShortcut.toggleTabs) {
+      yield SingleActivator(
+        binding.trigger,
+        meta: true,
+        alt: binding.alt,
+        shift: binding.shift,
+        includeRepeats: zoom,
+      );
+    }
+    final alternates = switch (action) {
+      AppShortcut.zoomIn => const [
+        LogicalKeyboardKey.add,
+        LogicalKeyboardKey.numpadAdd,
+      ],
+      AppShortcut.zoomOut => const [LogicalKeyboardKey.numpadSubtract],
+      AppShortcut.resetZoom => const [LogicalKeyboardKey.numpad0],
+      _ => const <LogicalKeyboardKey>[],
+    };
+    for (final key in alternates) {
+      yield SingleActivator(key, control: true);
+      yield SingleActivator(key, meta: true);
+    }
+    if (action == AppShortcut.zoomIn) {
+      for (final key in [binding.trigger, ...alternates]) {
+        yield SingleActivator(key, control: true, shift: true);
+        yield SingleActivator(key, meta: true, shift: true);
+      }
+    }
   }
 
   Future<void> load() => _loading ??= _load();
@@ -532,6 +572,12 @@ class KeyboardShortcuts extends ChangeNotifier {
   });
 
   Future<void> reset() => _save(_defaults);
+
+  Future<void> resetAction(AppShortcut action) =>
+      assign(action, action.defaultBinding);
+
+  Future<void> unassign(AppShortcut action) =>
+      _save(() => {..._bindings}..remove(action));
 
   Future<void> _save(Map<AppShortcut, SingleActivator> Function() next) {
     final result = _writes.then((_) async {
