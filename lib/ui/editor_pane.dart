@@ -531,44 +531,47 @@ class EditorPaneState extends State<EditorPane> {
         final page = editing.document.page(index);
         return Padding(
           padding: const EdgeInsets.only(bottom: 16),
-          child: InkWell(
-            onTap: () {
-              navigation.jumpToPage(index);
-              if (closeOnTap) Navigator.pop(context);
-            },
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    border: Border.all(
+          child: Semantics(
+            selected: index == viewer.currentPage,
+            child: InkWell(
+              onTap: () {
+                navigation.jumpToPage(index);
+                if (closeOnTap) Navigator.pop(context);
+              },
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: viewer.currentPage == index
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).colorScheme.outlineVariant,
+                        width: 1,
+                      ),
                       color: viewer.currentPage == index
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.outlineVariant,
-                      width: 1,
+                          ? Theme.of(context).colorScheme.primaryContainer
+                          : Theme.of(context).colorScheme.surface,
                     ),
-                    color: viewer.currentPage == index
-                        ? Theme.of(context).colorScheme.primaryContainer
-                        : Theme.of(context).colorScheme.surface,
-                  ),
-                  child: AspectRatio(
-                    aspectRatio: page.rotation % 180 == 0
-                        ? page.cropBox.width / page.cropBox.height
-                        : page.cropBox.height / page.cropBox.width,
-                    child: InkPagePreview(
-                      page: page,
-                      pageId: inkPageId(editing.document, index),
-                      controller: widget.session.ink,
-                      cache: _inkCache,
+                    child: AspectRatio(
+                      aspectRatio: page.rotation % 180 == 0
+                          ? page.cropBox.width / page.cropBox.height
+                          : page.cropBox.height / page.cropBox.width,
+                      child: InkPagePreview(
+                        page: page,
+                        pageId: inkPageId(editing.document, index),
+                        controller: widget.session.ink,
+                        cache: _inkCache,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '${index + 1}',
-                  style: Theme.of(context).textTheme.labelSmall,
-                ),
-              ],
+                  const SizedBox(height: 6),
+                  Text(
+                    '${index + 1}',
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                ],
+              ),
             ),
           ),
         );

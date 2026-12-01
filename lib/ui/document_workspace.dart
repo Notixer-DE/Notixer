@@ -1384,20 +1384,29 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: TextButton(
-                    key: ValueKey('document-tab-${tab.note.id}'),
-                    onPressed: _busy ? null : () => _select(index),
-                    child: Text(
-                      '${tab.controller.dirty ? '• ' : ''}${tab.controller.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  child: Semantics(
+                    selected: index == _selected,
+                    child: SizedBox(
+                      height: 48,
+                      child: TextButton(
+                        key: ValueKey('document-tab-${tab.note.id}'),
+                        onPressed: _busy ? null : () => _select(index),
+                        child: Text(
+                          '${tab.controller.dirty ? '• ' : ''}${tab.controller.title}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Close tab: ${tab.controller.title}',
-                  onPressed: _busy ? null : () => closeNotebook(tab.note.id),
-                  icon: const Icon(Icons.close, size: 18),
+                SizedBox.square(
+                  dimension: 48,
+                  child: IconButton(
+                    tooltip: 'Close tab: ${tab.controller.title}',
+                    onPressed: _busy ? null : () => closeNotebook(tab.note.id),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
                 ),
               ],
             ),
@@ -1443,7 +1452,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 top: _activeTimer == null,
                 child: SizedBox(
                   key: const ValueKey('document-tabs-bar'),
-                  height: 44,
+                  height: 52,
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final compact =

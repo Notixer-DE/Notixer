@@ -1543,7 +1543,10 @@ class KnowledgePageState extends State<KnowledgePage> {
     }
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.symmetric(
+        vertical: 16,
+        horizontal: MediaQuery.sizeOf(context).width < 340 ? 6 : 16,
+      ),
       children: [
         Wrap(
           spacing: 8,

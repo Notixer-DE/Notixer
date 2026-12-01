@@ -8,6 +8,8 @@ import '../sync/sync_controller.dart';
 import '../sync/sync_crypto.dart';
 import 'live_channel.dart';
 
+typedef ActiveLiveSession = ({String id, String device, String? hostName});
+
 class LiveSessions {
   const LiveSessions(this.credentials, {this.client});
 
@@ -44,7 +46,7 @@ class LiveSessions {
     }
   }
 
-  Future<List<({String id, String device})>> active() async {
+  Future<List<ActiveLiveSession>> active() async {
     final response = await _request('GET', '/api/v1/live');
     if (response.statusCode == 405 || response.statusCode == 404) {
       throw const FormatException(
@@ -59,7 +61,11 @@ class LiveSessions {
     final sessions = jsonDecode(response.body) as List;
     return [
       for (final session in sessions)
-        (id: _roomId(session['id']), device: session['host_device'] as String),
+        (
+          id: _roomId(session['id']),
+          device: session['host_device'] as String,
+          hostName: session['host_name'] as String?,
+        ),
     ]..sort((a, b) {
       final device = a.device.compareTo(b.device);
       return device == 0 ? a.id.compareTo(b.id) : device;

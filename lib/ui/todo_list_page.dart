@@ -106,7 +106,7 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     final style = Theme.of(context).textTheme.bodyMedium!;
     final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
     final lines = _stackTaskActions ? 3 : 2;
-    return math.max(44.0, fontSize * (style.height ?? 1.4) * lines + 3);
+    return math.max(48.0, fontSize * (style.height ?? 1.4) * lines + 3);
   }
 
   double get _rowHeight => _taskContentHeight + (_stackTaskActions ? 48 : 0);
@@ -747,7 +747,9 @@ class _TodoListEditorState extends State<_TodoListEditor> {
                                   horizontalTitleGap: 6,
                                   leading: Checkbox(
                                     value: item.done,
-                                    visualDensity: VisualDensity.compact,
+                                    visualDensity: VisualDensity.standard,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.padded,
                                     semanticLabel: item.text,
                                     onChanged: _leaving
                                         ? null

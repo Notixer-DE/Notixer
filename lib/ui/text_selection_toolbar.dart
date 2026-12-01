@@ -37,7 +37,9 @@ class _NoterTextSelectionOverlayState extends State<NoterTextSelectionOverlay> {
           if (box is! RenderBox || !box.hasSize) return const SizedBox.shrink();
           final local = rect.shift(-box.localToGlobal(Offset.zero));
           final width = (constraints.maxWidth - 16).clamp(0.0, 548.0);
-          final height = NoterTheme.desktopControls(context) ? 44.0 : 56.0;
+          final height = NoterTheme.compactControlTargets(context)
+              ? 44.0
+              : 56.0;
           final maximumTop = (constraints.maxHeight - height - 8).clamp(
             0.0,
             double.infinity,

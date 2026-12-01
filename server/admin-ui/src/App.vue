@@ -12,7 +12,7 @@ export default {
 <template>
 <div class="dashboard">
     <!-- Header -->
-    <header :inert="!!createdDevice || showPasswordModal || !!pairingAccount">
+    <header :inert="!!createdDevice || showPasswordModal || !!pairingAccount || !!quotaDraft">
       <div class="brand">
         <div class="brand-icon">N</div>
         <span>Notixer Sync Server</span>
@@ -64,7 +64,7 @@ export default {
     </div>
 
     <!-- Authenticated Dashboard -->
-    <div class="main-container" v-else :inert="!!createdDevice || showPasswordModal || !!pairingAccount">
+    <div class="main-container" v-else :inert="!!createdDevice || showPasswordModal || !!pairingAccount || !!quotaDraft">
       <!-- Quick Stats -->
       <div class="stats-grid">
         <div class="stat-card">
@@ -141,10 +141,20 @@ export default {
             <div class="account-meta">
               <div class="account-meta-item">
                 Storage: <strong>{{ formatBytes(acc.used_bytes) }}</strong> / {{ formatBytes(acc.quota_bytes) }}
+                <progress
+                  class="account-usage"
+                  aria-label="Account storage usage"
+                  :aria-valuetext="`${formatBytes(acc.used_bytes)} of ${formatBytes(acc.quota_bytes)}`"
+                  :value="Math.min(acc.used_bytes, acc.quota_bytes)"
+                  :max="acc.quota_bytes"
+                ></progress>
               </div>
               <div class="account-meta-item">
-                Revisions: <strong>{{ acc.revision_count }}</strong>
+                Revisions: <strong>{{ acc.revision_count }}</strong> / {{ acc.max_revisions }}
               </div>
+              <button class="btn btn-outline btn-sm" @click="editQuota(acc)">
+                Edit limits
+              </button>
               <button class="btn btn-primary btn-sm" @click="openPairing(acc)">
                 Pair device by QR code
               </button>
@@ -171,7 +181,7 @@ export default {
             <table class="device-table">
               <thead>
                 <tr>
-                  <th>Device ID</th>
+                  <th>Device</th>
                   <th>Registered on</th>
                   <th>Status</th>
                   <th style="text-align: right;">Action</th>
@@ -180,6 +190,7 @@ export default {
               <tbody>
                 <tr v-for="dev in acc.devices" :key="dev.id">
                   <td>
+                    <strong v-if="dev.display_name" class="device-name">{{ dev.display_name }}</strong>
                     <span class="device-id">
                       {{ dev.id }}
                       <button class="copy-btn" title="Copy device ID" @click="copyText(dev.id, 'Device ID copied')">
@@ -243,6 +254,28 @@ export default {
             Copy token
           </button>
         </div>
+      </div>
+    </div>
+
+    <div v-if="authenticated && quotaDraft" class="modal-backdrop" @keydown.esc="!savingQuota && (quotaDraft = null)">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="account-limit-title">
+        <h3 id="account-limit-title" class="modal-title">Edit account limits</h3>
+        <p class="modal-subtitle">Existing data stays available when usage exceeds a new limit.</p>
+        <div v-if="quotaError" class="error-msg" role="alert">{{ quotaError }}</div>
+        <form @submit.prevent="saveQuota">
+          <div class="form-group">
+            <label class="form-label" for="storage-limit">Storage limit in bytes</label>
+            <input id="storage-limit" class="form-control" type="number" step="1" min="1" required v-model.number="quotaDraft.quota_bytes" v-focus>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="revision-limit">Maximum revisions</label>
+            <input id="revision-limit" class="form-control" type="number" step="1" min="1" required v-model.number="quotaDraft.max_revisions">
+          </div>
+          <div class="quota-actions">
+            <button type="button" class="btn btn-outline" @click="quotaDraft = null" :disabled="savingQuota">Cancel</button>
+            <button type="submit" class="btn btn-primary" :disabled="savingQuota">Save limits</button>
+          </div>
+        </form>
       </div>
     </div>
 

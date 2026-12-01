@@ -476,6 +476,8 @@ class _MediaPageState extends State<MediaPage> {
                             value: _position.clamp(0, _duration).toDouble(),
                             max: _duration.toDouble(),
                             label: _time(_position),
+                            semanticFormatterCallback: (position) =>
+                                'Playback position, ${_time(position.round())}',
                             onChanged: _showSeekPosition,
                             onChangeEnd: _seek,
                           ),

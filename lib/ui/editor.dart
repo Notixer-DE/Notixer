@@ -88,6 +88,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   late String? _reviewProgress = widget.reviewProgress;
   bool? _stacked;
   double _fraction = 0.5;
+  bool _splitDividerFocused = false;
   _Pane get active => _panes[_active];
   DocumentSession get session => active.session;
   KeyboardShortcuts? get _shortcuts =>
@@ -848,33 +849,68 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       final lower = ((stacked ? 220.0 : 160.0) / extent).clamp(.25, .5);
       final upper = 1 - lower;
       final fraction = _fraction.clamp(lower, upper);
+      void resize(double amount) {
+        setState(
+          () => _fraction = (_fraction.clamp(lower, upper) + amount).clamp(
+            lower,
+            upper,
+          ),
+        );
+      }
+
       final divider = Semantics(
         label: 'View sizes',
         value: '${(fraction * 100).round()} percent',
         increasedValue:
-            '${((_fraction + .1).clamp(lower, upper) * 100).round()} percent',
+            '${((fraction + .1).clamp(lower, upper) * 100).round()} percent',
         decreasedValue:
-            '${((_fraction - .1).clamp(lower, upper) * 100).round()} percent',
+            '${((fraction - .1).clamp(lower, upper) * 100).round()} percent',
         slider: true,
-        onIncrease: () =>
-            setState(() => _fraction = (fraction + .1).clamp(lower, upper)),
-        onDecrease: () =>
-            setState(() => _fraction = (fraction - .1).clamp(lower, upper)),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onPanUpdate: (d) => setState(
-            () => _fraction =
-                (_fraction.clamp(lower, upper) +
-                        (stacked ? d.delta.dy : d.delta.dx) / extent)
-                    .clamp(lower, upper),
-          ),
-          child: SizedBox(
-            width: stacked ? null : 48,
-            height: stacked ? 48 : null,
-            child: Center(
-              child: Icon(
-                stacked ? Icons.drag_handle : Icons.drag_indicator,
-                size: 20,
+        onIncrease: () => resize(.1),
+        onDecrease: () => resize(-.1),
+        child: Focus(
+          onFocusChange: (focused) {
+            if (mounted) setState(() => _splitDividerFocused = focused);
+          },
+          onKeyEvent: (_, event) {
+            if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+              return KeyEventResult.ignored;
+            }
+            final shrink = stacked
+                ? LogicalKeyboardKey.arrowUp
+                : LogicalKeyboardKey.arrowLeft;
+            final grow = stacked
+                ? LogicalKeyboardKey.arrowDown
+                : LogicalKeyboardKey.arrowRight;
+            if (event.logicalKey == shrink || event.logicalKey == grow) {
+              resize(event.logicalKey == grow ? .05 : -.05);
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: MouseRegion(
+            cursor: stacked
+                ? SystemMouseCursors.resizeUpDown
+                : SystemMouseCursors.resizeLeftRight,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanUpdate: (details) => resize(
+                (stacked ? details.delta.dy : details.delta.dx) / extent,
+              ),
+              child: ColoredBox(
+                color: _splitDividerFocused
+                    ? Theme.of(context).colorScheme.primaryContainer
+                    : Colors.transparent,
+                child: SizedBox(
+                  width: stacked ? null : 48,
+                  height: stacked ? 48 : null,
+                  child: Center(
+                    child: Icon(
+                      stacked ? Icons.drag_handle : Icons.drag_indicator,
+                      size: 20,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),

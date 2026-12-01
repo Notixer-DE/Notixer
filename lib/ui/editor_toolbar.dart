@@ -550,6 +550,8 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
         ),
         Slider(
           value: (_widthPreview ?? p.strokeWidth).clamp(.5, 30),
+          semanticFormatterCallback: (value) =>
+              'Stroke width, ${value.toStringAsFixed(1)} points',
           min: .5,
           max: 30,
           onChanged: (value) => setState(() => _widthPreview = value),
@@ -562,6 +564,8 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
         Text('Opacity: ${((_opacityPreview ?? p.opacity) * 100).round()} %'),
         Slider(
           value: (_opacityPreview ?? p.opacity).clamp(.05, 1),
+          semanticFormatterCallback: (value) =>
+              'Opacity, ${(value * 100).round()} percent',
           min: .05,
           max: 1,
           onChanged: (value) => setState(() => _opacityPreview = value),
@@ -598,6 +602,8 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
         Slider(
           key: const ValueKey('eraser-diameter'),
           value: (p.eraserRadius * 2).clamp(4, 80),
+          semanticFormatterCallback: (value) =>
+              'Eraser diameter, ${value.round()} points',
           min: 4,
           max: 80,
           label: '${(p.eraserRadius * 2).round()} pt',

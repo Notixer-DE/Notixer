@@ -228,15 +228,15 @@ class _SelectionTransformOverlayState extends State<SelectionTransformOverlay> {
                   rect: screen.deflate(math.min(12, screen.shortestSide / 4)),
                   child: _target('Move selection', const SizedBox.expand()),
                 ),
-              for (final handle in const [
-                Offset(-1, -1),
-                Offset(0, -1),
-                Offset(1, -1),
-                Offset(-1, 0),
-                Offset(1, 0),
-                Offset(-1, 1),
-                Offset(0, 1),
-                Offset(1, 1),
+              for (final (handle, edge) in const [
+                (Offset(-1, -1), 'top-left corner'),
+                (Offset(0, -1), 'top edge'),
+                (Offset(1, -1), 'top-right corner'),
+                (Offset(-1, 0), 'left edge'),
+                (Offset(1, 0), 'right edge'),
+                (Offset(-1, 1), 'bottom-left corner'),
+                (Offset(0, 1), 'bottom edge'),
+                (Offset(1, 1), 'bottom-right corner'),
               ])
                 Positioned.fromRect(
                   rect: Rect.fromCenter(
@@ -250,7 +250,7 @@ class _SelectionTransformOverlayState extends State<SelectionTransformOverlay> {
                     height: 44,
                   ),
                   child: _target(
-                    'Resize selection ${handle.dx.toInt()},${handle.dy.toInt()}',
+                    'Resize selection from $edge',
                     Center(
                       child: Container(
                         width: 10,

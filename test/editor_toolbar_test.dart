@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/catalog.dart';
 import 'package:noter/data/document_session.dart';
@@ -226,6 +227,25 @@ void main() {
         tester,
         () => find.byType(EditorPane).evaluate().length == 2,
       );
+
+      final divider = find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics && widget.properties.label == 'View sizes',
+      );
+      final dividerFocus = find
+          .descendant(of: divider, matching: find.byType(Focus))
+          .first;
+      Focus.of(
+        tester.element(
+          find
+              .descendant(of: dividerFocus, matching: find.byType(MouseRegion))
+              .first,
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(tester.widget<Semantics>(divider).properties.value, '55 percent');
 
       pane(0).widget.onActivate();
       await tester.pump();

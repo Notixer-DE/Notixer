@@ -724,6 +724,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
                   ),
                   Slider(
                     value: width.isFinite ? width.clamp(.5, 30) : .5,
+                    semanticFormatterCallback: (value) =>
+                        'Stroke width, ${value.toStringAsFixed(1)} points',
                     min: .5,
                     max: 30,
                     onChanged: (value) => update(() {
@@ -734,6 +736,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
                   Text('Opacity: ${(opacity * 100).round()} %'),
                   Slider(
                     value: opacity.clamp(.05, 1),
+                    semanticFormatterCallback: (value) =>
+                        'Opacity, ${(value * 100).round()} percent',
                     min: .05,
                     max: 1,
                     onChanged: (value) => update(() => opacity = value),
@@ -780,6 +784,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
               Text('${diameter.round()} pt'),
               Slider(
                 value: diameter,
+                semanticFormatterCallback: (value) =>
+                    'Eraser diameter, ${value.round()} points',
                 min: 4,
                 max: 80,
                 onChanged: (value) => update(() => diameter = value),

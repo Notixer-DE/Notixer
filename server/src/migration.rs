@@ -10,6 +10,7 @@ impl MigratorTrait for Migrator {
             Box::new(PairingCodes),
             Box::new(HashAdminSessions),
             Box::new(BlobLeases),
+            Box::new(DeviceNames),
         ]
     }
 }
@@ -153,6 +154,34 @@ impl MigrationTrait for BlobLeases {
                 "ALTER TABLE blobs ADD COLUMN last_requested_at timestamptz NOT NULL DEFAULT now();
              CREATE INDEX blobs_expiry_idx ON blobs(account_id, last_requested_at);
              CREATE INDEX revision_blobs_by_blob_idx ON revision_blobs(account_id, blob_id);",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
+        Err(DbErr::Custom(
+            "Destructive rollback is deliberately disabled".into(),
+        ))
+    }
+}
+
+struct DeviceNames;
+
+impl MigrationName for DeviceNames {
+    fn name(&self) -> &str {
+        "m20261130_000006_device_names"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for DeviceNames {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "ALTER TABLE devices ADD COLUMN display_name text
+                 CHECK (display_name IS NULL OR char_length(display_name) BETWEEN 1 AND 80)",
             )
             .await?;
         Ok(())

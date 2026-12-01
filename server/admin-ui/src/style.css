@@ -502,3 +502,22 @@ header {
   justify-content: flex-end;
   gap: .5rem;
 }
+
+.account-usage {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  accent-color: var(--primary);
+}
+
+.device-name {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.quota-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}

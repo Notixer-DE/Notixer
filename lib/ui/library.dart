@@ -109,6 +109,7 @@ class _LibraryPageState extends State<LibraryPage> {
   List<String> _recoverableCaptures = [];
   final _scaffold = GlobalKey<ScaffoldState>();
   final _searchFocus = FocusNode();
+  final _filesScroll = ScrollController();
   final _searchText = TextEditingController();
   final _selectedNotes = <String>{};
   bool _selecting = false;
@@ -321,6 +322,7 @@ class _LibraryPageState extends State<LibraryPage> {
     FileGateway.sharedText.removeListener(_sharedCapture);
     if (widget.syncController == null) _sync.dispose();
     _previews.dispose();
+    _filesScroll.dispose();
     _searchText.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -1456,7 +1458,8 @@ class _LibraryPageState extends State<LibraryPage> {
                     alignment: Alignment.topCenter,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1120),
-                      child: CustomScrollView(
+                      child: _fileScroller(
+                        context,
                         slivers: [
                           SliverPadding(
                             padding: EdgeInsets.all(phone ? 16 : 20),
@@ -2038,6 +2041,15 @@ class _LibraryPageState extends State<LibraryPage> {
     ],
   );
 
+  Widget _fileScroller(BuildContext context, {required List<Widget> slivers}) =>
+      Scrollbar(
+        controller: _filesScroll,
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: CustomScrollView(controller: _filesScroll, slivers: slivers),
+        ),
+      );
+
   Widget _noteControl(Notebook note) {
     if (!_selecting) return _noteActions(note);
     return Checkbox(
@@ -2078,7 +2090,7 @@ class _LibraryPageState extends State<LibraryPage> {
         : note.paper == 'grid'
         ? 'Grid'
         : 'Blank';
-    return Card(
+    final card = Card(
       key: ValueKey('library-row-${note.id}'),
       color: _selectedNotes.contains(note.id)
           ? Theme.of(context).colorScheme.primaryContainer
@@ -2178,11 +2190,15 @@ class _LibraryPageState extends State<LibraryPage> {
         ),
       ),
     );
+    return Semantics(
+      selected: _selecting ? _selectedNotes.contains(note.id) : null,
+      child: card,
+    );
   }
 
   Widget _noteCard(Notebook note, {required bool compact}) {
     final date = note.modified.toLocal();
-    return Card(
+    final card = Card(
       color: _selectedNotes.contains(note.id)
           ? Theme.of(context).colorScheme.primaryContainer
           : null,
@@ -2261,6 +2277,10 @@ class _LibraryPageState extends State<LibraryPage> {
           ],
         ),
       ),
+    );
+    return Semantics(
+      selected: _selecting ? _selectedNotes.contains(note.id) : null,
+      child: card,
     );
   }
 }
