@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:fsrs/fsrs.dart' as fsrs;
 
+import '../data/file_gateway.dart';
 import '../data/flashcard_deck.dart';
 import '../data/flashcard_study.dart';
+import '../data/flashcard_table.dart';
 import '../data/keyboard_shortcuts.dart';
 import '../data/markdown_document.dart';
 import '../data/markdown_session.dart';
@@ -285,6 +287,102 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     }
   }
 
+  Future<void> _importTable() async {
+    try {
+      final file = await FileGateway().pickFlashcardTable();
+      if (file == null || !mounted) return;
+      if (await file.length() > FlashcardTable.maxBytes) {
+        throw const FormatException('Choose a UTF-8 table of at most 8 MB.');
+      }
+      if (!mounted) return;
+      setState(() => _busy = true);
+      final bytes = await file.readAsBytes();
+      final table = await FlashcardTable.read(bytes);
+      if (!mounted) return;
+      final mapping = await showDialog<_TableMapping>(
+        context: context,
+        builder: (_) => _TableImportDialog(table: table),
+      );
+      if (mapping == null || !mounted) return;
+      final result = await previewFlashcardTableImport(
+        table,
+        _deck!.notes,
+        mapping.columns,
+        header: mapping.header,
+        duplicates: mapping.duplicates,
+      );
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Import learning items?'),
+          content: Text(
+            '${result.added} new · ${result.updated} updated · ${result.skipped} skipped\n\n'
+            'Existing ratings stay in this deck. The table contains learning content and tags.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Import'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      setState(() => _busy = false);
+      if (result.added + result.updated > 0) await _save(result.notes);
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not open the table.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportTable({required bool tabs}) async {
+    final notes = _deck?.notes;
+    if (_busy || notes == null || notes.isEmpty) return;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Export ${tabs ? 'TSV' : 'CSV'}?'),
+        content: const Text(
+          'The table includes questions, answers, hints, card types, tags and IDs. Source links and review history are kept in the Notixer archive.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Export'),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final bytes = await FlashcardTable.write(notes, tabs: tabs);
+      if (!mounted) return;
+      await FileGateway().save(
+        FileGateway.exportName(widget.note.title, tabs ? '.tsv' : '.csv'),
+        bytes,
+        tabs ? 'text/tab-separated-values' : 'text/csv',
+      );
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not export the table.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   String _interval(Duration duration) {
     if (duration.inDays >= 1) return '${duration.inDays} d';
     if (duration.inHours >= 1) return '${duration.inHours} h';
@@ -356,6 +454,35 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
               ? 'Flashcard deck'
               : widget.note.title,
         ),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: 'Flashcard file actions',
+            enabled: !_busy && notes != null,
+            onSelected: (action) async {
+              if (action == 'import') {
+                await _importTable();
+              } else {
+                await _exportTable(tabs: action == 'tsv');
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'import',
+                child: Text('Import CSV or TSV'),
+              ),
+              PopupMenuItem(
+                value: 'csv',
+                enabled: notes?.isNotEmpty ?? false,
+                child: const Text('Export CSV'),
+              ),
+              PopupMenuItem(
+                value: 'tsv',
+                enabled: notes?.isNotEmpty ?? false,
+                child: const Text('Export TSV'),
+              ),
+            ],
+          ),
+        ],
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -432,6 +559,142 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
   }
 }
 
+typedef _TableMapping = ({
+  bool header,
+  Map<FlashcardColumn, int> columns,
+  FlashcardDuplicates duplicates,
+});
+
+class _TableImportDialog extends StatefulWidget {
+  const _TableImportDialog({required this.table});
+
+  final FlashcardTable table;
+
+  @override
+  State<_TableImportDialog> createState() => _TableImportDialogState();
+}
+
+class _TableImportDialogState extends State<_TableImportDialog> {
+  late final _detected = widget.table.detectedColumns();
+  late var _header = _detected.containsKey(FlashcardColumn.prompt);
+  late final _columns = _header
+      ? Map.of(_detected)
+      : {FlashcardColumn.prompt: 0, FlashcardColumn.answer: 1};
+  var _duplicates = FlashcardDuplicates.skip;
+
+  static const _labels = {
+    FlashcardColumn.prompt: 'Question or cloze text',
+    FlashcardColumn.answer: 'Answer',
+    FlashcardColumn.hint: 'Hint',
+    FlashcardColumn.kind: 'Card type',
+    FlashcardColumn.tags: 'Tags',
+    FlashcardColumn.guid: 'GUID',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = widget.table.rows;
+    final header = rows.first;
+    final mappingValid =
+        _columns[FlashcardColumn.prompt] != null &&
+        _columns.values.toSet().length == _columns.length;
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Match table columns'),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('First row contains column names'),
+              value: _header,
+              onChanged: (value) => setState(() => _header = value!),
+            ),
+            for (final (label, column) in _labels.entries.map(
+              (entry) => (entry.value, entry.key),
+            ))
+              InputDecorator(
+                decoration: InputDecoration(labelText: label),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<int>(
+                    isExpanded: true,
+                    value: _columns[column] ?? -1,
+                    onChanged: (value) => setState(() {
+                      if (value == -1) {
+                        _columns.remove(column);
+                      } else if (value != null) {
+                        _columns[column] = value;
+                      }
+                    }),
+                    items: [
+                      const DropdownMenuItem(
+                        value: -1,
+                        child: Text('Skip field'),
+                      ),
+                      for (var index = 0; index < widget.table.width; index++)
+                        DropdownMenuItem(
+                          value: index,
+                          child: Text(
+                            _header &&
+                                    index < header.length &&
+                                    header[index].isNotEmpty
+                                ? '${index + 1}. ${header[index]}'
+                                : 'Column ${index + 1}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            DropdownButtonFormField<FlashcardDuplicates>(
+              initialValue: _duplicates,
+              decoration: const InputDecoration(labelText: 'Matching items'),
+              items: const [
+                DropdownMenuItem(
+                  value: FlashcardDuplicates.skip,
+                  child: Text('Skip duplicates'),
+                ),
+                DropdownMenuItem(
+                  value: FlashcardDuplicates.update,
+                  child: Text('Update contents'),
+                ),
+                DropdownMenuItem(
+                  value: FlashcardDuplicates.copy,
+                  child: Text('Import as copies'),
+                ),
+              ],
+              onChanged: (value) => setState(() => _duplicates = value!),
+            ),
+            if (!mappingValid)
+              const Text('Choose a question column and use each column once.'),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: mappingValid
+              ? () => Navigator.pop(context, (
+                  header: _header,
+                  columns: _columns,
+                  duplicates: _duplicates,
+                ))
+              : null,
+          child: const Text('Preview import'),
+        ),
+      ],
+    );
+  }
+}
+
 class _CardDialog extends StatefulWidget {
   const _CardDialog(this.initial);
   final FlashcardNote? initial;
@@ -458,6 +721,8 @@ class _CardDialogState extends State<_CardDialog> {
           answer: _answer.text.trim(),
           hint: _hint.text.trim(),
           source: widget.initial?.source,
+          externalId: widget.initial?.externalId,
+          tags: widget.initial?.tags ?? const [],
         ),
       );
     } on FormatException catch (error) {

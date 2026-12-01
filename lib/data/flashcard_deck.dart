@@ -41,12 +41,23 @@ class FlashcardNote {
     required this.answer,
     this.hint = '',
     this.source,
-  }) {
+    this.externalId,
+    Iterable<String> tags = const [],
+  }) : tags = List.unmodifiable(tags.toSet()) {
     if (!_validId.hasMatch(id) ||
         prompt.trim().isEmpty ||
         prompt.length > 16384 ||
         answer.length > 16384 ||
         hint.length > 2048 ||
+        (externalId != null &&
+            (externalId!.isEmpty ||
+                externalId!.length > 160 ||
+                RegExp(r'\s').hasMatch(externalId!))) ||
+        this.tags.length > 64 ||
+        this.tags.any(
+          (tag) =>
+              tag.isEmpty || tag.length > 80 || RegExp(r'\s').hasMatch(tag),
+        ) ||
         (kind != FlashcardKind.cloze && answer.trim().isEmpty)) {
       throw const FormatException(
         'Enter a question and answer within the length limits.',
@@ -60,6 +71,8 @@ class FlashcardNote {
   final String id, prompt, answer, hint;
   final FlashcardKind kind;
   final FlashcardSource? source;
+  final String? externalId;
+  final List<String> tags;
 
   static List<({int group, int start, int end, String text, String hint})>
   _readClozes(String text) {
@@ -137,6 +150,8 @@ class FlashcardNote {
     'answer': answer,
     if (hint.isNotEmpty) 'hint': hint,
     if (source != null) 'source': source!.toJson(),
+    'externalId': ?externalId,
+    if (tags.isNotEmpty) 'tags': tags,
   };
 
   factory FlashcardNote.fromJson(Object? value) {
@@ -150,12 +165,20 @@ class FlashcardNote {
           .where((entry) => entry.name == kind)
           .firstOrNull;
       final hint = value['hint'] ?? '';
-      if (type != null && hint is String) {
+      final externalId = value['externalId'];
+      final tags = value['tags'] ?? const [];
+      if (type != null &&
+          hint is String &&
+          (externalId == null || externalId is String) &&
+          tags is List &&
+          tags.every((tag) => tag is String)) {
         return FlashcardNote(
           id: id,
           kind: type,
           prompt: prompt,
           answer: answer,
+          externalId: externalId as String?,
+          tags: tags.cast<String>(),
           hint: hint,
           source: value['source'] == null
               ? null

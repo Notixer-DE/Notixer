@@ -147,6 +147,16 @@ class FileGateway {
     return file.readAsBytes();
   }
 
+  Future<XFile?> pickFlashcardTable() => openFile(
+    acceptedTypeGroups: const [
+      XTypeGroup(
+        label: 'CSV or TSV',
+        extensions: ['csv', 'tsv'],
+        mimeTypes: ['text/csv', 'text/tab-separated-values', 'text/plain'],
+      ),
+    ],
+  );
+
   Future<XFile?> pick() => openFile(
     acceptedTypeGroups: [
       XTypeGroup(

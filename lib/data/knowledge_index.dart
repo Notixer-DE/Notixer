@@ -375,7 +375,7 @@ class _KnowledgeIndex {
       stamp,
       (data) => (data as List).map((value) {
         final row = List<String>.from(value as List);
-        if (row.length != 5) {
+        if (row.length != 7) {
           throw const FormatException('Invalid indexed flashcard.');
         }
         return row;
@@ -387,7 +387,15 @@ class _KnowledgeIndex {
           for (final item in FlashcardDeck.fromDocument(
             MarkdownDocument.decode(_load(note, file)),
           ).notes)
-            [item.id, item.prompt, item.answer, item.hint, item.kind.name],
+            [
+              item.id,
+              item.prompt,
+              item.answer,
+              item.hint,
+              item.kind.name,
+              item.tags.join(' '),
+              item.source?.anchor ?? '',
+            ],
         ];
     if (cached == null) _write(entry, stamp, fields);
     var found = 0;
