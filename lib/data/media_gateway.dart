@@ -65,6 +65,10 @@ class MediaGateway {
       acceptedTypeGroups: [
         XTypeGroup(
           label: imagesOnly ? 'Images' : 'Images, video and audio',
+          uniformTypeIdentifiers: [
+            'public.image',
+            if (!imagesOnly) ...['public.movie', 'public.audio'],
+          ],
           extensions: formats.map((f) => f.extension).toList(),
           mimeTypes: formats.map((f) => f.mime).toSet().toList(),
         ),
