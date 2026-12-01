@@ -1,3 +1,4 @@
+import 'flashcard_deck.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -43,6 +44,7 @@ List<int> _metadataBytes(Notebook note) {
 class Notebook {
   // The immediate parent survives archive import, sync conflicts and restore.
   static const todoListDirectory = 'notixer-todo-lists';
+  static const flashcardDeckDirectory = 'notixer-flashcard-decks';
 
   const Notebook({
     required this.id,
@@ -69,6 +71,10 @@ class Notebook {
       isMarkdown &&
       linkPath != null &&
       p.posix.basename(p.posix.dirname(linkPath!)) == todoListDirectory;
+  bool get isFlashcardDeck =>
+      isMarkdown &&
+      linkPath != null &&
+      p.posix.basename(p.posix.dirname(linkPath!)) == flashcardDeckDirectory;
   MediaFormat? get mediaFormat =>
       paper.startsWith('media:') ? MediaFormat.of(paper.substring(6)) : null;
   bool get isMedia => mediaFormat != null;
@@ -230,7 +236,8 @@ PdfDocument validatePdf(Uint8List bytes) {
 
 void validateNotebookContent(Notebook note, Uint8List bytes) {
   if (note.isMarkdown) {
-    MarkdownDocument.decode(bytes);
+    final document = MarkdownDocument.decode(bytes);
+    if (note.isFlashcardDeck) FlashcardDeck.fromDocument(document);
   } else if (note.isMedia) {
     note.mediaFormat!.validate(bytes);
   } else {

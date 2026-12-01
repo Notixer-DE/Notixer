@@ -7,6 +7,8 @@ import '../data/media.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import '../data/flashcard_deck.dart';
+import 'flashcard_deck_page.dart';
 import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridLayout;
 import 'package:path/path.dart' as p;
@@ -545,6 +547,12 @@ class _LibraryPageState extends State<LibraryPage> {
                 note: note,
                 repository: widget.repository,
               )
+            : note.isFlashcardDeck
+            ? FlashcardDeckPage(
+                note: note,
+                bytes: bytes,
+                repository: widget.repository,
+              )
             : note.isTodoList
             ? TodoListPage(
                 note: note,
@@ -638,6 +646,11 @@ class _LibraryPageState extends State<LibraryPage> {
             choice.markdownTemplate?.render(DateTime.now(), choice.title) ?? '',
           ).encode(),
           paper: 'markdown',
+          placement: placement,
+        ),
+        'flashcards' => await createFlashcardDeck(
+          repository,
+          choice.title,
           placement: placement,
         ),
         'todo' => await createTodoList(
@@ -892,6 +905,12 @@ class _LibraryPageState extends State<LibraryPage> {
                 bytes: bytes,
                 format: destination.note.mediaFormat!,
                 note: destination.note,
+                repository: widget.repository,
+              )
+            : destination.note.isFlashcardDeck
+            ? FlashcardDeckPage(
+                note: destination.note,
+                bytes: bytes,
                 repository: widget.repository,
               )
             : destination.note.isTodoList
@@ -2072,6 +2091,8 @@ class _LibraryPageState extends State<LibraryPage> {
         ? note.mediaFormat!.kind
         : note.isTodoList
         ? 'To-do list'
+        : note.isFlashcardDeck
+        ? 'Flashcard deck'
         : note.isMarkdown
         ? 'Markdown'
         : note.paper == 'pdf'
@@ -2436,6 +2457,10 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
                 DropdownMenuItem(value: 'notebook', child: Text('Notebook')),
                 DropdownMenuItem(value: 'markdown', child: Text('Markdown')),
                 DropdownMenuItem(value: 'todo', child: Text('To-do list')),
+                DropdownMenuItem(
+                  value: 'flashcards',
+                  child: Text('Flashcard deck'),
+                ),
               ],
               onChanged: (value) => setState(() => _type = value!),
             ),

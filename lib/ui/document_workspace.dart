@@ -20,6 +20,7 @@ import '../sync/sync_controller.dart';
 import 'document_tab.dart';
 import 'workspace_chrome.dart';
 import 'editor.dart';
+import 'flashcard_deck_page.dart';
 import 'library.dart';
 import 'keyboard_settings.dart';
 import 'markdown_editor.dart';
@@ -1421,6 +1422,14 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                                           onDeleted: (note) async {
                                             await closeNotebook(note.id);
                                           },
+                                        )
+                                      : _tabs[i].note.isFlashcardDeck
+                                      ? FlashcardDeckPage(
+                                          note: _tabs[i].note,
+                                          bytes: _tabs[i].bytes,
+                                          repository: widget.repository,
+                                          tabController: _tabs[i].controller,
+                                          onLibrary: showLibrary,
                                         )
                                       : _tabs[i].note.isTodoList
                                       ? TodoListPage(

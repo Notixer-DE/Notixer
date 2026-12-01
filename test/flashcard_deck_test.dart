@@ -1,0 +1,118 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fsrs/fsrs.dart' as fsrs;
+import 'package:noter/data/flashcard_deck.dart';
+import 'package:noter/data/flashcard_study.dart';
+import 'package:noter/data/markdown_document.dart';
+import 'package:noter/data/notebook.dart';
+
+void main() {
+  test('reverse cards keep independent IDs after editing the contents', () {
+    FlashcardNote reverse(String answer) => FlashcardNote(
+      id: 'item',
+      kind: FlashcardKind.reverse,
+      prompt: 'Question',
+      answer: answer,
+    );
+    final first = reverse('Answer').cards;
+    final edited = reverse('Updated').cards;
+    expect(first.map((card) => card.id), ['item:forward', 'item:reverse']);
+    expect(edited.map((card) => card.id), first.map((card) => card.id));
+    expect(edited.last.prompt, 'Updated');
+    expect(edited.last.answer, 'Question');
+  });
+
+  test('same-group clozes hide together, with separate cards per group', () {
+    final cloze = FlashcardNote(
+      id: 'cloze',
+      kind: FlashcardKind.cloze,
+      prompt:
+          '{{c1::Rome::city}} is in {{c1::Italy}}. {{c2::Tiber}} flows there.',
+      answer: '',
+    );
+    expect(cloze.cards.map((card) => card.id), [
+      'cloze:cloze:1',
+      'cloze:cloze:2',
+    ]);
+    expect(cloze.cards.first.prompt, '[city] is in […]. Tiber flows there.');
+    expect(cloze.cards.last.prompt, 'Rome is in Italy. […] flows there.');
+    expect(cloze.cards.first.answer, 'Rome is in Italy. Tiber flows there.');
+    expect(
+      () => FlashcardNote(
+        id: 'nested',
+        kind: FlashcardKind.cloze,
+        prompt: '{{c1:: {{c2::nested}} }}',
+        answer: '',
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'FSRS review replay is time-ordered, deterministic and isolated by card',
+    () {
+      final start = DateTime.utc(2026, 12, 1, 10);
+      final again = FlashcardReview(
+        'again',
+        'item:forward',
+        start,
+        fsrs.Rating.again,
+      );
+      final good = FlashcardReview(
+        'good',
+        'item:forward',
+        start.add(const Duration(minutes: 2)),
+        fsrs.Rating.good,
+      );
+      final study = FlashcardStudy([good, again]);
+      expect(study.due('item:reverse'), isNull);
+      expect(
+        study.due('item:forward'),
+        FlashcardStudy([again, good]).due('item:forward'),
+      );
+      final due = study.due('item:forward');
+      final at = start.add(const Duration(days: 1));
+      expect(
+        study
+            .preview('item:forward', fsrs.Rating.again, at)
+            .isBefore(study.preview('item:forward', fsrs.Rating.easy, at)),
+        isTrue,
+      );
+      expect(study.due('item:forward'), due);
+    },
+  );
+
+  test(
+    'native archive roundtrip keeps the card asset during Markdown pruning',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('notixer-deck-');
+      addTearDown(() => directory.delete(recursive: true));
+      final repository = LocalNotebookRepository(directory);
+      final note = await createFlashcardDeck(repository, 'Study');
+      expect(note.isFlashcardDeck, isTrue);
+      final item = FlashcardNote(
+        id: 'content',
+        kind: FlashcardKind.basic,
+        prompt: '質問',
+        answer: 'Antwort',
+        source: const FlashcardSource('source', 'page=2'),
+      );
+      await repository.save(
+        note,
+        await encodeMarkdownAsync(
+          FlashcardDeck([item]).toDocument(),
+          removeOrphanedAssets: true,
+        ),
+      );
+      final copied = await repository.importArchive(
+        await repository.exportArchive(note),
+      );
+      expect(copied.id, isNot(note.id));
+      expect(copied.isFlashcardDeck, isTrue);
+      final roundtrip = FlashcardDeck.fromDocument(
+        MarkdownDocument.decode(await repository.load(copied.id)),
+      );
+      expect(roundtrip.notes.single.toJson(), item.toJson());
+    },
+  );
+}

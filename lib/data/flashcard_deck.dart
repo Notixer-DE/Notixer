@@ -1,0 +1,273 @@
+import 'dart:convert';
+
+import 'markdown_document.dart';
+import 'flashcard_study.dart';
+import 'notebook.dart';
+
+enum FlashcardKind { basic, reverse, cloze }
+
+class FlashcardSource {
+  const FlashcardSource(this.noteId, this.anchor);
+  final String noteId, anchor;
+
+  Map<String, String> toJson() => {'noteId': noteId, 'anchor': anchor};
+
+  factory FlashcardSource.fromJson(Object? value) {
+    if (value case {
+      'noteId': String id,
+      'anchor': String anchor,
+    } when _validId.hasMatch(id) && anchor.length <= 2048) {
+      return FlashcardSource(id, anchor);
+    }
+    throw const FormatException('Invalid flashcard source.');
+  }
+}
+
+final _validId = RegExp(r'^[a-zA-Z0-9_-]{1,120}$');
+final _clozeStart = RegExp(r'\{\{c[0-9]+::', caseSensitive: false);
+final _clozeGroup = RegExp(
+  r'\{\{c([0-9]+)::([^{}]*)\}\}',
+  caseSensitive: false,
+);
+
+typedef Flashcard = ({String id, String prompt, String answer, String hint});
+
+class FlashcardNote {
+  FlashcardNote({
+    required this.id,
+    required this.kind,
+    required this.prompt,
+    required this.answer,
+    this.hint = '',
+    this.source,
+  }) {
+    if (!_validId.hasMatch(id) ||
+        prompt.trim().isEmpty ||
+        prompt.length > 16384 ||
+        answer.length > 16384 ||
+        hint.length > 2048 ||
+        (kind != FlashcardKind.cloze && answer.trim().isEmpty)) {
+      throw const FormatException(
+        'Enter a question and answer within the length limits.',
+      );
+    }
+    if (kind == FlashcardKind.cloze) {
+      _readClozes(prompt);
+    }
+  }
+
+  final String id, prompt, answer, hint;
+  final FlashcardKind kind;
+  final FlashcardSource? source;
+
+  static List<({int group, int start, int end, String text, String hint})>
+  _readClozes(String text) {
+    final clozes = _clozeGroup.allMatches(text).map((match) {
+      final group = int.tryParse(match[1]!);
+      final fields = match[2]!.split('::');
+      if (group == null ||
+          group < 1 ||
+          group > 10000 ||
+          fields.length > 2 ||
+          fields.first.trim().isEmpty) {
+        throw const FormatException(
+          'A cloze needs a positive group and an answer.',
+        );
+      }
+      return (
+        group: group,
+        start: match.start,
+        end: match.end,
+        text: fields.first,
+        hint: fields.length == 2 ? fields.last : '',
+      );
+    }).toList();
+    if (clozes.isEmpty ||
+        clozes.length != _clozeStart.allMatches(text).length) {
+      throw const FormatException(
+        'Use {{c1::answer}} or {{c1::answer::hint}}. Nested clozes are unsupported.',
+      );
+    }
+    return clozes;
+  }
+
+  List<Flashcard> get cards {
+    if (kind != FlashcardKind.cloze) {
+      return [
+        (id: '$id:forward', prompt: prompt, answer: answer, hint: hint),
+        if (kind == FlashcardKind.reverse)
+          (id: '$id:reverse', prompt: answer, answer: prompt, hint: ''),
+      ];
+    }
+    final clozes = _readClozes(prompt);
+    String render(int? hidden) {
+      final output = StringBuffer();
+      var previous = 0;
+      for (final cloze in clozes) {
+        output.write(prompt.substring(previous, cloze.start));
+        output.write(
+          cloze.group != hidden
+              ? cloze.text
+              : cloze.hint.isEmpty
+              ? '[…]'
+              : '[${cloze.hint}]',
+        );
+        previous = cloze.end;
+      }
+      return (output..write(prompt.substring(previous))).toString();
+    }
+
+    return [
+      for (final group
+          in clozes.map((cloze) => cloze.group).toSet().toList()..sort())
+        (
+          id: '$id:cloze:$group',
+          prompt: render(group),
+          answer: render(null),
+          hint: hint,
+        ),
+    ];
+  }
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'kind': kind.name,
+    'prompt': prompt,
+    'answer': answer,
+    if (hint.isNotEmpty) 'hint': hint,
+    if (source != null) 'source': source!.toJson(),
+  };
+
+  factory FlashcardNote.fromJson(Object? value) {
+    if (value case {
+      'id': String id,
+      'kind': String kind,
+      'prompt': String prompt,
+      'answer': String answer,
+    } when value is Map<String, dynamic>) {
+      final type = FlashcardKind.values
+          .where((entry) => entry.name == kind)
+          .firstOrNull;
+      final hint = value['hint'] ?? '';
+      if (type != null && hint is String) {
+        return FlashcardNote(
+          id: id,
+          kind: type,
+          prompt: prompt,
+          answer: answer,
+          hint: hint,
+          source: value['source'] == null
+              ? null
+              : FlashcardSource.fromJson(value['source']),
+        );
+      }
+    }
+    throw const FormatException('Invalid flashcard entry.');
+  }
+}
+
+class FlashcardDeck {
+  FlashcardDeck(
+    Iterable<FlashcardNote> notes, {
+    Iterable<FlashcardReview> reviews = const [],
+  }) : notes = List.unmodifiable(notes),
+       reviews = List.unmodifiable(reviews) {
+    if (this.reviews.map((review) => review.id).toSet().length !=
+        this.reviews.length) {
+      throw const FormatException('The deck contains duplicate reviews.');
+    }
+    if (this.notes.length > 10000 ||
+        this.notes.map((note) => note.id).toSet().length != this.notes.length) {
+      throw const FormatException(
+        'The deck contains too many or duplicate learning items.',
+      );
+    }
+  }
+  static const _asset = 'assets/notixer-flashcard-deck.json';
+  static const _reviewsAsset = 'assets/notixer-flashcard-reviews.json';
+  final List<FlashcardNote> notes;
+  final List<FlashcardReview> reviews;
+
+  MarkdownDocument toDocument() {
+    final data = utf8.encode(
+      jsonEncode({
+        'version': 1,
+        'notes': notes.map((note) => note.toJson()).toList(),
+      }),
+    );
+    if (data.length > MarkdownDocument.maxAssetBytes) {
+      throw const FormatException('The flashcard deck is too large.');
+    }
+    final log = utf8.encode(
+      jsonEncode({
+        'version': 1,
+        'scheduler': 'fsrs-2.0.1-default',
+        'reviews': reviews.map((review) => review.toJson()).toList(),
+      }),
+    );
+    if (log.length > MarkdownDocument.maxAssetBytes) {
+      throw const FormatException('The flashcard review history is too large.');
+    }
+    // Older versions can preserve and sync this archive as Markdown.
+    return MarkdownDocument(
+      '# Flashcard deck\n\n[Deck data]($_asset)\n\n'
+      '[Review history]($_reviewsAsset)\n\n'
+      'Open this file in a Notixer version with flashcard support.\n',
+      {_asset: data, _reviewsAsset: log},
+    );
+  }
+
+  static Iterable<FlashcardReview> _readReviews(MarkdownDocument document) {
+    final bytes = document.assets[_reviewsAsset];
+    if (bytes == null) return const [];
+    final value = jsonDecode(utf8.decode(bytes));
+    if (value case {
+      'version': 1,
+      'scheduler': 'fsrs-2.0.1-default',
+      'reviews': List<dynamic> entries,
+    }) {
+      return entries.map(FlashcardReview.fromJson);
+    }
+    throw const FormatException('Unsupported flashcard review history.');
+  }
+
+  factory FlashcardDeck.fromDocument(MarkdownDocument document) {
+    final bytes = document.assets[_asset];
+    if (bytes == null || bytes.length > MarkdownDocument.maxAssetBytes) {
+      throw const FormatException('Flashcard data is missing or too large.');
+    }
+    final value = jsonDecode(utf8.decode(bytes));
+    if (value case {
+      'version': 1,
+      'notes': List<dynamic> entries,
+    } when entries.length <= 10000) {
+      return FlashcardDeck(
+        entries.map(FlashcardNote.fromJson),
+        reviews: _readReviews(document),
+      );
+    }
+    throw const FormatException('Invalid or unsupported flashcard deck.');
+  }
+}
+
+Future<Notebook> createFlashcardDeck(
+  LocalNotebookRepository repository,
+  String title, {
+  NotebookPlacement placement = const NotebookPlacement(),
+}) {
+  final id = LocalNotebookRepository.newId();
+  final now = DateTime.now();
+  return repository.save(
+    placement.apply(
+      Notebook(
+        id: id,
+        title: title.trim().isEmpty ? 'Untitled deck' : title.trim(),
+        created: now,
+        modified: now,
+        paper: 'markdown',
+        linkPath: '${Notebook.flashcardDeckDirectory}/$id.md',
+      ),
+    ),
+    FlashcardDeck(const []).toDocument().encode(),
+  );
+}
