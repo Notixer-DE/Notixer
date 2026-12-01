@@ -304,11 +304,10 @@ jobs:
           cd release-assets
           test "$(find . -maxdepth 1 -name '*.apk' | wc -l)" -eq 1
           test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" -eq 1
-          test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -eq 3
+          test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -eq 2
           test -f "notixer_${APP_VERSION}_build-${BUILD_NUMBER}.apk"
           test "$(dpkg-deb -f "notixer_${DEB_VERSION}_amd64.deb" Package)" = notixer
           test -f "notixer_${APP_VERSION}_build-${BUILD_NUMBER}_windows-x64.zip"
-          test -f "notixer_${APP_VERSION}_build-${BUILD_NUMBER}_macos-preview.zip"
           test -f "notixer_${APP_VERSION}_build-${BUILD_NUMBER}_ios-unsigned.zip"
           sha256sum -- *.apk *.deb *.zip > SHA256SUMS
           notes="$RUNNER_TEMP/release-notes.md"
@@ -320,7 +319,6 @@ jobs:
           - Android: installable release APK signed with the existing preview key, version code $BUILD_NUMBER.
           - Debian: package for Debian 13, amd64.
           - Windows: x64 ZIP containing notixer.exe and all required runtime files. Extract the entire archive before running notixer.exe.
-          - macOS: ad hoc signed preview app. Standard distribution through Gatekeeper requires a Developer ID signature and notarization.
           - iOS/iPadOS: unsigned arm64 build for inspection. Installation on a device requires Apple signing and provisioning.
           - Optional end-to-end encrypted sync through the self-hosted Notixer server. See docs/sync-server.md.
           - Google Drive support has been removed. Back up existing cloud copies locally; they are not imported or deleted automatically.

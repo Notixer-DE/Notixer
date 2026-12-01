@@ -1,14 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 /// Portable UI choices, independent of window dimensions and device identity.
-class DisplayPreferences {
+class DisplayPreferences extends ChangeNotifier {
   DisplayPreferences(this.file);
   final File file;
   Map<String, dynamic> _values = {};
   Future<void>? _loading;
   Future<void> _queue = Future.value();
-  Future<void> load() => _loading ??= _readSafely();
+  Future<void> load() =>
+      _loading ??= _readSafely().whenComplete(notifyListeners);
   Future<void> _readSafely() async {
     try {
       await _read();
@@ -70,6 +73,9 @@ class DisplayPreferences {
 
   bool flag(String key, bool fallback) =>
       _values[key] is bool ? _values[key] as bool : fallback;
+  bool get showPdfPageRulers => flag('showPdfPageRulers', false);
+
+  Future<void> setPdfPageRulers(bool show) => set('showPdfPageRulers', show);
   double zoom(String key) =>
       _values[key] is num ? (_values[key] as num).toDouble().clamp(.7, 2.5) : 1;
   Future<void> set(String key, Object value) {
@@ -85,6 +91,7 @@ class DisplayPreferences {
       );
       await temporary.rename(file.path);
       _values = next;
+      notifyListeners();
     });
     _queue = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
