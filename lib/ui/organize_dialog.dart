@@ -94,7 +94,7 @@ class _OrganizeDialogState extends State<OrganizeDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('Folders and tags'),
+    title: const Text('Folder and tags'),
     content: SizedBox(
       width: 380,
       child: Column(

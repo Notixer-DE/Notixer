@@ -1476,7 +1476,9 @@ class _LibraryPageState extends State<LibraryPage> {
                                               : () => setState(
                                                   () => _selecting = true,
                                                 ),
-                                          icon: const Icon(Icons.select_all),
+                                          icon: const Icon(
+                                            Icons.check_box_outlined,
+                                          ),
                                         ),
                                       PopupMenuButton<_FileSort>(
                                         tooltip: 'Sort files',
@@ -2053,7 +2055,7 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget _noteActions(Notebook note) => PopupMenuButton<String>(
     tooltip: _isOpen(note)
         ? 'Open note: actions available after closing the tab'
-        : 'Note actions',
+        : 'File actions',
     enabled: !_busy && !_isOpen(note),
     onSelected: (value) => switch (value) {
       'accept-conflict' => _resolveSettingConflict(note, accept: true),
@@ -2080,12 +2082,10 @@ class _LibraryPageState extends State<LibraryPage> {
         const PopupMenuItem(value: 'preview', child: Text('Preview')),
       PopupMenuItem(
         value: 'export',
-        child: Text(
-          note.isTodoList ? 'Export as Notixer file (.noter)' : 'Export file',
-        ),
+        child: Text(note.isTodoList ? 'Export Notixer archive' : 'Export file'),
       ),
       const PopupMenuItem(value: 'rename', child: Text('Rename')),
-      const PopupMenuItem(value: 'organize', child: Text('Folders and tags')),
+      const PopupMenuItem(value: 'organize', child: Text('Folder and tags')),
       const PopupMenuItem(value: 'history', child: Text('Version history')),
       const PopupMenuItem(value: 'delete', child: Text('Delete')),
     ],
@@ -2128,7 +2128,7 @@ class _LibraryPageState extends State<LibraryPage> {
       ...note.tags.map((tag) => '#$tag'),
     ].join(' · ');
     final type = note.isMedia
-        ? note.mediaFormat!.kind
+        ? note.mediaFormat!.kindLabel
         : note.isTodoList
         ? 'To-do list'
         : note.isMarkdown
@@ -2467,7 +2467,7 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
   Widget build(BuildContext context) {
     final templateName = switch (_type) {
       'notebook' when _pdfTemplate != null =>
-        '${_pdfTemplate!.name} · ${_pdfTemplate!.pageCount} Pages',
+        '${_pdfTemplate!.name} · ${_pdfTemplate!.pageCount} ${_pdfTemplate!.pageCount == 1 ? 'page' : 'pages'}',
       'markdown' => _markdownTemplate?.name,
       _ => null,
     };
@@ -2608,7 +2608,7 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
 class _TitleDialog extends StatefulWidget {
   const _TitleDialog({
     required this.initial,
-    this.title = 'Rename note',
+    this.title = 'Rename file',
     this.label = 'Title',
     this.submitLabel = 'Save',
   });

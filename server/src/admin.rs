@@ -131,16 +131,21 @@ struct AdminAccount {
     devices: Vec<AdminDevice>,
 }
 
+pub(crate) const ADMIN_SESSION_COOKIE: &str = "notixer_admin_session";
+const LEGACY_SESSION_COOKIE: &str = "noter_admin_session";
+
+fn session_cookie_hash(headers: &HeaderMap, name: &str) -> Option<String> {
+    let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
+    cookies.split(';').find_map(|cookie| {
+        let (key, token) = cookie.trim().split_once('=')?;
+        (key == name && crate::api::valid_id(token))
+            .then(|| hex::encode(Sha256::digest(token.as_bytes())))
+    })
+}
+
 fn get_session_hash(headers: &HeaderMap) -> Option<String> {
-    let cookie_header = headers.get(header::COOKIE)?.to_str().ok()?;
-    for cookie in cookie_header.split(';') {
-        if let Some(("noter_admin_session", token)) = cookie.trim().split_once('=')
-            && crate::api::valid_id(token)
-        {
-            return Some(hex::encode(Sha256::digest(token.as_bytes())));
-        }
-    }
-    None
+    session_cookie_hash(headers, ADMIN_SESSION_COOKIE)
+        .or_else(|| session_cookie_hash(headers, LEGACY_SESSION_COOKIE))
 }
 
 pub(crate) async fn authenticate_admin(
@@ -256,7 +261,7 @@ async fn login(
     }
 
     let cookie_val = format!(
-        "noter_admin_session={session_token}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age={}{}",
+        "{ADMIN_SESSION_COOKIE}={session_token}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age={}{}",
         7 * 24 * 3600,
         secure_cookie(&headers),
     );
@@ -283,26 +288,27 @@ async fn login(
     responses((status = 200, body = ApiStatus, headers(("Set-Cookie" = String, description = "Clears the admin session cookie"))))
 )]
 async fn logout(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response, StatusCode> {
-    if let Some(token) = get_session_hash(&headers) {
-        ctx.db
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "DELETE FROM admin_sessions WHERE token_hash=$1",
-                vec![token.into()],
-            ))
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-
     let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&format!(
-            "noter_admin_session=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0{}",
+    for name in [ADMIN_SESSION_COOKIE, LEGACY_SESSION_COOKIE] {
+        if let Some(token) = session_cookie_hash(&headers, name) {
+            ctx.db
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "DELETE FROM admin_sessions WHERE token_hash=$1",
+                    vec![token.into()],
+                ))
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+        let expired = format!(
+            "{name}=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0{}",
             secure_cookie(&headers),
-        ))
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-    );
+        );
+        resp_headers.append(
+            header::SET_COOKIE,
+            HeaderValue::from_str(&expired).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        );
+    }
 
     Ok((resp_headers, Json(ApiStatus { ok: true })).into_response())
 }
@@ -773,6 +779,32 @@ async fn unrevoke_device(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_admin_cookie_takes_precedence_over_the_legacy_name() {
+        let old_token = "a".repeat(64);
+        let new_token = "b".repeat(64);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!("{LEGACY_SESSION_COOKIE}={old_token}")).unwrap(),
+        );
+        assert_eq!(
+            get_session_hash(&headers),
+            Some(hex::encode(Sha256::digest(old_token.as_bytes())))
+        );
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!(
+                "{LEGACY_SESSION_COOKIE}={old_token}; {ADMIN_SESSION_COOKIE}={new_token}"
+            ))
+            .unwrap(),
+        );
+        assert_eq!(
+            get_session_hash(&headers),
+            Some(hex::encode(Sha256::digest(new_token.as_bytes())))
+        );
+    }
 
     #[test]
     fn password_hashes_and_verifies() {

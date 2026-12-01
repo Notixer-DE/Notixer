@@ -1669,7 +1669,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                       title: Text(note.title),
                       subtitle: Text(
                         note.isMedia
-                            ? note.mediaFormat!.kind
+                            ? note.mediaFormat!.kindLabel
                             : note.isMarkdown
                             ? 'Markdown'
                             : 'PDF / handwriting',
@@ -1779,7 +1779,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
         'application/zip',
       );
       if (mounted && path) {
-        _exportFeedback('Note exported as a .noter file.');
+        _exportFeedback('Notixer archive exported.');
       }
       return;
     }
@@ -2254,7 +2254,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                           alignment: Alignment.centerLeft,
                           child: DocumentTypeBadge(
                             note.isMedia
-                                ? note.mediaFormat!.kind
+                                ? note.mediaFormat!.kindLabel
                                 : note.isTodoList
                                 ? 'To-do list'
                                 : note.isMarkdown
@@ -2674,7 +2674,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                         ),
                         PopupMenuButton<String>(
                           tooltip: widget.tabController == null
-                              ? 'Note actions'
+                              ? 'File actions'
                               : 'File menu',
                           onSelected: (value) {
                             if (value == 'knowledge') {
@@ -2706,7 +2706,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                             ),
                             const PopupMenuItem(
                               value: 'organize',
-                              child: Text('Folders and tags'),
+                              child: Text('Folder and tags'),
                             ),
                             const PopupMenuDivider(),
                             if (_source || widget.tabController == null)
@@ -2731,7 +2731,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                             ),
                             const PopupMenuItem(
                               value: 'rescue',
-                              child: Text('Export as Notixer file (.noter)'),
+                              child: Text('Export Notixer archive'),
                             ),
                             const PopupMenuDivider(),
                             if (widget.tabController == null)

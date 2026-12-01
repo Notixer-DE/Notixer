@@ -98,7 +98,7 @@ def main():
                     assert exc.code == 401
             with browser.open(f"http://{address}/admin/api/me", timeout=30) as response:
                 assert json.load(response) == {"authenticated": True, "username": "admin"}
-            cookie = next(c.value for c in cookies if c.name == "noter_admin_session")
+            cookie = next(c.value for c in cookies if c.name == "notixer_admin_session")
             saved_hash = run("exec", "-T", "postgres", "psql", "-U", "notixer", "-d", "notixer",
                              "-Atc", "SELECT token_hash FROM admin_sessions").strip()
             assert saved_hash == hashlib.sha256(cookie.encode()).hexdigest()

@@ -215,7 +215,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
                                 ? 'Restoring creates a new copy. Versions stay on this device. '
                                       'The app keeps up to 20 versions or 512 MiB per note, '
                                       'including a copy before sync replaces a file.'
-                                : 'Deleted notes stay on this device until you empty the trash. '
+                                : 'Deleted files stay on this device until you empty the trash. '
                                       'Restoring creates a separate copy and keeps the trash entry.',
                           ),
                         ),

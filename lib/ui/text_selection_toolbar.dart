@@ -2,6 +2,7 @@ import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
 import '../editor/operations.dart' show addTapes;
 import 'drawing_color_swatch.dart';
+import 'drawing_palette.dart';
 import 'noter_theme.dart';
 import 'workspace_chrome.dart';
 
@@ -106,13 +107,6 @@ class NoterTextSelectionToolbar extends StatefulWidget {
 }
 
 class _NoterTextSelectionToolbarState extends State<NoterTextSelectionToolbar> {
-  static const _colors = [
-    (NoterTheme.markupYellow, 'Yellow'),
-    (NoterTheme.markupPink, 'Pink'),
-    (NoterTheme.markupBlue, 'Blue'),
-    (NoterTheme.markupGreen, 'Green'),
-    (Color(0xff169fb8), 'Turquoise'),
-  ];
   Color _selectedColor = NoterTheme.markupYellow;
   PdfViewerController get viewer => widget.viewer;
   PdfEditingController get editing => widget.editing;
@@ -198,15 +192,15 @@ class _NoterTextSelectionToolbarState extends State<NoterTextSelectionToolbar> {
                           height: 26,
                           child: VerticalDivider(width: 1),
                         ),
-                        for (final (color, name) in _colors)
+                        for (final (name, value) in drawingPalette)
                           IconButton(
                             tooltip: 'Markup color · $name',
-                            isSelected: _selectedColor == color,
+                            isSelected: _selectedColor == Color(value),
                             onPressed: () =>
-                                setState(() => _selectedColor = color),
+                                setState(() => _selectedColor = Color(value)),
                             icon: DrawingColorSwatch(
-                              color,
-                              selected: _selectedColor == color,
+                              Color(value),
+                              selected: _selectedColor == Color(value),
                             ),
                           ),
                       ],
