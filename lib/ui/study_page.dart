@@ -46,13 +46,18 @@ class _CardStudyItem extends StudyItem {
 
 class _IndexedDeck {
   _IndexedDeck(this.note, this.deck)
-    : schedule = FlashcardStudy(deck.reviews),
+    : schedule = FlashcardStudy(deck.reviews, profile: deck.profile),
       cards = [for (final item in deck.notes) ...item.cards];
 
   final Notebook note;
   final FlashcardDeck deck;
   final FlashcardStudy schedule;
   final List<Flashcard> cards;
+
+  Iterable<Flashcard> due(DateTime now) {
+    final queued = schedule.dueCards(cards.map((card) => card.id), now).toSet();
+    return cards.where((card) => queued.contains(card.id));
+  }
 }
 
 Future<(List<StudyItem>, List<String>, int)> loadStudyQueue(
@@ -96,9 +101,7 @@ class _StudyIndex {
               decks[note.id] = cached;
             } else {
               final bytes = await repository.load(note.id);
-              final deck = FlashcardDeck.fromDocument(
-                await decodeMarkdownAsync(bytes),
-              );
+              final (_, deck) = await decodeFlashcardDeck(bytes);
               if (cancelled?.call() == true) return;
               decks[note.id] = _IndexedDeck(note, deck);
             }
@@ -135,10 +138,8 @@ class _StudyIndex {
       }
     }
     for (final entry in decks.values) {
-      for (final card in entry.cards) {
-        if (entry.schedule.due(card.id)?.isAfter(now) != true) {
-          tasks.add(_CardStudyItem(entry.note, card, entry.schedule));
-        }
+      for (final card in entry.due(now)) {
+        tasks.add(_CardStudyItem(entry.note, card, entry.schedule));
       }
     }
     return tasks..sort((a, b) {
@@ -336,14 +337,14 @@ class _StudyPageState extends State<StudyPage> {
       return false;
     }
     final bytes = await repository.load(note.id);
-    final document = await decodeMarkdownAsync(bytes);
-    final deck = FlashcardDeck.fromDocument(document);
+    final (_, deck) = await decodeFlashcardDeck(bytes);
     final current = _IndexedDeck(note, deck);
     _index.decks[note.id] = current;
-    final card = current.cards
+    final card = current
+        .due(_now)
         .where((card) => card.id == entry.itemId)
         .firstOrNull;
-    if (card == null || current.schedule.due(card.id)?.isAfter(_now) == true) {
+    if (card == null) {
       return false;
     }
     if (!mounted) return null;
@@ -365,11 +366,13 @@ class _StudyPageState extends State<StudyPage> {
       card.id,
       _now.toUtc(),
       rating,
+      profile: deck.profile,
     );
     final updated = FlashcardDeck(
       deck.notes,
       reviews: [...deck.reviews, review],
       assets: deck.assets,
+      profile: deck.profile,
     );
     final saved = await repository.saveFlashcardDeck(
       note,

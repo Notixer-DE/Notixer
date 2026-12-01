@@ -161,11 +161,12 @@ class _FlashcardCaptureDialogState extends State<_FlashcardCaptureDialog> {
           throw const FormatException('Choose an available deck.');
         }
         final raw = await repo.load(latest.id);
-        final old = FlashcardDeck.fromDocument(await decodeMarkdownAsync(raw));
+        final (_, old) = await decodeFlashcardDeck(raw);
         final changed = FlashcardDeck(
           [...old.notes, item],
           reviews: old.reviews,
           assets: old.assets,
+          profile: old.profile,
         );
         saved = await repo.saveFlashcardDeck(
           latest,

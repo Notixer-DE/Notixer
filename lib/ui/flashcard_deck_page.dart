@@ -7,14 +7,15 @@ import '../data/anki_export.dart';
 import '../data/anki_import.dart';
 import '../data/file_gateway.dart';
 import '../data/flashcard_deck.dart';
+import '../data/flashcard_profile.dart';
 import '../data/flashcard_study.dart';
 import '../data/flashcard_table.dart';
 import '../data/keyboard_shortcuts.dart';
-import '../data/markdown_document.dart';
 import '../data/markdown_session.dart';
 import '../data/notebook.dart';
 import 'document_tab.dart';
 import 'flashcard_capture_dialog.dart';
+import 'flashcard_profile_dialog.dart';
 import 'flashcard_review_dialog.dart';
 import 'workspace_chrome.dart';
 
@@ -78,9 +79,8 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
 
   Future<void> _load() async {
     try {
-      final document = await decodeMarkdownAsync(widget.bytes);
+      final (document, deck) = await decodeFlashcardDeck(widget.bytes);
       if (!mounted) return;
-      final deck = FlashcardDeck.fromDocument(document);
       final session = MarkdownSession(
         widget.note,
         document,
@@ -116,8 +116,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
           .firstOrNull;
       if (note == null) throw StateError('The deck was removed.');
       final bytes = await widget.repository.load(note.id);
-      final document = await decodeMarkdownAsync(bytes);
-      final deck = FlashcardDeck.fromDocument(document);
+      final (document, deck) = await decodeFlashcardDeck(bytes);
       if (!mounted || session.dirty || _busy) return;
       final selected = _selected?.id;
       setState(() {
@@ -159,6 +158,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     Iterable<FlashcardNote> notes, {
     Iterable<FlashcardReview>? reviews,
     Map<String, Uint8List>? assets,
+    FlashcardProfile? profile,
   }) async {
     final session = _session;
     if (_busy || session == null) return false;
@@ -171,6 +171,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
         notes,
         reviews: reviews ?? _deck!.reviews,
         assets: assets ?? _deck!.assets,
+        profile: profile ?? _deck!.profile,
       );
       if (!await session.saveDocument(updated.toDocument())) {
         if (mounted) setState(() => _error = session.error);
@@ -237,20 +238,15 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
   Future<void> _study() async {
     final deck = _deck;
     if (_busy || deck == null) return;
-    final schedule = FlashcardStudy(deck.reviews);
+    final schedule = FlashcardStudy(deck.reviews, profile: deck.profile);
     final started = DateTime.now().toUtc();
-    final ready =
-        [
-          for (final note in deck.notes)
-            for (final card in note.cards)
-              if (schedule.due(card.id)?.isAfter(started) != true) card,
-        ]..sort((a, b) {
-          final first = schedule.due(a.id);
-          final second = schedule.due(b.id);
-          if (first == null) return second == null ? a.id.compareTo(b.id) : 1;
-          if (second == null) return -1;
-          return first.compareTo(second);
-        });
+    final cards = {
+      for (final item in deck.notes)
+        for (final card in item.cards) card.id: card,
+    };
+    final ready = [
+      for (final id in schedule.dueCards(cards.keys, started)) cards[id]!,
+    ];
     if (ready.isEmpty) {
       ScaffoldMessenger.of(
         context,
@@ -276,6 +272,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
         card.id,
         DateTime.now().toUtc(),
         rating,
+        profile: current.profile,
       );
       if (!await _save(current.notes, reviews: [...current.reviews, review])) {
         return;
@@ -302,6 +299,13 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
         ),
       );
     }
+  }
+
+  Future<void> _learningProfile() async {
+    final deck = _deck;
+    if (deck == null || _busy) return;
+    final chosen = await showFlashcardProfile(context, deck.profile);
+    if (chosen != null && mounted) await _save(_deck!.notes, profile: chosen);
   }
 
   Future<void> _importTable() async {
@@ -602,6 +606,8 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
                 await _importTable();
               } else if (action == 'reload') {
                 await _refreshDeck();
+              } else if (action == 'profile') {
+                await _learningProfile();
               } else if (action == 'importAnki') {
                 await _importAnki();
               } else if (action == 'exportAnki') {
@@ -612,6 +618,10 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'reload', child: Text('Reload deck')),
+              const PopupMenuItem(
+                value: 'profile',
+                child: Text('Learning profile'),
+              ),
               const PopupMenuItem(
                 value: 'importAnki',
                 child: Text('Import Anki package'),

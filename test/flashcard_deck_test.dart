@@ -4,10 +4,54 @@ import 'package:fsrs/fsrs.dart' as fsrs;
 import 'package:noter/data/flashcard_deck.dart';
 import 'package:noter/data/flashcard_study.dart';
 import 'package:noter/data/knowledge.dart';
+import 'package:noter/data/library_backup.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 
 void main() {
+  test(
+    'restoring a library reconnects card sources to the restored copies',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'noter-deck-restore-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final repository = LocalNotebookRepository(directory);
+      final source = await repository.create(
+        'Original notes',
+        MarkdownDocument('Background').encode(),
+        paper: 'markdown',
+      );
+      final deck = await createFlashcardDeck(
+        repository,
+        'Study',
+        notes: [
+          FlashcardNote(
+            id: 'item',
+            kind: FlashcardKind.basic,
+            prompt: 'Question',
+            answer: 'Answer',
+            source: FlashcardSource(source.id, 'line=1'),
+          ),
+        ],
+      );
+      final store = LibraryBackup(repository);
+      final restored = await store.restore(await store.snapshot());
+      final copy = restored.singleWhere((note) => note.isFlashcardDeck);
+      final sourceCopy = restored.singleWhere((note) => !note.isFlashcardDeck);
+      final (_, restoredDeck) = await decodeFlashcardDeck(
+        await repository.load(copy.id),
+      );
+      final (_, originalDeck) = await decodeFlashcardDeck(
+        await repository.load(deck.id),
+      );
+      expect(copy.id, isNot(deck.id));
+      expect(restoredDeck.notes.single.source!.noteId, sourceCopy.id);
+      expect(restoredDeck.notes.single.source!.anchor, 'line=1');
+      expect(originalDeck.notes.single.source!.noteId, source.id);
+    },
+  );
+
   test('reverse cards keep independent IDs after editing the contents', () {
     FlashcardNote reverse(String answer) => FlashcardNote(
       id: 'item',

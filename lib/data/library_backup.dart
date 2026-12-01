@@ -17,6 +17,7 @@ import 'ink.dart';
 import 'drawing_preferences.dart';
 import 'display_preferences.dart';
 import 'keyboard_shortcuts.dart';
+import 'flashcard_deck.dart';
 
 /// Complete, checksummed snapshots, separate from bounded per-note history.
 /// Restore creates a namespaced collection of copies, never overwrites notes.
@@ -157,6 +158,7 @@ class LibraryBackup {
         await _decodeNote(entry.value, linkIds),
     ];
     final namespace = 'restored-${LocalNotebookRepository.newId()}';
+    final noteIds = <String, String>{};
     final paths = <String>{};
     for (final (note, _, _) in decoded) {
       if (!MarkdownDocument.safePath('$namespace/${note.documentPath}')) {
@@ -164,6 +166,19 @@ class LibraryBackup {
       }
       if (!paths.add(note.documentPath)) {
         throw const FormatException('Ambiguous document paths in backup.');
+      }
+      if (noteIds.containsKey(note.id)) {
+        throw const FormatException('Ambiguous document IDs in backup.');
+      }
+      noteIds[note.id] = LocalNotebookRepository.newId();
+    }
+    for (final (index, (note, payload, ink)) in decoded.indexed) {
+      if (note.isFlashcardDeck) {
+        decoded[index] = (
+          note,
+          await remapFlashcardSources(payload, noteIds),
+          ink,
+        );
       }
     }
     Map<String, dynamic>? settings;
@@ -247,7 +262,7 @@ class LibraryBackup {
         folderIds[note.folderId!] = folder.id;
       }
       final copy = Notebook(
-        id: LocalNotebookRepository.newId(),
+        id: noteIds[note.id]!,
         title: note.title,
         created: note.created,
         modified: note.modified,

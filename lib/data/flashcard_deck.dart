@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
 import 'markdown_document.dart';
 import 'flashcard_study.dart';
+import 'flashcard_profile.dart';
 import 'media.dart';
 import 'notebook.dart';
 
@@ -247,13 +249,57 @@ class FlashcardNote {
     }
     throw const FormatException('Invalid flashcard entry.');
   }
+
+  FlashcardNote withSource(FlashcardSource source) => FlashcardNote(
+    id: id,
+    kind: kind,
+    prompt: prompt,
+    answer: answer,
+    hint: hint,
+    source: source,
+    externalId: externalId,
+    tags: tags,
+    promptAssets: promptAssets,
+    answerAssets: answerAssets,
+  );
 }
+
+Future<(MarkdownDocument, FlashcardDeck)> decodeFlashcardDeck(
+  Uint8List bytes,
+) => Isolate.run(() {
+  final document = MarkdownDocument.decode(bytes);
+  return (document, FlashcardDeck.fromDocument(document));
+}, debugName: 'noter:decode-flashcard-deck');
+
+Future<Uint8List> remapFlashcardSources(
+  Uint8List bytes,
+  Map<String, String> noteIds,
+) => Isolate.run(() {
+  final deck = FlashcardDeck.fromDocument(MarkdownDocument.decode(bytes));
+  var changed = false;
+  final notes = deck.notes.map((item) {
+    final source = item.source;
+    final mapped = noteIds[source?.noteId];
+    if (mapped == null || source == null) return item;
+    changed = true;
+    return item.withSource(FlashcardSource(mapped, source.anchor));
+  }).toList();
+  return changed
+      ? FlashcardDeck(
+          notes,
+          reviews: deck.reviews,
+          assets: deck.assets,
+          profile: deck.profile,
+        ).toDocument().encode()
+      : bytes;
+}, debugName: 'noter:remap-flashcard-sources');
 
 class FlashcardDeck {
   FlashcardDeck(
     Iterable<FlashcardNote> notes, {
     Iterable<FlashcardReview> reviews = const [],
     Map<String, Uint8List> assets = const {},
+    this.profile = FlashcardProfile.standard,
   }) : notes = List.unmodifiable(notes),
        reviews = List.unmodifiable(reviews) {
     if (this.reviews.map((review) => review.id).toSet().length !=
@@ -295,12 +341,14 @@ class FlashcardDeck {
   final List<FlashcardNote> notes;
   final List<FlashcardReview> reviews;
   late final Map<String, Uint8List> assets;
+  final FlashcardProfile profile;
 
   MarkdownDocument toDocument() {
     final data = utf8.encode(
       jsonEncode({
         'version': 1,
         'notes': notes.map((note) => note.toJson()).toList(),
+        if (profile != FlashcardProfile.standard) 'profile': profile.toJson(),
       }),
     );
     if (data.length > MarkdownDocument.maxAssetBytes) {
@@ -389,6 +437,9 @@ class FlashcardDeck {
         entries.map(FlashcardNote.fromJson),
         reviews: _readReviews(document),
         assets: document.assets,
+        profile: value['profile'] == null
+            ? FlashcardProfile.standard
+            : FlashcardProfile.fromJson(value['profile']),
       );
     }
     throw const FormatException('Invalid or unsupported flashcard deck.');

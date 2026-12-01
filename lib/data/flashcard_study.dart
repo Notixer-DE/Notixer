@@ -1,14 +1,24 @@
+import 'dart:convert';
+
 import 'package:fsrs/fsrs.dart' as fsrs;
+
+import 'flashcard_profile.dart';
 
 /// Persist the inputs to FSRS so scheduling is reproducible with a controlled
 /// clock. Native PDF review history uses its own existing rating model.
 class FlashcardReview {
-  const FlashcardReview(this.id, this.cardId, this.at, fsrs.Rating this.rating)
-    : undoes = null;
+  const FlashcardReview(
+    this.id,
+    this.cardId,
+    this.at,
+    fsrs.Rating this.rating, {
+    this.profile,
+  }) : undoes = null;
 
   FlashcardReview.undo(this.id, this.at, FlashcardReview review)
     : cardId = review.cardId,
       rating = null,
+      profile = null,
       undoes = review.id {
     if (review.rating == null || id == review.id) {
       throw ArgumentError('An undo must refer to a different rating event.');
@@ -16,12 +26,14 @@ class FlashcardReview {
   }
 
   const FlashcardReview._undo(this.id, this.cardId, this.at, this.undoes)
-    : rating = null;
+    : rating = null,
+      profile = null;
 
   final String id, cardId;
   final DateTime at;
   final fsrs.Rating? rating;
   final String? undoes;
+  final FlashcardProfile? profile;
 
   Map<String, Object> toJson() => {
     'id': id,
@@ -29,6 +41,7 @@ class FlashcardReview {
     'at': at.toUtc().toIso8601String(),
     if (rating case final score?) 'rating': score.name,
     'undoes': ?undoes,
+    'profile': ?profile?.toJson(),
   };
 
   factory FlashcardReview.fromJson(Object? value) {
@@ -44,7 +57,15 @@ class FlashcardReview {
             .firstOrNull;
         final target = value['undoes'];
         if (score != null && target == null) {
-          return FlashcardReview(id, card, time, score);
+          return FlashcardReview(
+            id,
+            card,
+            time,
+            score,
+            profile: value['profile'] == null
+                ? null
+                : FlashcardProfile.fromJson(value['profile']),
+          );
         }
         if (value['rating'] == null &&
             target is String &&
@@ -60,8 +81,10 @@ class FlashcardReview {
 }
 
 class FlashcardStudy {
-  FlashcardStudy(Iterable<FlashcardReview> reviews)
-    : _scheduler = fsrs.Scheduler(enableFuzzing: false) {
+  FlashcardStudy(
+    Iterable<FlashcardReview> reviews, {
+    this.profile = FlashcardProfile.standard,
+  }) {
     final reverted = {
       for (final review in reviews)
         if (review.undoes case final target?) (review.cardId, target),
@@ -79,23 +102,43 @@ class FlashcardStudy {
             return time != 0 ? time : left.id.compareTo(right.id);
           });
     for (final review in ordered) {
+      _active.add(review);
+      _firstRatedAt.putIfAbsent(review.cardId, () => review.at);
       _schedules[review.cardId] = _next(
         review.cardId,
         review.rating!,
         review.at,
+        review.profile ?? FlashcardProfile.standard,
       );
     }
   }
 
-  final fsrs.Scheduler _scheduler;
+  final FlashcardProfile profile;
+  final _schedulers = <String, fsrs.Scheduler>{};
   final _schedules = <String, fsrs.Card>{};
+  final _active = <FlashcardReview>[];
+  final _firstRatedAt = <String, DateTime>{};
   DateTime? due(String cardId) => _schedules[cardId]?.due;
   bool isRetry(String cardId) => switch (_schedules[cardId]?.state) {
     fsrs.State.learning || fsrs.State.relearning => true,
     _ => false,
   };
 
-  fsrs.Card _next(String cardId, fsrs.Rating rating, DateTime now) => _scheduler
+  fsrs.Card _next(
+    String cardId,
+    fsrs.Rating rating,
+    DateTime now,
+    FlashcardProfile profile,
+  ) => _schedulers
+      .putIfAbsent(
+        jsonEncode([
+          profile.retention,
+          profile.maximumDays,
+          profile.learningMinutes,
+          profile.relearningMinutes,
+        ]),
+        profile.scheduler,
+      )
       .reviewCard(
         _schedules[cardId] ?? fsrs.Card(cardId: 0, due: now.toUtc()),
         rating,
@@ -104,5 +147,62 @@ class FlashcardStudy {
       .card;
 
   DateTime preview(String cardId, fsrs.Rating rating, DateTime at) =>
-      _next(cardId, rating, at).due;
+      _next(cardId, rating, at, profile).due;
+
+  List<String> dueCards(Iterable<String> cardIds, DateTime now) {
+    final today = now.toLocal();
+    final hour = profile.dayStartHour;
+    final day = today.hour < hour ? today.day - 1 : today.day;
+    final start = DateTime(today.year, today.month, day, hour);
+    final tomorrow = DateTime(today.year, today.month, day + 1, hour);
+    bool todayOnly(DateTime value) =>
+        !value.isBefore(start) && value.isBefore(tomorrow);
+    final valid = cardIds.toSet();
+    final reviewed = {
+      for (final review in _active)
+        if (valid.contains(review.cardId) && todayOnly(review.at))
+          review.cardId,
+    };
+    final newToday = reviewed
+        .where((id) => todayOnly(_firstRatedAt[id]!))
+        .length;
+    var newLeft = profile.newPerDay - newToday;
+    var reviewsLeft = profile.reviewsPerDay - (reviewed.length - newToday);
+    final siblingsSeen = <String, String>{
+      for (final id in reviewed) id.split(':').first: id,
+    };
+    final candidates =
+        valid.where((id) => due(id)?.isAfter(now) != true).toList()
+          ..sort((a, b) {
+            if (isRetry(a) != isRetry(b)) return isRetry(a) ? -1 : 1;
+            final first = due(a), second = due(b);
+            if (first == null && second != null) return 1;
+            if (first != null && second == null) return -1;
+            final time = first == null ? 0 : first.compareTo(second!);
+            return time != 0 ? time : a.compareTo(b);
+          });
+    final result = <String>[];
+    final includedFamilies = <String>{};
+    for (final id in candidates) {
+      final family = id.split(':').first;
+      final sibling = siblingsSeen[family];
+      if (profile.burySiblings &&
+          ((sibling != null && !reviewed.contains(id)) ||
+              includedFamilies.contains(family))) {
+        continue;
+      }
+      if (!isRetry(id) && !reviewed.contains(id)) {
+        if (due(id) == null) {
+          if (newLeft <= 0) continue;
+          newLeft--;
+        } else {
+          if (reviewsLeft <= 0) continue;
+          reviewsLeft--;
+        }
+      }
+      result.add(id);
+      includedFamilies.add(family);
+    }
+    return result;
+  }
 }
