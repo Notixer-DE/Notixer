@@ -2,7 +2,7 @@
 
 Notixer is an offline-first notes and knowledge management app for Android, Linux and Windows. It combines handwriting, PDF annotations, Markdown, quick to-dos and study tools, with optional self-hosted end-to-end encrypted sync.
 
-**Platforms:** Android 8 or later (API 26), Debian 13 (amd64), and Windows (x64).
+**Platforms:** Android 8 or later (API 26), Debian 13 (amd64), Windows (x64), and a macOS preview. iOS and iPadOS builds require Apple signing and provisioning for device installation.
 
 > [!NOTE]
 > This project was developed with AI assistance. Review the code, features and configuration before relying on it for production use. Keep external backups of important notes.
@@ -105,7 +105,7 @@ See the [workspace walkthrough and acceptance checklist](docs/workspace.md) for 
 
 ## Install and build
 
-Download Android APKs, Debian packages, Windows ZIPs, and checksums from [GitHub Releases](https://github.com/Notixer-DE/Notixer/releases/latest).
+Download Android APKs, Debian packages, Windows ZIPs, the macOS preview, unsigned iOS builds and checksums from [GitHub Releases](https://github.com/Notixer-DE/Notixer/releases/latest). See [Apple platform builds](docs/apple-builds.md) for signing and installation details.
 
 Use Flutter **3.44.0** / Dart **3.12**:
 
@@ -174,8 +174,6 @@ Images open in a zoomable viewer. Android plays voice/audio in the app with paus
 Media is stored in version-5 notebook archives and participates in tags, folders, sync, backups, history and trash recovery. Existing PDF/Markdown archives retain their previous formats. Update every connected device to a media-aware version before using the expanded library sync.
 
 Sync reuses local winners instead of downloading unchanged payloads, transfers up to four encrypted blocks concurrently, validates and reuses downloaded blocks, and shares one revision-list snapshot across the document and preference phases. Attachment archives have deterministic timestamps so unchanged source/attachments do not create false revisions. Automatic preference sync checks a local fingerprint before processing payloads or discovering revisions; explicit full sync always checks remote changes.
-
-Apple platform build and signing instructions are available in [Apple platform builds](docs/apple-builds.md).
 
 ## License
 

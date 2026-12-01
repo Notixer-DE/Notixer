@@ -1,17 +1,22 @@
 name: Apple builds
 
 on:
-  pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      build_number:
+        type: string
+        required: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: apple-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  APP_VERSION: ${{ inputs.version }}
+  BUILD_NUMBER: ${{ inputs.build_number }}
+  APPLE_BUILD_NUMBER: ${{ github.run_number }}
 
 jobs:
   macos:
@@ -32,10 +37,12 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get --enforce-lockfile
-          flutter build macos --release
+          flutter build macos --release --no-pub --build-name "$APP_VERSION" --build-number "$APPLE_BUILD_NUMBER"
           app=build/macos/Build/Products/Release/Notixer.app
           test -x "$app/Contents/MacOS/Notixer"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = de.noter.noter
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$APP_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.plist")" = "$APPLE_BUILD_NUMBER"
           lipo -archs "$app/Contents/MacOS/Notixer"
           codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/Notixer" >"$RUNNER_TEMP/notixer-macos.log" 2>&1 &
@@ -52,18 +59,15 @@ jobs:
           test -n "$notices"
           gzip -t "$notices"
           ditto "$app" dist/Notixer.app
-          ditto -c -k --sequesterRsrc --keepParent dist "$RUNNER_TEMP/notixer-macos-preview.zip"
-          unzip -tq "$RUNNER_TEMP/notixer-macos-preview.zip"
-          cd "$RUNNER_TEMP"
-          shasum -a 256 notixer-macos-preview.zip > notixer-macos-preview.sha256
-          shasum -a 256 -c notixer-macos-preview.sha256
+          package="$RUNNER_TEMP/notixer_${APP_VERSION}_build-${BUILD_NUMBER}_macos-preview.zip"
+          ditto -c -k --sequesterRsrc --keepParent dist "$package"
+          unzip -tq "$package"
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-preview
-          path: |
-            ${{ runner.temp }}/notixer-macos-preview.zip
-            ${{ runner.temp }}/notixer-macos-preview.sha256
+          name: macos-package
+          path: ${{ runner.temp }}/notixer_*_macos-preview.zip
           if-no-files-found: error
+          retention-days: 14
 
   ios:
     runs-on: macos-15
@@ -89,7 +93,7 @@ jobs:
           ')"
           xcrun simctl boot "$simulator"
           flutter pub get --enforce-lockfile
-          flutter build ios --simulator --debug
+          flutter build ios --simulator --debug --no-pub
           xcrun simctl bootstatus "$simulator" -b
           xcrun simctl install "$simulator" build/ios/iphonesimulator/Runner.app
           xcrun simctl launch "$simulator" de.noter.noter
@@ -98,10 +102,12 @@ jobs:
       - name: Verify unsigned device build
         run: |
           set -euo pipefail
-          flutter build ios --release --no-codesign
+          flutter build ios --release --no-pub --no-codesign --build-name "$APP_VERSION" --build-number "$APPLE_BUILD_NUMBER"
           app=build/ios/iphoneos/Runner.app
           test -x "$app/Runner"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = de.noter.noter
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" = "$APP_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = "$APPLE_BUILD_NUMBER"
           test "$(lipo -archs "$app/Runner")" = arm64
           mkdir -p dist
           cp LICENSE COPYRIGHT assets/fonts/roboto/Roboto_LICENSE.txt dist/
@@ -109,15 +115,12 @@ jobs:
           test -n "$notices"
           gzip -t "$notices"
           ditto "$app" dist/Notixer.app
-          ditto -c -k --sequesterRsrc --keepParent dist "$RUNNER_TEMP/notixer-ios-unsigned.zip"
-          unzip -tq "$RUNNER_TEMP/notixer-ios-unsigned.zip"
-          cd "$RUNNER_TEMP"
-          shasum -a 256 notixer-ios-unsigned.zip > notixer-ios-unsigned.sha256
-          shasum -a 256 -c notixer-ios-unsigned.sha256
+          package="$RUNNER_TEMP/notixer_${APP_VERSION}_build-${BUILD_NUMBER}_ios-unsigned.zip"
+          ditto -c -k --sequesterRsrc --keepParent dist "$package"
+          unzip -tq "$package"
       - uses: actions/upload-artifact@v4
         with:
-          name: ios-unsigned-device-build
-          path: |
-            ${{ runner.temp }}/notixer-ios-unsigned.zip
-            ${{ runner.temp }}/notixer-ios-unsigned.sha256
+          name: ios-package
+          path: ${{ runner.temp }}/notixer_*_ios-unsigned.zip
           if-no-files-found: error
+          retention-days: 14
