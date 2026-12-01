@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fsrs/fsrs.dart' as fsrs;
 import 'package:http/io_client.dart';
 import 'package:http/http.dart' as http;
+import 'package:noter/data/flashcard_deck.dart';
+import 'package:noter/data/flashcard_study.dart';
+import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/live/live_sessions.dart';
@@ -18,7 +22,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final url = Platform.environment['NOTER_TEST_SERVER'];
   test(
-    'Two real devices sync E2EE through Loco and PostgreSQL',
+    'Two real devices sync PDFs and flashcard reviews through Loco and PostgreSQL',
     () async {
       final root = await Directory.systemTemp.createTemp('noter-live-');
       final key = await SyncCrypto.generateRecoveryKey();
@@ -64,6 +68,7 @@ void main() {
         await NotebookSync(a, ra).run();
         await NotebookSync(b, rb).run();
         expect((await b.list()).length, 1);
+        await _syncFlashcards(a, b, ra, rb);
       } finally {
         ra.close();
         rb.close();
@@ -153,4 +158,76 @@ void main() {
         ? 'Run tools/test-sync-server.py with FLUTTER_BIN'
         : false,
   );
+}
+
+Future<void> _syncFlashcards(
+  LocalNotebookRepository a,
+  LocalNotebookRepository b,
+  ServerRemote ra,
+  ServerRemote rb,
+) async {
+  final first = NotebookSync(a, ra);
+  final second = NotebookSync(b, rb);
+  final note = await createFlashcardDeck(a, 'Synced study deck');
+  final at = DateTime.utc(2026, 12, 1, 10);
+
+  Future<void> save(
+    LocalNotebookRepository device,
+    String answer, {
+    FlashcardReview? review,
+  }) async {
+    final current = (await device.list()).singleWhere(
+      (doc) => doc.id == note.id,
+    );
+    final deck = FlashcardDeck(
+      [
+        FlashcardNote(
+          id: 'item',
+          kind: FlashcardKind.reverse,
+          prompt: 'Question',
+          answer: answer,
+        ),
+      ],
+      reviews: [?review],
+    );
+    await device.save(current, deck.toDocument().encode());
+  }
+
+  await save(a, 'Original answer');
+  await first.run();
+  await second.run();
+  // Both edits use the locally downloaded base before either device syncs.
+  await save(
+    a,
+    'Corrected answer',
+    review: FlashcardReview('tablet', 'item:forward', at, fsrs.Rating.good),
+  );
+  await save(
+    b,
+    'Original answer',
+    review: FlashcardReview('laptop', 'item:forward', at, fsrs.Rating.again),
+  );
+  expect((await first.run()).conflicts, 0);
+  expect((await second.run()).conflicts, 0);
+  await first.run();
+
+  final due = <DateTime?>[];
+  for (final device in [a, b]) {
+    final stored = (await device.list()).where((doc) => doc.isFlashcardDeck);
+    expect(stored.single.id, note.id);
+    final deck = FlashcardDeck.fromDocument(
+      MarkdownDocument.decode(await device.load(note.id)),
+    );
+    expect(deck.notes.single.answer, 'Corrected answer');
+    expect(deck.reviews.map((event) => event.id), ['laptop', 'tablet']);
+    final schedule = FlashcardStudy(deck.reviews);
+    due.add(schedule.due('item:forward'));
+    expect(schedule.due('item:reverse'), isNull);
+  }
+  expect(due.first, isNotNull);
+  expect(due.last, due.first);
+  final revisionCount = (await ra.list()).length;
+  await first.run();
+  await second.run();
+  expect(await ra.list(), hasLength(revisionCount));
 }
