@@ -303,7 +303,13 @@ jobs:
           test -f "notixer_${APP_VERSION}_build-${BUILD_NUMBER}_windows-x64.zip"
           sha256sum -- *.apk *.deb *.zip > SHA256SUMS
           notes="$RUNNER_TEMP/release-notes.md"
-          cat > "$notes" <<NOTES
+          : > "$notes"
+          version_notes="../docs/releases/$APP_VERSION.md"
+          if [[ -f "$version_notes" ]]; then
+            cat "$version_notes" >> "$notes"
+            printf '\n' >> "$notes"
+          fi
+          cat >> "$notes" <<NOTES
           Automatic build from main: $SOURCE_SHA
 
           License: GPL-3.0-only. [Corresponding source and build scripts](https://github.com/$GH_REPO/archive/$SOURCE_SHA.tar.gz).
