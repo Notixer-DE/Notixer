@@ -452,7 +452,9 @@ Future<Notebook> createFlashcardDeck(
   NotebookPlacement placement = const NotebookPlacement(),
   Iterable<FlashcardNote> notes = const [],
   Map<String, Uint8List> assets = const {},
-}) {
+}) async {
+  final profiles = repository.catalog.flashcardProfiles;
+  await profiles.load();
   final id = LocalNotebookRepository.newId();
   final now = DateTime.now();
   return repository.save(
@@ -466,6 +468,10 @@ Future<Notebook> createFlashcardDeck(
         linkPath: '${Notebook.flashcardDeckDirectory}/$id.md',
       ),
     ),
-    FlashcardDeck(notes, assets: assets).toDocument().encode(),
+    FlashcardDeck(
+      notes,
+      assets: assets,
+      profile: profiles.defaultProfile,
+    ).toDocument().encode(),
   );
 }

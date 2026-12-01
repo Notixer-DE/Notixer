@@ -4,23 +4,28 @@ import '../data/flashcard_profile.dart';
 
 Future<FlashcardProfile?> showFlashcardProfile(
   BuildContext context,
-  FlashcardProfile profile,
-) => showDialog<FlashcardProfile>(
+  FlashcardProfile profile, {
+  String? suggestedName,
+}) => showDialog<FlashcardProfile>(
   context: context,
-  builder: (_) => _ProfileDialog(profile: profile),
+  builder: (_) =>
+      _ProfileDialog(profile: profile, suggestedName: suggestedName),
 );
 
 class _ProfileDialog extends StatefulWidget {
-  const _ProfileDialog({required this.profile});
+  const _ProfileDialog({required this.profile, this.suggestedName});
 
   final FlashcardProfile profile;
+  final String? suggestedName;
 
   @override
   State<_ProfileDialog> createState() => _ProfileDialogState();
 }
 
 class _ProfileDialogState extends State<_ProfileDialog> {
-  late final _name = TextEditingController(text: widget.profile.name);
+  late final _name = TextEditingController(
+    text: widget.suggestedName ?? widget.profile.name,
+  );
   late final _retention = TextEditingController(
     text: (widget.profile.retention * 100).round().toString(),
   );

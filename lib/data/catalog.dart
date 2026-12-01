@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'reading_positions.dart';
 import 'display_preferences.dart';
 import 'drawing_preferences.dart';
+import 'flashcard_profile_library.dart';
 
 class NoteFolder {
   const NoteFolder(this.id, this.name);
@@ -68,11 +69,15 @@ class LibraryCatalog extends ChangeNotifier {
       ),
       readingPositions = ReadingPositions(
         File('${file.parent.path}/.reading-positions.json'),
+      ),
+      flashcardProfiles = FlashcardProfileLibrary(
+        File('${file.parent.path}/${FlashcardProfileLibrary.fileName}'),
       );
   final File file;
   final ReadingPositions readingPositions;
   final DisplayPreferences displayPreferences;
   final DrawingPreferences drawingPreferences;
+  final FlashcardProfileLibrary flashcardProfiles;
   List<NoteFolder> _folders = [];
   Map<String, String> _formerFolderNames = {};
   static const _defaultPresets = [
@@ -90,6 +95,7 @@ class LibraryCatalog extends ChangeNotifier {
     await drawingPreferences.flush();
     await readingPositions.flush();
     await displayPreferences.flush();
+    await flashcardProfiles.flush();
   }
 
   Future<void> reload() async {

@@ -1540,7 +1540,11 @@ class _LibraryPageState extends State<LibraryPage> {
                                         ('all', 'All'),
                                         ('markdown', 'Markdown'),
                                         ('todo', 'To-do lists'),
-                                        ('flashcards', 'Flashcard decks'),
+                                        if (_notes.any(
+                                              (note) => note.isFlashcardDeck,
+                                            ) ||
+                                            _kind == 'flashcards')
+                                          ('flashcards', 'Flashcard decks'),
                                         ('notes', 'Notebooks'),
                                         ('pdf', 'PDFs'),
                                         ('media', 'Media'),

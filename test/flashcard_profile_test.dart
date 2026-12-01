@@ -1,8 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fsrs/fsrs.dart' as fsrs;
 import 'package:noter/data/flashcard_deck.dart';
 import 'package:noter/data/flashcard_profile.dart';
+import 'package:noter/data/flashcard_profile_library.dart';
 import 'package:noter/data/flashcard_study.dart';
+import 'package:noter/data/notebook.dart';
 
 FlashcardProfile profile({
   int step = 1,
@@ -22,6 +26,40 @@ FlashcardProfile profile({
 );
 
 void main() {
+  test(
+    'saved defaults survive restart and new decks use their own profile snapshot',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'noter-profile-library-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final repo = LocalNotebookRepository(directory);
+      final library = repo.catalog.flashcardProfiles;
+      final chosen = profile(step: 5, newLimit: 12);
+      await library.save(chosen);
+      await library.setDefault(chosen);
+      final first = await createFlashcardDeck(repo, 'First');
+      final reopened = LocalNotebookRepository(directory);
+      final libraryAgain = reopened.catalog.flashcardProfiles;
+      await libraryAgain.load();
+      expect(libraryAgain.defaultProfile.newPerDay, 12);
+      final newer = profile(step: 8, newLimit: 24);
+      await libraryAgain.save(
+        newer,
+        previous: FlashcardProfileLibrary.key(chosen),
+      );
+      final second = await createFlashcardDeck(reopened, 'Second');
+      final (_, one) = await decodeFlashcardDeck(await reopened.load(first.id));
+      final (_, two) = await decodeFlashcardDeck(
+        await reopened.load(second.id),
+      );
+      expect(one.profile.newPerDay, 12);
+      expect(two.profile.newPerDay, 24);
+      await libraryAgain.remove(newer);
+      expect(libraryAgain.defaultProfile, same(FlashcardProfile.standard));
+    },
+  );
+
   test(
     'pause, resume and reset survive a deck reload without deleting ratings',
     () {

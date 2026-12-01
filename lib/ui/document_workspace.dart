@@ -21,6 +21,7 @@ import 'document_tab.dart';
 import 'workspace_chrome.dart';
 import 'editor.dart';
 import 'flashcard_deck_page.dart';
+import 'flashcard_profiles_page.dart';
 import 'library.dart';
 import 'keyboard_settings.dart';
 import 'journal_template_dialog.dart';
@@ -578,6 +579,15 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
               ],
               WorkspaceArea.settings => [
                 entry('Sync', Icons.cloud_sync_outlined, _openSync),
+                entry('Study & Flashcards', Icons.school_outlined, () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => FlashcardProfilesPage(
+                        library: catalog.flashcardProfiles,
+                      ),
+                    ),
+                  );
+                }),
                 entry(
                   'Keyboard shortcuts',
                   Icons.keyboard_outlined,

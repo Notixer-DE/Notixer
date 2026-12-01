@@ -318,6 +318,26 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     if (chosen != null && mounted) await _save(_deck!.notes, profile: chosen);
   }
 
+  Future<void> _applySavedProfile() async {
+    final library = widget.repository.catalog.flashcardProfiles;
+    await library.load();
+    if (!mounted || _busy) return;
+    final chosen = await showDialog<FlashcardProfile>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Choose a learning profile'),
+        children: [
+          for (final profile in library.profiles)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, profile),
+              child: Text(profile.name),
+            ),
+        ],
+      ),
+    );
+    if (chosen != null && mounted) await _save(_deck!.notes, profile: chosen);
+  }
+
   Future<void> _importTable() async {
     try {
       final file = await FileGateway().pickFlashcardTable();
@@ -690,6 +710,8 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
                 await _refreshDeck();
               } else if (action == 'profile') {
                 await _learningProfile();
+              } else if (action == 'savedProfile') {
+                await _applySavedProfile();
               } else if (action == 'importAnki') {
                 await _importAnki();
               } else if (action == 'exportAnki') {
@@ -703,6 +725,10 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
               const PopupMenuItem(
                 value: 'profile',
                 child: Text('Learning profile'),
+              ),
+              const PopupMenuItem(
+                value: 'savedProfile',
+                child: Text('Choose saved profile'),
               ),
               const PopupMenuItem(
                 value: 'importAnki',
