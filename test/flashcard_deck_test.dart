@@ -82,6 +82,39 @@ void main() {
     },
   );
 
+  test('rating undo preserves review history and replays after reload', () {
+    final at = DateTime.utc(2026, 12, 1);
+    final first = FlashcardReview('first', 'item', at, fsrs.Rating.again);
+    final second = FlashcardReview(
+      'second',
+      'item',
+      at.add(const Duration(minutes: 2)),
+      fsrs.Rating.good,
+    );
+    final other = FlashcardReview('other', 'reverse', at, fsrs.Rating.easy);
+    final undo = FlashcardReview.undo(
+      'undo',
+      at.add(const Duration(minutes: 3)),
+      second,
+    );
+    final deck = FlashcardDeck([], reviews: [undo, second, other, first]);
+    final reloaded = FlashcardDeck.fromDocument(deck.toDocument());
+    expect(reloaded.reviews.map((event) => event.toJson()), [
+      undo.toJson(),
+      second.toJson(),
+      other.toJson(),
+      first.toJson(),
+    ]);
+    final expected = FlashcardStudy([first, other]);
+    final schedule = FlashcardStudy(reloaded.reviews);
+    expect(schedule.due('item'), expected.due('item'));
+    expect(schedule.due('reverse'), expected.due('reverse'));
+    expect(
+      schedule.due('item'),
+      isNot(FlashcardStudy([first, second]).due('item')),
+    );
+  });
+
   test(
     'native archive roundtrip keeps the card asset during Markdown pruning',
     () async {

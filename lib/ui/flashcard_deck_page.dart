@@ -182,8 +182,10 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       ).showSnackBar(const SnackBar(content: Text('No cards are due.')));
       return;
     }
+    FlashcardReview? lastRating;
     for (final (index, card) in ready.indexed) {
       if (!mounted) return;
+      final previewAt = DateTime.now().toUtc();
       var revealed = false;
       final rating = await showDialog<fsrs.Rating>(
         context: context,
@@ -220,14 +222,15 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
                   OutlinedButton(
                     onPressed: () => Navigator.pop(context, score),
                     child: Text(
-                      '$label · ${_interval(schedule.preview(card.id, score, started).difference(started))}',
+                      '$label · ${_interval(schedule.preview(card.id, score, previewAt).difference(previewAt))}',
                     ),
                   ),
             ],
           ),
         ),
       );
-      if (!mounted || rating == null) return;
+      if (!mounted) return;
+      if (rating == null) break;
       final current = _deck!;
       final review = FlashcardReview(
         LocalNotebookRepository.newId(),
@@ -238,6 +241,27 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       if (!await _save(current.notes, reviews: [...current.reviews, review])) {
         return;
       }
+      lastRating = review;
+    }
+    if (!mounted) return;
+    if (lastRating case final review?) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Study progress saved.'),
+          action: SnackBarAction(
+            label: 'Undo last rating',
+            onPressed: () async {
+              final current = _deck!;
+              final undo = FlashcardReview.undo(
+                LocalNotebookRepository.newId(),
+                DateTime.now().toUtc(),
+                review,
+              );
+              await _save(current.notes, reviews: [...current.reviews, undo]);
+            },
+          ),
+        ),
+      );
     }
   }
 

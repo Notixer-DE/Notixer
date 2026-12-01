@@ -200,7 +200,7 @@ class FlashcardDeck {
     }
     final log = utf8.encode(
       jsonEncode({
-        'version': 1,
+        'version': 2,
         'scheduler': 'fsrs-2.0.1-default',
         'reviews': reviews.map((review) => review.toJson()).toList(),
       }),
@@ -222,7 +222,7 @@ class FlashcardDeck {
     if (bytes == null) return const [];
     final value = jsonDecode(utf8.decode(bytes));
     if (value case {
-      'version': 1,
+      'version': 1 || 2,
       'scheduler': 'fsrs-2.0.1-default',
       'reviews': List<dynamic> entries,
     }) {
