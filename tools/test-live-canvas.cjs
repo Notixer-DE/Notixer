@@ -206,7 +206,7 @@ async function main() {
     assert.deepEqual(JSON.parse(await activeHost.next()), {viewers: 1});
     const revoke = await fetch(origin + '/admin/api/devices/' + desktopId + '/revoke', {
       method: 'POST',
-      headers: {Cookie: `noter_admin_session=${adminSession}`},
+      headers: {Cookie: `notixer_admin_session=${adminSession}`},
       signal: AbortSignal.timeout(5000),
     });
     assert.equal(revoke.status, 200);

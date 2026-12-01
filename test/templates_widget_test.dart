@@ -250,7 +250,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Seminar · 3 Pages'), findsOneWidget);
+    expect(find.text('Seminar · 3 pages'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Create'));
     await settleFileIo(
       tester,

@@ -23,10 +23,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && mkdir -p /app/data/blobs && chown -R noter:noter /app
 WORKDIR /app
 COPY --from=builder /noter-server /usr/local/libexec/noter-server
-COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/noter-server
+COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/notixer-server
+RUN ln -s notixer-server /usr/local/bin/noter-server
 COPY config ./config
 USER noter
 ENV BLOB_DIR=/app/data/blobs
 EXPOSE 5150
-ENTRYPOINT ["noter-server"]
+ENTRYPOINT ["notixer-server"]
 CMD ["start", "--environment", "production"]

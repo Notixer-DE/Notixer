@@ -67,7 +67,13 @@ class KnowledgeView {
   factory KnowledgeView.fromJson(Map<String, dynamic> value) {
     if (value['name'] is! String ||
         (value['name'] as String).trim().isEmpty ||
-        !['all', 'markdown', 'pdf', 'media'].contains(value['kind'] ?? 'all') ||
+        ![
+          'all',
+          'markdown',
+          'pdf',
+          'media',
+          'todo',
+        ].contains(value['kind'] ?? 'all') ||
         [
           'query',
           'tag',
@@ -285,9 +291,17 @@ List<({int offset, int line, String text})> _openTasks(
 }
 
 class KnowledgeHit {
-  const KnowledgeHit(this.note, this.snippet, this.anchor);
+  const KnowledgeHit(
+    this.note,
+    this.snippet,
+    this.anchor, {
+    this.pdfQuery = '',
+  });
   final Notebook note;
-  final String snippet, anchor;
+  final String snippet, anchor, pdfQuery;
+  String get destinationAnchor => pdfQuery.isEmpty
+      ? anchor
+      : '$anchor&quote=${Uri.encodeComponent(pdfQuery)}';
 }
 
 class KnowledgeScan {
@@ -872,6 +886,7 @@ class KnowledgeStore {
         (view.kind == 'all' ||
             (view.kind == 'markdown' && note.isMarkdown) ||
             (view.kind == 'pdf' && note.isPdf) ||
+            (view.kind == 'todo' && note.isTodoList) ||
             (view.kind == 'media' && note.isMedia)) &&
         (view.tag.isEmpty ||
             note.tags.any(
@@ -914,7 +929,7 @@ class KnowledgeStore {
       );
     }
 
-    if (view.tasksOnly || query.isNotEmpty) {
+    if (view.tasksOnly || (query.isNotEmpty && view.kind == 'all')) {
       try {
         final inbox = (await quickTodos.read()).values.toList()
           ..sort(

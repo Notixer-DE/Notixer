@@ -1,22 +1,13 @@
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
 import 'drawing_color_swatch.dart';
+import 'drawing_palette.dart';
 import '../data/catalog.dart';
 import '../data/document_session.dart';
 import '../data/drawing_preferences.dart';
 import '../data/keyboard_shortcuts.dart';
 import 'noter_theme.dart';
 import 'workspace_chrome.dart';
-
-// Shared by the PDF editor and Live Canvas.
-const drawingPalette = [
-  ('Black', 0xFF293139),
-  ('Green', 0xFF238B7E),
-  ('Pink', 0xFFF4BBD0),
-  ('Yellow', 0xFFFFE481),
-  ('Mint', 0xFFBCE9C9),
-  ('Blue', 0xFF3572DB),
-];
 
 void _applyColor(PdfEditingController editing, Color color) {
   editing.color = color;
@@ -350,10 +341,9 @@ class EditorToolbar extends StatelessWidget {
               ],
               if (!NoterTheme.mobileLayout(constraints.maxWidth) &&
                   constraints.maxWidth >= 900)
-                for (final (_, c) in drawingPalette)
+                for (final (label, c) in drawingPalette.take(6))
                   IconButton(
-                    tooltip:
-                        'Color #${(c & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
+                    tooltip: 'Color · $label',
                     onPressed: session.toolsReady
                         ? () => _applyColor(editing, Color(c))
                         : null,
@@ -517,10 +507,9 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
       if (showStroke) ...[
         Wrap(
           children: [
-            for (final (_, c) in drawingPalette)
+            for (final (label, c) in drawingPalette)
               IconButton(
-                tooltip:
-                    'Color #${(c & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
+                tooltip: 'Color · $label',
                 onPressed: () => setState(() {
                   _applyColor(widget.editing, Color(c));
                   _shownColor = _currentColor;

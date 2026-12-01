@@ -8,6 +8,8 @@ class ReadingPositions {
   final File file;
   final Map<String, int> _pages = {};
   final Map<String, double> _markdown = {};
+  final Map<String, double> _pdfZooms = {};
+  File get _pdfZoomFile => File('${file.path}.pdf-zoom');
   Future<void>? _loading;
   bool _loaded = false;
   Future<void>? _queue;
@@ -39,7 +41,10 @@ class ReadingPositions {
   Future<void> load() => _loading ?? (_loaded ? Future.value() : _beginLoad());
 
   Future<void> _beginLoad() {
-    final pending = _load().whenComplete(() => _loading = null);
+    final pending = Future.wait([
+      _load(),
+      _loadPdfZooms(),
+    ]).then<void>((_) {}).whenComplete(() => _loading = null);
     _loading = pending;
     return pending;
   }
@@ -86,6 +91,51 @@ class ReadingPositions {
 
   int pageFor(String id, int pageCount) =>
       (_pages[id] ?? 0).clamp(0, pageCount > 0 ? pageCount - 1 : 0);
+
+  double? pdfZoom(String id) => _pdfZooms[id];
+
+  Future<void> _loadPdfZooms() async {
+    final values = <String, double>{};
+    try {
+      if (!await _pdfZoomFile.exists()) return;
+      final json = jsonDecode(await _pdfZoomFile.readAsString());
+      if (json is! Map<String, dynamic>) return;
+      for (final entry in json.entries) {
+        final zoom = entry.value;
+        if (zoom is num && zoom.isFinite && zoom > 0) {
+          values[entry.key] = zoom.toDouble();
+        }
+      }
+    } on FormatException {
+      // A damaged zoom preference must never prevent access to the document.
+    } on IOException {
+      // Zoom will use the viewer default.
+    } finally {
+      _pdfZooms
+        ..clear()
+        ..addAll(values);
+    }
+  }
+
+  Future<void> savePdfZooms(Map<String, double> zooms) => _enqueue(() async {
+    await load();
+    final updated = {
+      ..._pdfZooms,
+      for (final entry in zooms.entries)
+        if (entry.value.isFinite && entry.value > 0) entry.key: entry.value,
+    };
+    if (updated.length == _pdfZooms.length &&
+        updated.entries.every((entry) => _pdfZooms[entry.key] == entry.value)) {
+      return;
+    }
+    await _pdfZoomFile.parent.create(recursive: true);
+    final temporary = File('${_pdfZoomFile.path}.tmp');
+    await temporary.writeAsString(jsonEncode(updated), flush: true);
+    await temporary.rename(_pdfZoomFile.path);
+    _pdfZooms
+      ..clear()
+      ..addAll(updated);
+  });
 
   double markdownOffset(String id) => _markdown[id] ?? 0;
 

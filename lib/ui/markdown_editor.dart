@@ -36,6 +36,7 @@ import 'knowledge_page.dart';
 import 'wiki_link_suggestions.dart';
 import 'busy_progress.dart';
 import 'action_error.dart';
+import 'template_library.dart' show askTemplateName;
 
 List<TextRange> _findInSource((String, String) search) {
   final (query, source) = search;
@@ -1356,19 +1357,56 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     ),
   );
 
-  Future<void> _insertTemplate({bool saveCurrent = false}) async {
+  Future<void> _insertTemplate({bool saveCurrent = false}) => _run(() async {
     final store = KnowledgeStore(widget.repository);
     await store.load();
     if (!mounted) return;
     if (saveCurrent) {
-      store.templates.add(
-        MarkdownTemplate(
-          LocalNotebookRepository.newId(),
-          _session.note.title,
-          _text.text,
-        ),
+      final title = _session.note.title;
+      final name = await askTemplateName(
+        context,
+        initial: title.length > 120 ? title.substring(0, 120) : title,
       );
-      await store.save();
+      if (name == null || !mounted) return;
+      final existing = store.templates
+          .where(
+            (template) => template.name.toLowerCase() == name.toLowerCase(),
+          )
+          .firstOrNull;
+      if (existing != null) {
+        final replace = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('Update “${existing.name}”?'),
+            content: const Text(
+              'Replace the template with this file’s Markdown.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Update template'),
+              ),
+            ],
+          ),
+        );
+        if (replace != true || !mounted) return;
+      }
+      final updated = MarkdownTemplate(
+        existing?.id ?? LocalNotebookRepository.newId(),
+        name,
+        _text.text,
+      );
+      await store.updateSettings((settings) {
+        settings.templates = [
+          for (final template in settings.templates)
+            template.id == updated.id ? updated : template,
+          if (existing == null) updated,
+        ];
+      });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1400,7 +1438,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     if (template != null && mounted) {
       _insertLiteral(template.render(DateTime.now(), _session.note.title));
     }
-  }
+  });
 
   Future<void> _graphView() async {
     final note = await Navigator.push<Notebook>(
@@ -1631,7 +1669,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                       title: Text(note.title),
                       subtitle: Text(
                         note.isMedia
-                            ? note.mediaFormat!.kind
+                            ? note.mediaFormat!.kindLabel
                             : note.isMarkdown
                             ? 'Markdown'
                             : 'PDF / handwriting',
@@ -1736,12 +1774,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
               await encodeMarkdownAsync(_session.document),
             );
       final path = await FileGateway().save(
-        '${_session.note.id}.noter',
+        FileGateway.exportName(_session.note.title, 'noter'),
         bytes,
         'application/zip',
       );
       if (mounted && path) {
-        _exportFeedback('Note exported as a .noter file.');
+        _exportFeedback('Notixer archive exported.');
       }
       return;
     }
@@ -2216,7 +2254,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                           alignment: Alignment.centerLeft,
                           child: DocumentTypeBadge(
                             note.isMedia
-                                ? note.mediaFormat!.kind
+                                ? note.mediaFormat!.kindLabel
                                 : note.isTodoList
                                 ? 'To-do list'
                                 : note.isMarkdown
@@ -2592,14 +2630,16 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                               selectedIcon: const Icon(Icons.file_copy),
                               onPressed: () => _toggleNoteList(desktop),
                             ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _session.note.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          if (!DocumentTabsChrome.visible(context)) ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _session.note.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                       actions: [
@@ -2634,7 +2674,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                         ),
                         PopupMenuButton<String>(
                           tooltip: widget.tabController == null
-                              ? 'Note actions'
+                              ? 'File actions'
                               : 'File menu',
                           onSelected: (value) {
                             if (value == 'knowledge') {
@@ -2666,7 +2706,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                             ),
                             const PopupMenuItem(
                               value: 'organize',
-                              child: Text('Folders and tags'),
+                              child: Text('Folder and tags'),
                             ),
                             const PopupMenuDivider(),
                             if (_source || widget.tabController == null)
@@ -2691,7 +2731,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                             ),
                             const PopupMenuItem(
                               value: 'rescue',
-                              child: Text('Export as Notixer file (.noter)'),
+                              child: Text('Export Notixer archive'),
                             ),
                             const PopupMenuDivider(),
                             if (widget.tabController == null)

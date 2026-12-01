@@ -756,7 +756,7 @@ class _SyncPageState extends State<SyncPage> {
                         ListTile(
                           title: Text('Switching servers'),
                           subtitle: Text(
-                            'Export local .noter backups before switching. Notixer preserves concurrent changes as conflict copies.',
+                            'Export local Notixer archives before switching. Notixer preserves concurrent changes as conflict copies.',
                           ),
                         ),
                         ListTile(

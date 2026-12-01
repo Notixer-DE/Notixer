@@ -104,11 +104,11 @@ void main() {
             .isNotEmpty,
       );
       await tester.scrollUntilVisible(
-        find.byTooltip('Note actions'),
+        find.byTooltip('File actions'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.byTooltip('Note actions'));
+      await tester.tap(find.byTooltip('File actions'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
@@ -120,7 +120,12 @@ void main() {
             .evaluate()
             .isNotEmpty,
       );
-      await tester.tap(find.text('Trash'));
+      final trash = find.text('Trash').hitTestable();
+      if (trash.evaluate().isEmpty) {
+        await tester.tap(find.byTooltip('Show folders'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(trash);
       await settleFileIo(
         tester,
         () => find.text('Lecture').evaluate().isNotEmpty,

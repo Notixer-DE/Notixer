@@ -90,7 +90,12 @@ Future<_KnowledgeBatch> _scanKnowledgeBatch(
         final result = index.searchPdf(entry, term);
         for (final hit in result.hits) {
           hits.add(
-            KnowledgeHit(note, hit.snippet, 'page=${hit.pageIndex + 1}'),
+            KnowledgeHit(
+              note,
+              hit.snippet,
+              'page=${hit.pageIndex + 1}',
+              pdfQuery: term,
+            ),
           );
         }
         if (result.hits.isEmpty && titleMatches) {

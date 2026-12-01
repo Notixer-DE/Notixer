@@ -23,7 +23,6 @@ import 'organize_dialog.dart';
 import 'sync_page.dart';
 import '../sync/sync_controller.dart';
 import 'recovery_page.dart';
-import 'pdf_search_page.dart';
 import 'notebook_preview.dart';
 import 'noter_theme.dart';
 import 'library_navigation.dart';
@@ -69,6 +68,7 @@ class LibraryPage extends StatefulWidget {
     this.isNotebookOpen,
     this.hasOpenDocuments,
     this.onOpenDestination,
+    this.onSearch,
     this.onChangeTask,
     this.onRefreshDocuments,
     this.onWorkspaceSection,
@@ -81,6 +81,7 @@ class LibraryPage extends StatefulWidget {
   final Future<bool> Function()? beforeStudy;
   final WorkspacePdfSessions? workspaceSessions;
   final OpenNotebookTab? onOpenDestination;
+  final ValueChanged<KnowledgeView>? onSearch;
   final Future<KnowledgeTask?> Function(KnowledgeTask)? onChangeTask;
   final Future<void> Function()? onRefreshDocuments;
   final LocalNotebookRepository repository;
@@ -133,10 +134,10 @@ class _LibraryPageState extends State<LibraryPage> {
       workspace.addQuickTodo = _quickTodo;
       workspace.actions = {
         LibraryWorkspaceAction.capture: _captureInbox,
+        LibraryWorkspaceAction.addMedia: _addMedia,
         LibraryWorkspaceAction.liveCanvas: _liveCanvas,
         LibraryWorkspaceAction.conflicts: _showConflicts,
         LibraryWorkspaceAction.recoverMedia: _recoverCapture,
-        LibraryWorkspaceAction.searchPdfs: _searchPdfs,
         LibraryWorkspaceAction.trash: _recovery,
         LibraryWorkspaceAction.history: _findHistory,
       };
@@ -581,20 +582,8 @@ class _LibraryPageState extends State<LibraryPage> {
     await _refresh();
   }
 
-  Future<void> _searchPdfs() => _perform(() async {
-    if (!await FileGateway.prepareClose() || !mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PdfSearchPage(
-          notes: _notes.where((n) => n.isPdf).toList(),
-          workspaceSessions: widget.workspaceSessions,
-          repository: widget.repository,
-          shortcuts: widget.shortcuts,
-        ),
-      ),
-    );
-    await _refresh();
-  });
+  Future<void> _searchPdfs() =>
+      _knowledge(initialView: const KnowledgeView('PDFs', kind: 'pdf'));
 
   Future<void> _study() => _perform(() async {
     if (!(await widget.beforeStudy?.call() ?? true) || !mounted) return;
@@ -853,6 +842,7 @@ class _LibraryPageState extends State<LibraryPage> {
     String? sharedText,
     VoidCallback? onOpening,
     bool autofocusSearch = false,
+    KnowledgeView? initialView,
   }) async {
     if (!await FileGateway.prepareClose() || !mounted) return;
     if ((onOpening != null || autofocusSearch) &&
@@ -867,6 +857,7 @@ class _LibraryPageState extends State<LibraryPage> {
           repository: widget.repository,
           includeNote: _settingsSync ? null : _sync.includesNote,
           initialSection: section,
+          savedView: initialView,
           sharedText: sharedText,
           onChangeTask: (task) async {
             final updated =
@@ -936,6 +927,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 bytes: bytes,
                 repository: widget.repository,
                 shortcuts: widget.shortcuts,
+                initialQuery: markdownPdfQuote(destination.anchor),
                 initialPage: markdownPdfPage(destination.anchor) == null
                     ? null
                     : markdownPdfPage(destination.anchor)! - 1,
@@ -1379,94 +1371,57 @@ class _LibraryPageState extends State<LibraryPage> {
           drawer: wide
               ? null
               : Drawer(child: SafeArea(child: _navigation(showDivider: false))),
-          appBar: AppBar(
-            leadingWidth: DocumentTabsChrome.leadingWidth(context),
-            leading: DocumentNavigation(
-              child: _selecting
-                  ? IconButton(
-                      tooltip: 'Close selection',
-                      onPressed: _busy ? null : _closeSelection,
-                      icon: const Icon(Icons.close),
-                    )
-                  : IconButton(
-                      tooltip: wide && _showNavigation
-                          ? 'Hide folders'
-                          : 'Show folders',
-                      icon: Icon(
-                        wide && _showNavigation
-                            ? Icons.folder_open_outlined
-                            : Icons.folder_outlined,
-                      ),
-                      onPressed: () {
-                        if (!wide) {
-                          _scaffold.currentState?.openDrawer();
-                          return;
-                        }
-                        setState(() => _showNavigation = !_showNavigation);
-                        widget.repository.catalog.displayPreferences
-                            .set('librarySidebar', _showNavigation)
-                            .catchError((Object _) {});
-                      },
-                    ),
-            ),
-            toolbarHeight: widget.onWorkspaceSection == null
-                ? NoterTheme.headerHeight(context)
-                : 42,
-            titleSpacing: _selecting ? 4 : null,
-            title: _selecting
-                ? Text(
-                    '${_selectedNotes.length} selected',
-                    overflow: TextOverflow.ellipsis,
-                  )
-                : widget.onWorkspaceSection == null
-                ? const Text('Notixer')
-                : null,
-            actions: _selecting
-                ? _selectionActions(visible)
-                : widget.onWorkspaceSection != null
-                ? [
-                    IconButton(
-                      tooltip: 'Reload files',
-                      onPressed: _busy ? null : _refresh,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                  ]
-                : [
-                    IconButton(
-                      tooltip:
-                          widget.shortcuts?.tooltip(
-                            'Add to-do',
-                            AppShortcut.quickTodo,
-                          ) ??
-                          'Add to-do',
-                      onPressed: _busy ? null : _quickTodo,
-                      icon: const Icon(Icons.playlist_add),
-                    ),
-                    IconButton(
-                      tooltip: 'Capture to Inbox',
-                      onPressed: _busy ? null : _captureInbox,
-                      icon: const Icon(Icons.move_to_inbox_outlined),
-                    ),
-                    if (!_hasOpenDocuments)
-                      SyncButton(
-                        controller: _sync,
-                        disabled: _busy,
-                        onSynchronized: _refresh,
-                        onOpenDetails: _syncSettings,
-                      ),
-                    IconButton(
-                      tooltip:
-                          widget.shortcuts?.tooltip(
-                            'Knowledge hub',
-                            AppShortcut.knowledgeSearch,
-                          ) ??
-                          'Knowledge hub',
-                      onPressed: _busy ? null : _knowledge,
-                      icon: const Icon(Icons.manage_search),
-                    ),
-                    _libraryActions(),
-                  ],
-          ),
+          appBar: widget.onWorkspaceSection != null
+              ? null
+              : AppBar(
+                  leadingWidth: DocumentTabsChrome.leadingWidth(context),
+                  leading: DocumentNavigation(child: _selectionOrFolders(wide)),
+                  toolbarHeight: NoterTheme.headerHeight(context),
+                  titleSpacing: _selecting ? 4 : null,
+                  title: _selecting
+                      ? Text(
+                          '${_selectedNotes.length} selected',
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : const Text('Notixer'),
+                  actions: _selecting
+                      ? _selectionActions(visible)
+                      : [
+                          IconButton(
+                            tooltip:
+                                widget.shortcuts?.tooltip(
+                                  'Add to-do',
+                                  AppShortcut.quickTodo,
+                                ) ??
+                                'Add to-do',
+                            onPressed: _busy ? null : _quickTodo,
+                            icon: const Icon(Icons.playlist_add),
+                          ),
+                          IconButton(
+                            tooltip: 'Capture to Inbox',
+                            onPressed: _busy ? null : _captureInbox,
+                            icon: const Icon(Icons.move_to_inbox_outlined),
+                          ),
+                          if (!_hasOpenDocuments)
+                            SyncButton(
+                              controller: _sync,
+                              disabled: _busy,
+                              onSynchronized: _refresh,
+                              onOpenDetails: _syncSettings,
+                            ),
+                          IconButton(
+                            tooltip:
+                                widget.shortcuts?.tooltip(
+                                  'Knowledge hub',
+                                  AppShortcut.knowledgeSearch,
+                                ) ??
+                                'Knowledge hub',
+                            onPressed: _busy ? null : _knowledge,
+                            icon: const Icon(Icons.manage_search),
+                          ),
+                          _libraryActions(),
+                        ],
+                ),
           body: SafeArea(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1487,8 +1442,12 @@ class _LibraryPageState extends State<LibraryPage> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  _libraryHeading(context, visible.length),
-                                  if (!_selecting) ...[
+                                  if (widget.onWorkspaceSection != null)
+                                    _embeddedFileHeader(context, visible, wide)
+                                  else
+                                    _libraryHeading(context, visible.length),
+                                  if (!_selecting &&
+                                      widget.onWorkspaceSection == null) ...[
                                     const SizedBox(height: 10),
                                     _knowledgeLinks(),
                                   ],
@@ -1500,7 +1459,7 @@ class _LibraryPageState extends State<LibraryPage> {
                                           controller: _searchText,
                                           focusNode: _searchFocus,
                                           decoration: InputDecoration(
-                                            hintText: 'Search file titles',
+                                            hintText: 'Filter by file title',
                                             prefixIcon: const Icon(
                                               Icons.search,
                                             ),
@@ -1518,7 +1477,15 @@ class _LibraryPageState extends State<LibraryPage> {
                                           ),
                                           onChanged: (value) =>
                                               setState(() => _query = value),
+                                          onSubmitted: (_) => _searchContents(),
                                         ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Search file contents',
+                                        onPressed: _busy
+                                            ? null
+                                            : _searchContents,
+                                        icon: const Icon(Icons.manage_search),
                                       ),
                                       if (!_selecting)
                                         IconButton(
@@ -1529,7 +1496,9 @@ class _LibraryPageState extends State<LibraryPage> {
                                               : () => setState(
                                                   () => _selecting = true,
                                                 ),
-                                          icon: const Icon(Icons.select_all),
+                                          icon: const Icon(
+                                            Icons.check_box_outlined,
+                                          ),
                                         ),
                                       PopupMenuButton<_FileSort>(
                                         tooltip: 'Sort files',
@@ -1866,6 +1835,72 @@ class _LibraryPageState extends State<LibraryPage> {
     ];
   }
 
+  Widget _selectionOrFolders(bool wide) => _selecting
+      ? IconButton(
+          tooltip: 'Close selection',
+          onPressed: _busy ? null : _closeSelection,
+          icon: const Icon(Icons.close),
+        )
+      : IconButton(
+          tooltip: wide && _showNavigation ? 'Hide folders' : 'Show folders',
+          icon: Icon(
+            wide && _showNavigation
+                ? Icons.folder_open_outlined
+                : Icons.folder_outlined,
+          ),
+          onPressed: () {
+            if (!wide) {
+              _scaffold.currentState?.openDrawer();
+              return;
+            }
+            setState(() => _showNavigation = !_showNavigation);
+            widget.repository.catalog.displayPreferences
+                .set('librarySidebar', _showNavigation)
+                .catchError((Object _) {});
+          },
+        );
+
+  void _searchContents() {
+    final view = KnowledgeView(
+      'Files',
+      query: _query,
+      kind: switch (_kind) {
+        'todo' || 'markdown' || 'pdf' || 'media' => _kind,
+        _ => 'all',
+      },
+      folder: _folderFilter ?? '',
+      tag: _tagFilter ?? '',
+    );
+    if (widget.onSearch case final search?) {
+      search(view);
+    } else {
+      unawaited(_knowledge(initialView: view));
+    }
+  }
+
+  Widget _embeddedFileHeader(
+    BuildContext context,
+    List<Notebook> visible,
+    bool wide,
+  ) => Wrap(
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 6,
+    children: [
+      _selectionOrFolders(wide),
+      if (_selecting) ...[
+        Text('${_selectedNotes.length} selected'),
+        ..._selectionActions(visible),
+      ] else ...[
+        _libraryHeading(context, visible.length),
+        IconButton(
+          tooltip: 'Reload files',
+          onPressed: _busy ? null : _refresh,
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ],
+  );
+
   Widget _libraryHeading(BuildContext context, int count) {
     final theme = Theme.of(context);
     final folder = _folderFilter == ''
@@ -2000,6 +2035,18 @@ class _LibraryPageState extends State<LibraryPage> {
     folder: _folderFilter,
     tag: _tagFilter,
     enabled: !_busy,
+    onInbox: widget.onWorkspaceSection == null
+        ? null
+        : () => _openFromSidebar('Inbox'),
+    onTags: widget.onWorkspaceSection == null
+        ? null
+        : () => _openFromSidebar('Tags'),
+    onTrash: widget.onWorkspaceSection == null
+        ? null
+        : () {
+            _scaffold.currentState?.closeDrawer();
+            _recovery();
+          },
     onFolder: (value) {
       setState(() => _folderFilter = value);
       _scaffold.currentState?.closeDrawer();
@@ -2014,6 +2061,11 @@ class _LibraryPageState extends State<LibraryPage> {
     },
   );
 
+  void _openFromSidebar(String section) {
+    _scaffold.currentState?.closeDrawer();
+    _openWorkspaceSection(section);
+  }
+
   bool get _hasFilters =>
       _query.isNotEmpty ||
       _folderFilter != null ||
@@ -2023,7 +2075,7 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget _noteActions(Notebook note) => PopupMenuButton<String>(
     tooltip: _isOpen(note)
         ? 'Open note: actions available after closing the tab'
-        : 'Note actions',
+        : 'File actions',
     enabled: !_busy && !_isOpen(note),
     onSelected: (value) => switch (value) {
       'accept-conflict' => _resolveSettingConflict(note, accept: true),
@@ -2050,12 +2102,10 @@ class _LibraryPageState extends State<LibraryPage> {
         const PopupMenuItem(value: 'preview', child: Text('Preview')),
       PopupMenuItem(
         value: 'export',
-        child: Text(
-          note.isTodoList ? 'Export as Notixer file (.noter)' : 'Export file',
-        ),
+        child: Text(note.isTodoList ? 'Export Notixer archive' : 'Export file'),
       ),
       const PopupMenuItem(value: 'rename', child: Text('Rename')),
-      const PopupMenuItem(value: 'organize', child: Text('Folders and tags')),
+      const PopupMenuItem(value: 'organize', child: Text('Folder and tags')),
       const PopupMenuItem(value: 'history', child: Text('Version history')),
       const PopupMenuItem(value: 'delete', child: Text('Delete')),
     ],
@@ -2098,7 +2148,7 @@ class _LibraryPageState extends State<LibraryPage> {
       ...note.tags.map((tag) => '#$tag'),
     ].join(' · ');
     final type = note.isMedia
-        ? note.mediaFormat!.kind
+        ? note.mediaFormat!.kindLabel
         : note.isTodoList
         ? 'To-do list'
         : note.isFlashcardDeck
@@ -2439,7 +2489,7 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
   Widget build(BuildContext context) {
     final templateName = switch (_type) {
       'notebook' when _pdfTemplate != null =>
-        '${_pdfTemplate!.name} · ${_pdfTemplate!.pageCount} Pages',
+        '${_pdfTemplate!.name} · ${_pdfTemplate!.pageCount} ${_pdfTemplate!.pageCount == 1 ? 'page' : 'pages'}',
       'markdown' => _markdownTemplate?.name,
       _ => null,
     };
@@ -2584,7 +2634,7 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
 class _TitleDialog extends StatefulWidget {
   const _TitleDialog({
     required this.initial,
-    this.title = 'Rename note',
+    this.title = 'Rename file',
     this.label = 'Title',
     this.submitLabel = 'Save',
   });

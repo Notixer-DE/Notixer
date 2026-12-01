@@ -227,7 +227,7 @@ void main() {
     );
     await markdownIo(tester, () => sync.calls.isNotEmpty);
     sync.calls.clear();
-    await tester.tap(find.byTooltip('Note actions'));
+    await tester.tap(find.byTooltip('File actions'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Rename'));
     await tester.pumpAndSettle();
