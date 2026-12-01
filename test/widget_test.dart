@@ -393,7 +393,7 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Lecture')).dy),
       );
 
-      final search = find.widgetWithText(TextField, 'Search file titles');
+      final search = find.widgetWithText(TextField, 'Filter by file title');
       await tester.enterText(search, 'Algebra');
       await tester.pumpAndSettle();
       expect(find.text('Lecture'), findsNothing);

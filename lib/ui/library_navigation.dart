@@ -17,6 +17,9 @@ class LibraryNavigation extends StatelessWidget {
     required this.onTag,
     required this.onManage,
     this.showDivider = true,
+    this.onInbox,
+    this.onTags,
+    this.onTrash,
   });
 
   final List<Notebook> notes;
@@ -25,6 +28,7 @@ class LibraryNavigation extends StatelessWidget {
   final bool enabled, showDivider;
   final ValueChanged<String?> onFolder, onTag;
   final VoidCallback onManage;
+  final VoidCallback? onInbox, onTags, onTrash;
 
   @override
   Widget build(BuildContext context) {
@@ -79,6 +83,24 @@ class LibraryNavigation extends StatelessWidget {
                     )
                     .length,
               ),
+              if (onInbox != null)
+                ListTile(
+                  leading: const Icon(Icons.inbox_outlined, size: 20),
+                  title: const Text('Inbox'),
+                  onTap: enabled ? onInbox : null,
+                ),
+              if (onTags != null)
+                ListTile(
+                  leading: const Icon(Icons.sell_outlined, size: 20),
+                  title: const Text('Tags'),
+                  onTap: enabled ? onTags : null,
+                ),
+              if (onTrash != null)
+                ListTile(
+                  leading: const Icon(Icons.delete_outline, size: 20),
+                  title: const Text('Trash'),
+                  onTap: enabled ? onTrash : null,
+                ),
               const SizedBox(height: 16),
               ListTile(
                 title: Text(

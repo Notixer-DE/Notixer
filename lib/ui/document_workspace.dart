@@ -22,6 +22,7 @@ import 'workspace_chrome.dart';
 import 'editor.dart';
 import 'library.dart';
 import 'keyboard_settings.dart';
+import 'journal_template_dialog.dart';
 import 'markdown_editor.dart';
 import 'todo_list_page.dart';
 import 'todo_timer.dart';
@@ -545,9 +546,18 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 entry(
                   'Search PDFs',
                   Icons.picture_as_pdf_outlined,
-                  () => _action(
-                    _library.actions[LibraryWorkspaceAction.searchPdfs],
-                  ),
+                  () =>
+                      _openSavedView(const KnowledgeView('PDFs', kind: 'pdf')),
+                ),
+                entry(
+                  'Graph view',
+                  Icons.hub_outlined,
+                  () => _action(_library.commands[AppShortcut.graph]),
+                ),
+                entry(
+                  'Saved views',
+                  Icons.bookmarks_outlined,
+                  () => _openArea(WorkspaceArea.views),
                 ),
                 entry(
                   'Templates',
@@ -573,19 +583,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   _openKeyboardSettings,
                 ),
                 entry(
-                  'Backup settings',
-                  Icons.backup_outlined,
-                  () => _openArea(WorkspaceArea.backups),
-                ),
-                entry(
                   'Journal settings',
                   Icons.calendar_today_outlined,
-                  () => _openArea(WorkspaceArea.journal),
-                ),
-                entry(
-                  'Templates',
-                  Icons.dashboard_customize_outlined,
-                  () => _openArea(WorkspaceArea.templates),
+                  _editJournalSettings,
                 ),
                 entry('Open-source licenses', Icons.info_outline, () {
                   showLicensePage(context: context, applicationName: 'Notixer');
@@ -658,6 +658,21 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     );
   }
 
+  Future<void> _editJournalSettings() => _action(() async {
+    final store = KnowledgeStore(widget.repository);
+    await store.load();
+    if (!mounted) return;
+    final selection = await showJournalTemplateSettings(
+      context,
+      store,
+      DateTime.now(),
+    );
+    if (selection == null || !mounted) return;
+    final (id, source, edited) = selection;
+    await store.selectJournalTemplate(id, source, edited: edited);
+    await _library.syncJournal?.call(null);
+  });
+
   Widget _knowledgeArea(WorkspaceArea area) => KnowledgePage(
     includeNote: _settingsSync ? null : _sync.includesNote,
     key: area == WorkspaceArea.search ? _search : ValueKey(area),
@@ -695,8 +710,6 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     onOpenViews: () => _openArea(WorkspaceArea.views),
     onOpenGraph: () => _action(_library.commands[AppShortcut.graph]),
     onManageTemplates: () => _openArea(WorkspaceArea.templates),
-    onNotebookTemplates: () =>
-        _action(_library.commands[AppShortcut.templates]),
     hasRecoverableMedia: _library.hasRecoverableMedia,
     onRecoverMedia: () =>
         _action(_library.actions[LibraryWorkspaceAction.recoverMedia]),
@@ -783,6 +796,8 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       PopupMenuItem(value: create, child: const Text('New file')),
     if (_library.commands[AppShortcut.importFile] case final import?)
       PopupMenuItem(value: import, child: const Text('Import file')),
+    if (_library.actions[LibraryWorkspaceAction.addMedia] case final add?)
+      PopupMenuItem(value: add, child: const Text('Add media')),
     if (_library.commands[AppShortcut.quickTodo] case final todo?)
       PopupMenuItem(value: todo, child: const Text('Quick to-do')),
     if (_library.actions[LibraryWorkspaceAction.capture] case final capture?)
@@ -821,19 +836,18 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       onSelect: _openArea,
       back: _destinations.contains(_area) ? null : _backArea,
       actions: [
-        if (_area != WorkspaceArea.files)
-          Builder(
-            builder: (context) {
-              final restore = DocumentTabsChrome.action(context);
-              return restore == null
-                  ? const SizedBox.shrink()
-                  : IconButton(
-                      tooltip: 'Show document tabs',
-                      onPressed: restore,
-                      icon: const Icon(Icons.tab),
-                    );
-            },
-          ),
+        Builder(
+          builder: (context) {
+            final restore = DocumentTabsChrome.action(context);
+            return restore == null
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'Show document tabs',
+                    onPressed: restore,
+                    icon: const Icon(Icons.tab),
+                  );
+          },
+        ),
         _globalSearch(),
         _syncStatus(),
         _createMenu(),
@@ -1549,6 +1563,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                                     _tabs.any((tab) => tab.note.id == id),
                                 onOpenNotebook: openNotebook,
                                 onOpenDestination: openNotebook,
+                                onSearch: _openSavedView,
                                 onChangeTask: _changeKnowledgeTask,
                                 onRefreshDocuments: _refreshOpenDocuments,
                                 beforeStudy: saveAll,

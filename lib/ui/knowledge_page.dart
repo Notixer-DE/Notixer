@@ -17,6 +17,7 @@ import '../data/markdown_document.dart';
 import '../data/markdown_library.dart';
 import 'journal_calendar.dart';
 import 'journal_template_dialog.dart';
+import 'template_library.dart';
 import 'markdown_editor.dart';
 import 'markdown_preview.dart';
 import 'noter_theme.dart';
@@ -57,7 +58,6 @@ class KnowledgePage extends StatefulWidget {
     this.onOpenTrash,
     this.onOpenHistory,
     this.onUseSavedView,
-    this.onNotebookTemplates,
     this.onRecoverMedia,
     this.hasRecoverableMedia,
     this.onOpenViews,
@@ -86,7 +86,7 @@ class KnowledgePage extends StatefulWidget {
   final VoidCallback? onOpenTrash, onOpenHistory;
   final KnowledgeView? savedView;
   final ValueChanged<KnowledgeView>? onUseSavedView;
-  final VoidCallback? onNotebookTemplates, onRecoverMedia;
+  final VoidCallback? onRecoverMedia;
   final ValueListenable<bool>? hasRecoverableMedia;
   final VoidCallback? onOpenViews, onOpenGraph, onManageTemplates;
   @override
@@ -1106,6 +1106,10 @@ class KnowledgePageState extends State<KnowledgePage> {
                                   child: Text('PDFs'),
                                 ),
                                 DropdownMenuItem(
+                                  value: 'todo',
+                                  child: Text('To-do lists'),
+                                ),
+                                DropdownMenuItem(
                                   value: 'media',
                                   child: Text('Media'),
                                 ),
@@ -1409,7 +1413,7 @@ class KnowledgePageState extends State<KnowledgePage> {
                     ? null
                     : task?.quickTodo != null
                     ? () => _planTodo(task!)
-                    : () => _open(hit.note, hit.anchor),
+                    : () => _open(hit.note, hit.destinationAnchor),
               );
               return task == null || !_view.tasksOnly
                   ? row
@@ -1507,14 +1511,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   }
 
   Future<void> _journalSettings() async {
-    final selection = await showDialog<(String, String, bool)>(
-      context: context,
-      builder: (_) => JournalTemplateDialog(
-        templates: _store.templates,
-        templateId: _store.journalTemplate,
-        date: _date,
-      ),
-    );
+    final selection = await showJournalTemplateSettings(context, _store, _date);
     if (selection == null || !mounted) return;
     await _work(() async {
       final (id, source, edited) = selection;
@@ -1802,16 +1799,36 @@ class KnowledgePageState extends State<KnowledgePage> {
       ) ??
       false;
 
-  Widget _templates() => ListView(
+  Widget _templates() => DefaultTabController(
+    length: 2,
+    child: Column(
+      children: [
+        const TabBar(
+          tabs: [
+            Tab(text: 'Markdown'),
+            Tab(text: 'PDF & pages'),
+          ],
+        ),
+        Expanded(
+          child: TabBarView(
+            children: [
+              _markdownTemplates(),
+              TemplateLibrary(
+                repository: widget.repository.templates,
+                embedded: true,
+                revision: widget.revision,
+                onChanged: () async => widget.onJournalChanged?.call(null),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _markdownTemplates() => ListView(
     padding: const EdgeInsets.all(16),
     children: [
-      if (widget.onNotebookTemplates case final manage?)
-        ListTile(
-          leading: const Icon(Icons.picture_as_pdf_outlined),
-          title: const Text('PDF and notebook templates'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: manage,
-        ),
       ListTile(
         title: const Text('Reusable Markdown templates'),
 
@@ -2442,7 +2459,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   Widget _buildPage() {
     final desktop = NoterTheme.desktopControls(context);
     return Scaffold(
-      appBar: widget.embedded && _section != 'Search' && _section != 'Journal'
+      appBar: widget.embedded
           ? null
           : AppBar(
               automaticallyImplyLeading: !widget.embedded,
