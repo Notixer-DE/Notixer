@@ -79,6 +79,17 @@ Draw rectangular covers over questions or answers, then reveal them in study mod
 
 After a successful save, reviewing advances to the next due cover. The global study queue can continue into another note. If saving fails, the current review stays open so you can retry. Assessments are stored locally and merged during sync; revealed answers are private to each view.
 
+## Flashcards
+
+- Choose **New file → Flashcard deck**, then add a Basic, Reverse, or Cloze learning item. A Reverse item creates two independently scheduled cards. Cloze gaps with the same number are revealed together, for example `{{c1::Rome::city}}` and `{{c1::Italy}}`.
+- **Study today** mixes due flashcards and PDF study covers. Reveal a flashcard to rate it **Again**, **Hard**, **Good**, or **Easy**. In **Settings → Study & Flashcards**, save reusable profiles and set the default for new decks on this device. A deck can choose a saved profile or edit its own settings. Changing a deck profile applies to future ratings, with earlier ratings retaining their parameters. Card actions can pause, resume, or explicitly reset a single schedule.
+- Select text in a PDF or Markdown source and choose **Create flashcard**. The resulting card keeps its content and can link to the original document. **Search** finds flashcard fields and opens the matching item in its deck.
+- Use **Flashcard file actions** to import or export UTF-8 CSV and TSV or exchange Anki decks. The Anki importer supports Legacy and current packages with Basic, Reverse and Cloze fields and recognized local images and audio. It previews the source decks and imports the selection into the open deck. The legacy Anki export carries supported card content, tags and attached media. Use `.noter` to retain review history, scheduling options and Notixer source links.
+
+Flashcard reviews are stored as replayable events. Parallel reviews merge during library sync, and editing card content on one device can coexist with rating it on another. Older Notixer versions can store the native deck as Markdown. Update all devices before editing or reviewing synced decks to use the flashcard conflict handling.
+
+Run `flutter test test/flashcard_benchmark_test.dart` to measure a 10,000-card archive with 1,000 ratings and deduplicated image attachments. The benchmark reports encode, decode and queue preparation times on the machine running the test.
+
 ## Templates
 
 Save a page or an entire notebook as a local template. Cornell notes, Meeting and Weekly planner are included as starter templates. Each use creates an independent copy without folder, tags or study progress. Custom templates participate in full-library sync. Built-in starter templates are supplied with the app on every device.

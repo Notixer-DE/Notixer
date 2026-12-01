@@ -177,6 +177,8 @@ jobs:
       - name: Resolve dependencies
         shell: pwsh
         run: flutter pub get --enforce-lockfile
+      - name: Test offline Anki interchange on Windows
+        run: flutter test --no-pub test/flashcard_anki_test.dart --reporter expanded
       - name: Build Windows x64 release
         shell: pwsh
         env:
@@ -185,7 +187,17 @@ jobs:
         run: |
           # Windows file version components must fit into 16 bits.
           flutter build windows --release --no-pub --build-name "$env:APP_VERSION" --build-number 1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $buildExitCode = $LASTEXITCODE
+          if ($buildExitCode -ne 0) {
+            # MSBuild can report only the generic native-asset failure.
+            Get-ChildItem .dart_tool/hooks_runner -Recurse -Filter stderr.txt -ErrorAction SilentlyContinue |
+              Where-Object Length -gt 0 |
+              ForEach-Object {
+                Write-Output "Native asset hook log: $($_.FullName)"
+                Get-Content -LiteralPath $_.FullName -Tail 80
+              }
+            exit $buildExitCode
+          }
           New-Item -ItemType Directory -Force release-assets | Out-Null
           $bundle = "build/windows/x64/runner/Release"
           $executable = Get-Item -LiteralPath "$bundle/notixer.exe" -ErrorAction Stop

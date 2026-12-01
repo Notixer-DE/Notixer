@@ -13,11 +13,13 @@ class MarkdownSession extends ChangeNotifier {
     this.document,
     this.repository, {
     this.beforeAutosave,
+    this.persist,
   });
   Notebook note;
   MarkdownDocument document;
   final NotebookRepository repository;
   final VoidCallback? beforeAutosave;
+  final Future<Notebook> Function(Notebook note, Uint8List bytes)? persist;
   Timer? _timer;
   Future<bool>? _saving;
   int _revision = 0, _saved = 0;
@@ -105,7 +107,7 @@ class MarkdownSession extends ChangeNotifier {
             document,
             removeOrphanedAssets: true,
           );
-          final saved = await repository.save(snapshot, bytes);
+          final saved = await (persist ?? repository.save)(snapshot, bytes);
           // Preserve a rename made while this snapshot was being written.
           note = note.copy(modified: saved.modified);
           _saved = revision;

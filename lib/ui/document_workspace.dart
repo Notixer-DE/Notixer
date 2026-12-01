@@ -20,6 +20,8 @@ import '../sync/sync_controller.dart';
 import 'document_tab.dart';
 import 'workspace_chrome.dart';
 import 'editor.dart';
+import 'flashcard_deck_page.dart';
+import 'flashcard_profiles_page.dart';
 import 'library.dart';
 import 'keyboard_settings.dart';
 import 'journal_template_dialog.dart';
@@ -577,6 +579,15 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
               ],
               WorkspaceArea.settings => [
                 entry('Sync', Icons.cloud_sync_outlined, _openSync),
+                entry('Study & Flashcards', Icons.school_outlined, () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => FlashcardProfilesPage(
+                        library: catalog.flashcardProfiles,
+                      ),
+                    ),
+                  );
+                }),
                 entry(
                   'Keyboard shortcuts',
                   Icons.keyboard_outlined,
@@ -1592,6 +1603,15 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                                           onDeleted: (note) async {
                                             await closeNotebook(note.id);
                                           },
+                                        )
+                                      : _tabs[i].note.isFlashcardDeck
+                                      ? FlashcardDeckPage(
+                                          note: _tabs[i].note,
+                                          bytes: _tabs[i].bytes,
+                                          repository: widget.repository,
+                                          initialAnchor: _tabs[i].anchor ?? '',
+                                          tabController: _tabs[i].controller,
+                                          onLibrary: showLibrary,
                                         )
                                       : _tabs[i].note.isTodoList
                                       ? TodoListPage(

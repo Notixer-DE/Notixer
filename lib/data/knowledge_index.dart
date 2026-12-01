@@ -15,7 +15,7 @@ Future<IndexedMarkdownLinks> indexedMarkdownLinks(
   final warnings = <String>[];
   for (final entry in entries) {
     final note = entry.note;
-    if (!note.isMarkdown) continue;
+    if (!note.isMarkdown || note.isFlashcardDeck) continue;
     try {
       final source = sourceOverrides[note.id] ?? index.markdown(entry).source;
       links[note.id] = extractMarkdownTargets(source);
@@ -64,6 +64,13 @@ Future<_KnowledgeBatch> _scanKnowledgeBatch(
       if (note.isMedia) {
         if (titleMatches) {
           hits.add(KnowledgeHit(note, note.mediaFormat!.kind, ''));
+        }
+      } else if (note.isFlashcardDeck) {
+        if (!view.tasksOnly) {
+          if (titleMatches) hits.add(KnowledgeHit(note, 'Flashcard deck', ''));
+          if (query.isNotEmpty) {
+            hits.addAll(index.searchFlashcards(entry, query));
+          }
         }
       } else if (note.isMarkdown) {
         _searchIndexedMarkdown(
@@ -359,6 +366,63 @@ class _KnowledgeIndex {
     );
     _write(entry, stamp, data.toJson());
     return data;
+  }
+
+  Iterable<KnowledgeHit> searchFlashcards(
+    NotebookSearchEntry entry,
+    String query,
+  ) sync* {
+    final note = entry.note;
+    final file = archive(note.id);
+    final stamp = _stamp(file, entry.checksum);
+    final cached = _read(
+      entry,
+      stamp,
+      (data) => (data as List).map((value) {
+        final row = List<String>.from(value as List);
+        if (row.length != 7) {
+          throw const FormatException('Invalid indexed flashcard.');
+        }
+        return row;
+      }).toList(),
+    );
+    final fields =
+        cached ??
+        [
+          for (final item in FlashcardDeck.fromDocument(
+            MarkdownDocument.decode(_load(note, file)),
+          ).notes)
+            [
+              item.id,
+              item.prompt,
+              item.answer,
+              item.hint,
+              item.kind.name,
+              item.tags.join(' '),
+              item.source?.anchor ?? '',
+            ],
+        ];
+    if (cached == null) _write(entry, stamp, fields);
+    var found = 0;
+    for (final row in fields) {
+      for (final field in row.skip(1)) {
+        final offset = field.toLowerCase().indexOf(query);
+        if (offset < 0) continue;
+        final start = (offset - 45).clamp(0, field.length);
+        yield KnowledgeHit(
+          note,
+          _sliceText(
+            field,
+            start,
+            (offset + query.length + 110).clamp(start, field.length),
+          ),
+          'card=${row.first}',
+        );
+        found++;
+        if (found == 50) return;
+        break;
+      }
+    }
   }
 
   PdfSearchPageResult searchPdf(NotebookSearchEntry entry, String term) {

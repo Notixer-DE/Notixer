@@ -161,6 +161,26 @@ class FileGateway {
     return file.readAsBytes();
   }
 
+  Future<XFile?> pickFlashcardTable() => openFile(
+    acceptedTypeGroups: const [
+      XTypeGroup(
+        label: 'CSV or TSV',
+        extensions: ['csv', 'tsv'],
+        mimeTypes: ['text/csv', 'text/tab-separated-values', 'text/plain'],
+      ),
+    ],
+  );
+
+  Future<XFile?> pickAnkiPackage() => openFile(
+    acceptedTypeGroups: const [
+      XTypeGroup(
+        label: 'Anki deck package',
+        extensions: ['apkg'],
+        mimeTypes: ['application/octet-stream', 'application/zip'],
+      ),
+    ],
+  );
+
   Future<XFile?> pick() => openFile(
     acceptedTypeGroups: [
       XTypeGroup(

@@ -30,6 +30,7 @@ import 'ink_layer.dart';
 import 'pdf_thumbnail.dart';
 import 'single_page_view.dart';
 import 'eraser_cursor.dart';
+import 'flashcard_capture_dialog.dart';
 import 'selection_transform_overlay.dart';
 import '../input/stylus_eraser.dart';
 import '../input/stylus_input.dart';
@@ -206,6 +207,43 @@ class EditorPaneState extends State<EditorPane> {
   }
 
   bool get lassoActive => _mode == _Mode.lasso;
+
+  Future<void> _captureFlashcard() async {
+    final repository = widget.session.repository;
+    if (_creatingSource ||
+        repository is! LocalNotebookRepository ||
+        !viewer.hasSelection) {
+      return;
+    }
+    final quote = viewer.selectedText;
+    final page = viewer.selectionPages.firstOrNull ?? viewer.currentPage;
+    _creatingSource = true;
+    try {
+      if (!await widget.session.save() || !mounted) return;
+      final deck = await captureFlashcard(
+        context,
+        repository: repository,
+        source: widget.session.note,
+        selectedText: quote,
+        anchor: pdfSourceAnchor(page + 1, quote),
+      );
+      if (deck != null && mounted) {
+        viewer.clearSelection();
+        await showCapturedFlashcard(context, deck);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not create a flashcard from this selection.'),
+          ),
+        );
+      }
+    } finally {
+      _creatingSource = false;
+    }
+  }
+
   bool get tapeActive => _mode == _Mode.tape;
   bool get learningActive => _learning;
   bool get allowsStylusEraser => !widget.readOnlyMode && !_learning;
@@ -2541,6 +2579,11 @@ class EditorPaneState extends State<EditorPane> {
                                   widget.session.repository
                                       is LocalNotebookRepository
                                   ? _sourceNote
+                                  : null,
+                              onCreateFlashcard:
+                                  widget.session.repository
+                                      is LocalNotebookRepository
+                                  ? _captureFlashcard
                                   : null,
                               viewer: viewer,
                               editing: editing,

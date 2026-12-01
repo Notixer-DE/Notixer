@@ -1,15 +1,22 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fsrs/fsrs.dart' as fsrs;
 import 'package:noter/data/document_session.dart';
+import 'package:noter/data/flashcard_deck.dart';
+import 'package:noter/data/flashcard_profile.dart';
+import 'package:noter/data/flashcard_study.dart';
 import 'package:noter/data/learning.dart';
+import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/editor/operations.dart';
 import 'package:noter/ui/editor.dart';
 import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/study_page.dart';
+import 'package:noter/ui/workspace_today.dart';
 import 'package:pdf_document/pdf_document.dart'
     show PdfAnnotationEditing, PdfRect;
 
@@ -25,6 +32,18 @@ Future<void> waitStudyIo(WidgetTester tester, bool Function() done) async {
     }
   }
   fail('Study operation did not complete.');
+}
+
+class _CountingRepository extends LocalNotebookRepository {
+  _CountingRepository(super.directory);
+
+  int loads = 0;
+
+  @override
+  Future<Uint8List> load(String id) {
+    loads++;
+    return super.load(id);
+  }
 }
 
 void main() {
@@ -284,6 +303,94 @@ void main() {
   );
 
   testWidgets(
+    'the mixed queue advances to the PDF and can undo the card rating',
+    (tester) async {
+      final deck = await tester.runAsync(() async {
+        final note = await createFlashcardDeck(repo, 'Biology');
+        return repo.save(
+          note,
+          FlashcardDeck([
+            FlashcardNote(
+              id: 'flashcard',
+              kind: FlashcardKind.basic,
+              prompt: 'Which pigment absorbs light?',
+              answer: 'Chlorophyll',
+            ),
+          ]).toDocument().encode(),
+        );
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudyPage(repository: repo, clock: () => now),
+        ),
+      );
+      final question = find.text('Which pigment absorbs light?');
+      await waitStudyIo(tester, () => question.evaluate().isNotEmpty);
+      expect(find.textContaining('2 reviews due'), findsOneWidget);
+      await tester.tap(question);
+      final reveal = find.widgetWithText(FilledButton, 'Reveal answer');
+      await waitStudyIo(tester, () => reveal.evaluate().isNotEmpty);
+      expect(find.text('Chlorophyll'), findsNothing);
+      await tester.tap(reveal);
+      await tester.pumpAndSettle();
+      expect(find.text('Chlorophyll'), findsOneWidget);
+      await tester.tap(find.textContaining('Good ·'));
+      await waitStudyIo(
+        tester,
+        () => find.text('Reveal answer').evaluate().isNotEmpty,
+      );
+      final editor = tester.widget<EditorPage>(find.byType(EditorPage));
+      expect(editor.initialTapeId, session.tapes.single.id);
+      final deckId = deck!.id;
+      final saved = await tester.runAsync(
+        () async => FlashcardDeck.fromDocument(
+          MarkdownDocument.decode(await repo.load(deckId)),
+        ),
+      );
+      final rating = saved!.reviews.single;
+      expect(rating.rating, fsrs.Rating.good);
+      await tester.runAsync(() async {
+        final latest = (await repo.list()).singleWhere(
+          (doc) => doc.id == deckId,
+        );
+        await repo.save(
+          latest,
+          FlashcardDeck([
+            FlashcardNote(
+              id: 'flashcard',
+              kind: FlashcardKind.basic,
+              prompt: 'Which pigment absorbs light?',
+              answer: 'Chlorophyll a',
+            ),
+          ], reviews: saved.reviews).toDocument().encode(),
+        );
+      });
+      await tester.tap(find.byTooltip('Back to library'));
+      final undo = find.byTooltip('Undo last card rating');
+      final undoButton = find.widgetWithIcon(IconButton, Icons.undo);
+      await waitStudyIo(
+        tester,
+        () =>
+            undo.evaluate().isNotEmpty &&
+            tester.widget<IconButton>(undoButton).onPressed != null,
+      );
+      await tester.tap(undo);
+      await waitStudyIo(tester, () => question.evaluate().isNotEmpty);
+      expect(undo, findsNothing);
+      final restored = await tester.runAsync(
+        () async => FlashcardDeck.fromDocument(
+          MarkdownDocument.decode(await repo.load(deckId)),
+        ),
+      );
+      expect(restored!.notes.single.answer, 'Chlorophyll a');
+      expect(restored.reviews, hasLength(2));
+      expect(restored.reviews.last.undoes, rating.id);
+      expect(FlashcardStudy(restored.reviews).due(rating.cardId), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'study continues on the same PDF page without rebuilding the editor',
     (tester) async {
       addTape(session.editing, 1, const PdfRect(50, 400, 230, 460));
@@ -371,6 +478,84 @@ void main() {
         1,
       );
       await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Today shows items as they become due without reopening their files',
+    (tester) async {
+      final todayRepository = _CountingRepository(root);
+      await tester.runAsync(() async {
+        await session.rateTape(session.tapes.single.id, ReviewRating.again);
+        final note = await createFlashcardDeck(repo, 'Vocabulary');
+        await repo.save(
+          note,
+          FlashcardDeck(
+            [
+              FlashcardNote(
+                id: 'item',
+                kind: FlashcardKind.basic,
+                prompt: 'Question',
+                answer: 'Answer',
+              ),
+              FlashcardNote(
+                id: 'later',
+                kind: FlashcardKind.basic,
+                prompt: 'Question for the next study day',
+                answer: 'Other answer',
+              ),
+            ],
+            reviews: [
+              FlashcardReview('first', 'item:forward', now, fsrs.Rating.again),
+            ],
+            profile: FlashcardProfile.fromJson({
+              ...FlashcardProfile.standard.toJson(),
+              'newPerDay': 1,
+            }),
+          ).toDocument().encode(),
+        );
+      });
+      var clock = now;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WorkspaceToday(
+            repository: todayRepository,
+            current: true,
+            revision: 0,
+            recentIds: const [],
+            onOpen: (_) {},
+            onCreateFile: () {},
+            onImportFile: () {},
+            onTasks: () {},
+            onStudy: () async {},
+            onJournal: ({required addEntry}) {},
+            onChangeTask: (_) async {},
+            changeDocumentTask: (_) async => null,
+            reviewClock: () => clock,
+          ),
+        ),
+      );
+      await waitStudyIo(
+        tester,
+        () => find.text('0 reviews due').evaluate().isNotEmpty,
+      );
+      final loads = todayRepository.loads;
+      expect(loads, greaterThanOrEqualTo(2));
+      clock = now.add(const Duration(minutes: 1));
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('1 review due'), findsOneWidget);
+      clock = now.add(const Duration(minutes: 10));
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('2 reviews due'), findsOneWidget);
+      final local = clock.toLocal();
+      clock = DateTime(local.year, local.month, local.day + 1);
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('3 reviews due'), findsOneWidget);
+      expect(todayRepository.loads, loads);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

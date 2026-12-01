@@ -7,6 +7,8 @@ import '../data/media.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import '../data/flashcard_deck.dart';
+import 'flashcard_deck_page.dart';
 import 'note_picker.dart';
 import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridLayout;
@@ -549,6 +551,12 @@ class _LibraryPageState extends State<LibraryPage> {
                 note: note,
                 repository: widget.repository,
               )
+            : note.isFlashcardDeck
+            ? FlashcardDeckPage(
+                note: note,
+                bytes: bytes,
+                repository: widget.repository,
+              )
             : note.isTodoList
             ? TodoListPage(
                 note: note,
@@ -630,6 +638,11 @@ class _LibraryPageState extends State<LibraryPage> {
             choice.markdownTemplate?.render(DateTime.now(), choice.title) ?? '',
           ).encode(),
           paper: 'markdown',
+          placement: placement,
+        ),
+        'flashcards' => await createFlashcardDeck(
+          repository,
+          choice.title,
           placement: placement,
         ),
         'todo' => await createTodoList(
@@ -887,6 +900,13 @@ class _LibraryPageState extends State<LibraryPage> {
                 format: destination.note.mediaFormat!,
                 note: destination.note,
                 repository: widget.repository,
+              )
+            : destination.note.isFlashcardDeck
+            ? FlashcardDeckPage(
+                note: destination.note,
+                bytes: bytes,
+                repository: widget.repository,
+                initialAnchor: destination.anchor,
               )
             : destination.note.isTodoList
             ? TodoListPage(
@@ -1320,8 +1340,12 @@ class _LibraryPageState extends State<LibraryPage> {
           (n) =>
               _kind == 'all' ||
               (_kind == 'conflicts' && _isConflict(n)) ||
-              (_kind == 'markdown' && n.isMarkdown && !n.isTodoList) ||
+              (_kind == 'markdown' &&
+                  n.isMarkdown &&
+                  !n.isTodoList &&
+                  !n.isFlashcardDeck) ||
               (_kind == 'todo' && n.isTodoList) ||
+              (_kind == 'flashcards' && n.isFlashcardDeck) ||
               (_kind == 'pdf' && n.paper == 'pdf') ||
               (_kind == 'notes' && n.isPdf && n.paper != 'pdf') ||
               (_kind == 'media' && n.isMedia),
@@ -1516,6 +1540,11 @@ class _LibraryPageState extends State<LibraryPage> {
                                         ('all', 'All'),
                                         ('markdown', 'Markdown'),
                                         ('todo', 'To-do lists'),
+                                        if (_notes.any(
+                                              (note) => note.isFlashcardDeck,
+                                            ) ||
+                                            _kind == 'flashcards')
+                                          ('flashcards', 'Flashcard decks'),
                                         ('notes', 'Notebooks'),
                                         ('pdf', 'PDFs'),
                                         ('media', 'Media'),
@@ -2131,6 +2160,8 @@ class _LibraryPageState extends State<LibraryPage> {
         ? note.mediaFormat!.kindLabel
         : note.isTodoList
         ? 'To-do list'
+        : note.isFlashcardDeck
+        ? 'Flashcard deck'
         : note.isMarkdown
         ? 'Markdown'
         : note.paper == 'pdf'
@@ -2503,6 +2534,10 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
                 DropdownMenuItem(value: 'notebook', child: Text('Notebook')),
                 DropdownMenuItem(value: 'markdown', child: Text('Markdown')),
                 DropdownMenuItem(value: 'todo', child: Text('To-do list')),
+                DropdownMenuItem(
+                  value: 'flashcards',
+                  child: Text('Flashcard deck'),
+                ),
               ],
               onChanged: (value) => setState(() => _type = value!),
             ),

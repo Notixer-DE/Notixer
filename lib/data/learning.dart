@@ -73,6 +73,7 @@ class ReviewSchedule {
   final List<String> heads;
   final int count;
   bool get concurrent => heads.length > 1;
+  bool get isRetry => interval == _retry;
   bool isDue(DateTime now) =>
       !due.isAfter(now) || reviewedAt.difference(now) > _clockTolerance;
 
@@ -80,8 +81,8 @@ class ReviewSchedule {
   static int compareDue(ReviewSchedule? first, ReviewSchedule? second) {
     if (first == null) return second == null ? 0 : 1;
     if (second == null) return -1;
-    final firstRetry = first.interval == _retry;
-    final secondRetry = second.interval == _retry;
+    final firstRetry = first.isRetry;
+    final secondRetry = second.isRetry;
     if (firstRetry != secondRetry) return firstRetry ? -1 : 1;
     return first.due.compareTo(second.due);
   }

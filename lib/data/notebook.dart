@@ -1,3 +1,4 @@
+import 'flashcard_deck.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -43,6 +44,7 @@ List<int> _metadataBytes(Notebook note) {
 class Notebook {
   // The immediate parent survives archive import, sync conflicts and restore.
   static const todoListDirectory = 'notixer-todo-lists';
+  static const flashcardDeckDirectory = 'notixer-flashcard-decks';
 
   const Notebook({
     required this.id,
@@ -74,6 +76,10 @@ class Notebook {
       isMarkdown &&
       linkPath != null &&
       p.posix.basename(p.posix.dirname(linkPath!)) == todoListDirectory;
+  bool get isFlashcardDeck =>
+      isMarkdown &&
+      linkPath != null &&
+      p.posix.basename(p.posix.dirname(linkPath!)) == flashcardDeckDirectory;
   MediaFormat? get mediaFormat =>
       paper.startsWith('media:') ? MediaFormat.of(paper.substring(6)) : null;
   bool get isMedia => mediaFormat != null;
@@ -247,7 +253,8 @@ PdfDocument validatePdf(Uint8List bytes) {
 
 void validateNotebookContent(Notebook note, Uint8List bytes) {
   if (note.isMarkdown) {
-    MarkdownDocument.decode(bytes);
+    final document = MarkdownDocument.decode(bytes);
+    if (note.isFlashcardDeck) FlashcardDeck.fromDocument(document);
   } else if (note.isMedia) {
     note.mediaFormat!.validate(bytes);
   } else {
@@ -379,12 +386,14 @@ class LocalNotebookRepository
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${Random.secure().nextInt(0x7fffffff).toRadixString(36)}';
   static Uint8List encode(Notebook note, Uint8List pdf, {InkDocument? ink}) {
     final metadata = _metadataBytes(note);
+    final manifest = ArchiveFile('manifest.json', metadata.length, metadata);
+    final payload = ArchiveFile(note.payloadName, pdf.length, pdf)
+      ..compression = CompressionType.none;
+    // Keep the deck at a fixed offset across changes to the manifest. The
+    // encrypted sync cache can then reuse the blocks with unchanged media.
     final archive = Archive()
-      ..addFile(ArchiveFile('manifest.json', metadata.length, metadata))
-      ..addFile(
-        ArchiveFile(note.payloadName, pdf.length, pdf)
-          ..compression = CompressionType.none,
-      );
+      ..addFile(note.isFlashcardDeck ? payload : manifest)
+      ..addFile(note.isFlashcardDeck ? manifest : payload);
     if (ink != null) {
       final bytes = ink.encode();
       if (bytes.length > InkDocument.maxBytes || !note.isPdf) {
@@ -697,7 +706,23 @@ class LocalNotebookRepository
   }
 
   @override
-  Future<Notebook> save(Notebook note, Uint8List pdf) {
+  Future<Notebook> save(Notebook note, Uint8List pdf) => _save(note, pdf);
+
+  Future<Notebook> saveFlashcardDeck(
+    Notebook note,
+    Uint8List bytes, {
+    required Uint8List previous,
+  }) => _save(
+    note,
+    bytes,
+    previousDeck: TransferableTypedData.fromList([previous]),
+  );
+
+  Future<Notebook> _save(
+    Notebook note,
+    Uint8List pdf, {
+    TransferableTypedData? previousDeck,
+  }) {
     // One isolated snapshot, even when a caller mutates its buffer immediately.
     final snapshot = TransferableTypedData.fromList([pdf]);
     final frozen = note.copy(tags: note.tags);
@@ -710,6 +735,16 @@ class LocalNotebookRepository
       );
       final path = _file(note.id).path;
       final isNew = !await File(path).exists();
+      if (previousDeck != null) {
+        final sameDeck =
+            !isNew &&
+            await _matchesSavedDeck(path, frozen.modified, previousDeck);
+        if (!sameDeck) {
+          throw const FormatException(
+            'This deck changed. Reload it before saving.',
+          );
+        }
+      }
       if (!isNew) {
         await _checkpointInkJournalAsync(path);
         _loadedInk.remove(note.id);
@@ -1295,6 +1330,19 @@ void _writeNotebook(
     ZipEncoder().encodeStream(archive, output);
   });
 }
+
+Future<bool> _matchesSavedDeck(
+  String path,
+  DateTime modified,
+  TransferableTypedData expected,
+) => Isolate.run(() {
+  final (note, payload) = LocalNotebookRepository.decode(
+    File(path).readAsBytesSync(),
+  );
+  return note.isFlashcardDeck &&
+      note.modified.isAtSameMomentAs(modified) &&
+      listEquals(payload, expected.materialize().asUint8List());
+}, debugName: 'noter:match-flashcard-revision');
 
 Future<Notebook> _updateMediaArchive(
   String path,

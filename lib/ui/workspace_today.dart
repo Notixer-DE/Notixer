@@ -26,6 +26,7 @@ class WorkspaceToday extends StatefulWidget {
     required this.onJournal,
     required this.onChangeTask,
     required this.changeDocumentTask,
+    this.reviewClock,
   });
 
   final LocalNotebookRepository repository;
@@ -38,6 +39,7 @@ class WorkspaceToday extends StatefulWidget {
   final Future<void> Function() onStudy;
   final Future<void> Function(Notebook? note) onChangeTask;
   final Future<KnowledgeTask?> Function(KnowledgeTask) changeDocumentTask;
+  final DateTime Function()? reviewClock;
 
   @override
   State<WorkspaceToday> createState() => _WorkspaceTodayState();
@@ -46,16 +48,32 @@ class WorkspaceToday extends StatefulWidget {
 class _WorkspaceTodayState extends State<WorkspaceToday> {
   late final _store = KnowledgeStore(widget.repository);
   late Future<(List<KnowledgeTask>, List<Notebook>)> _data;
-  late Future<(List<StudyTask>, List<String>, int)> _study;
-  Future<(List<StudyTask>, List<String>, int)>? _cachedStudy;
+  late Future<StudyQueueIndex> _studyIndex;
+  late Future<({int due, bool incomplete})> _study;
+  Future<StudyQueueIndex>? _cachedReviewIndex;
   List<(String, DateTime)>? _reviewVersions;
-  String? _reviewDay;
+  Timer? _reviewTimer;
   final _pending = <String>{};
+
+  DateTime get _reviewNow => (widget.reviewClock ?? DateTime.now)();
 
   @override
   void initState() {
     super.initState();
     _reload();
+    _reviewTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (widget.current) {
+        setState(() {
+          _study = _studyIndex.then((queue) => queue.summary(_reviewNow));
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _reviewTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -90,25 +108,25 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
 
   void _reload() {
     _data = _load();
-    _study = _studyFor(_data.then((data) => data.$2));
+    _studyIndex = _reviewIndexFor(_data.then((data) => data.$2));
+    _study = _studyIndex.then((queue) => queue.summary(_reviewNow));
   }
 
-  Future<(List<StudyTask>, List<String>, int)> _studyFor(
+  Future<StudyQueueIndex> _reviewIndexFor(
     Future<List<Notebook>> listing,
   ) async {
-    final notes = (await listing).where((note) => note.isPdf).toList()
-      ..sort((a, b) => a.id.compareTo(b.id));
+    final notes =
+        (await listing)
+            .where((note) => note.isPdf || note.isFlashcardDeck)
+            .toList()
+          ..sort((a, b) => a.id.compareTo(b.id));
     final versions = [for (final note in notes) (note.id, note.modified)];
-    final now = DateTime.now();
-    final today = journalDate(now);
-    if (_reviewDay == today && listEquals(_reviewVersions, versions)) {
-      return _cachedStudy!;
+    if (listEquals(_reviewVersions, versions)) {
+      return _cachedReviewIndex!;
     }
     _reviewVersions = versions;
-    _reviewDay = today;
-    return _cachedStudy = loadStudyQueue(
+    return _cachedReviewIndex = indexStudyQueue(
       widget.repository,
-      now,
       listing: Future.value(notes),
       cancelled: () => !mounted || !identical(_reviewVersions, versions),
     );
@@ -356,7 +374,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                                         ),
                                         trailing: TextButton(
                                           onPressed: () => setState(() {
-                                            _reviewDay = null;
+                                            _reviewVersions = null;
                                             _reload();
                                           }),
                                           child: const Text('Retry'),
@@ -372,17 +390,15 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                                           title: Text(
                                             queue == null
                                                 ? 'Checking reviews…'
-                                                : '${queue.$1.length} ${queue.$1.length == 1 ? 'review' : 'reviews'} due',
+                                                : '${queue.due} ${queue.due == 1 ? 'review' : 'reviews'} due',
                                           ),
-                                          subtitle:
-                                              queue != null &&
-                                                  queue.$2.isNotEmpty
+                                          subtitle: queue?.incomplete == true
                                               ? const Text(
                                                   'Some notes could not be checked.',
                                                 )
                                               : null,
                                         ),
-                                        if (queue?.$1.isNotEmpty == true)
+                                        if ((queue?.due ?? 0) > 0)
                                           Padding(
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 8,

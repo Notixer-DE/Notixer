@@ -27,6 +27,7 @@ import 'todo_list_page.dart';
 import 'markdown_source_edit.dart';
 import 'workspace_chrome.dart';
 import 'document_tab.dart';
+import 'flashcard_capture_dialog.dart';
 import 'library_graph_page.dart';
 import 'organize_dialog.dart';
 import '../data/knowledge.dart';
@@ -176,6 +177,36 @@ class _LoadedMarkdownEditor extends StatefulWidget {
 
 class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     with WidgetsBindingObserver {
+  Future<void> _captureFlashcard(TextSelection selection) async {
+    final text = _text.text;
+    if (!selection.isValid ||
+        selection.isCollapsed ||
+        selection.end > text.length) {
+      return;
+    }
+    final quote = selection.textInside(text);
+    final line = '\n'.allMatches(text.substring(0, selection.start)).length + 1;
+    try {
+      if (!await _session.save() || !mounted) return;
+      final deck = await captureFlashcard(
+        context,
+        repository: widget.repository,
+        source: _session.note,
+        selectedText: quote,
+        anchor: 'line=$line',
+      );
+      if (deck != null && mounted) await showCapturedFlashcard(context, deck);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not create a flashcard from this selection.'),
+          ),
+        );
+      }
+    }
+  }
+
   late MarkdownSession _session;
   late final TextEditingController _text;
   late final TextEditingController _title;
@@ -2497,6 +2528,24 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                                                     );
                                                   })
                                                   .toList();
+                                              final selection = _text.selection;
+                                              if (selection.isValid &&
+                                                  !selection.isCollapsed) {
+                                                items.add(
+                                                  ContextMenuButtonItem(
+                                                    label: 'Create flashcard',
+                                                    onPressed: () {
+                                                      editableTextState
+                                                          .hideToolbar();
+                                                      unawaited(
+                                                        _captureFlashcard(
+                                                          selection,
+                                                        ),
+                                                      );
+                                                    },
+                                                  ),
+                                                );
+                                              }
                                               return AdaptiveTextSelectionToolbar.buttonItems(
                                                 anchors: editableTextState
                                                     .contextMenuAnchors,
