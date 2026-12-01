@@ -22,6 +22,7 @@ import 'noter_theme.dart';
 import 'document_tab.dart';
 import 'workspace_chrome.dart';
 import 'busy_progress.dart';
+import '../data/media_gateway.dart';
 
 class EditorPage extends StatefulWidget {
   const EditorPage({
@@ -252,9 +253,12 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       pane.key.currentState?.finishInput();
     }
     final pages = <String, int>{};
+    final zooms = <String, double>{};
     for (final pane in [..._panes.where((p) => p != active), active]) {
       final page = pane.key.currentState?.pageForPersistence;
       if (page != null) pages[pane.session.note.id] = page;
+      final zoom = pane.key.currentState?.zoomForPersistence;
+      if (zoom != null) zooms[pane.session.note.id] = zoom;
     }
     var success = true;
     for (final s in _sessions.values.toList()) {
@@ -262,10 +266,12 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     }
     await widget.repository.flush();
     try {
-      await widget.repository.catalog.readingPositions.save(pages);
+      final positions = widget.repository.catalog.readingPositions;
+      await positions.save(pages);
+      await positions.savePdfZooms(zooms);
     } catch (_) {
       if (mounted) {
-        _message('Could not save the last opened page.');
+        _message('Could not save the reading position.');
       }
     }
     return success;
@@ -475,7 +481,31 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   });
   Future<void> _image() => _perform(() async {
     final pane = active;
-    final bytes = await FileGateway().pickImage();
+    ImportedMedia? capture;
+    if (MediaGateway.canCapture) {
+      final useCamera = await showDialog<bool>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Insert image'),
+          children: [
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Choose image file'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Take photo'),
+            ),
+          ],
+        ),
+      );
+      if (useCamera == null || !mounted) return;
+      if (useCamera) {
+        capture = await MediaGateway.capture(limit: 32 * 1024 * 1024);
+        if (capture == null) return;
+      }
+    }
+    final bytes = capture?.bytes ?? await FileGateway().pickImage();
     if (bytes == null || !mounted) return;
     pane.key.currentState?.normalTool();
     final editing = pane.session.editing;
@@ -499,6 +529,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       page,
       editing.document.page(page).annotations.length - 1,
     );
+    if (capture != null && await pane.session.save()) await capture.release();
   });
   Future<void> _pages() async {
     final pane = active;

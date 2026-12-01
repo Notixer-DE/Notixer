@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart' show PdfPageGeometry;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart' show PdfPageFormat;
 import 'package:pdf_document/pdf_document.dart' show PdfRect;
 
@@ -12,6 +13,8 @@ import '../data/ink.dart';
 import '../editor/ink_gestures.dart';
 import '../editor/operations.dart' show strokeHitsPolygon;
 import '../input/stylus_eraser.dart';
+import '../input/stylus_input.dart' show usesStylusEraser;
+import '../input/drawing_history_gesture.dart';
 import '../ui/ink_layer.dart';
 import '../ui/selection_transform_overlay.dart' show SelectionTransform;
 
@@ -144,8 +147,20 @@ class LiveCanvasModel {
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
 
-  void begin(int color, double width, {bool send = true}) {
-    live.begin(page, color, width);
+  void begin(
+    int color,
+    double width, {
+    bool send = true,
+    bool straight = false,
+    double? shapeMinimum,
+  }) {
+    live.begin(
+      page,
+      color,
+      width,
+      straight: straight,
+      shapeMinimum: shapeMinimum,
+    );
     _oversizedStroke = false;
     _points.clear();
     _pending.clear();
@@ -444,6 +459,9 @@ class LiveCanvasSurface extends StatefulWidget {
     super.key,
     required this.model,
     this.input,
+    this.eraserRadius,
+    this.eraserSelected = false,
+    this.onHistoryGesture,
     this.fingerDrawing = false,
     this.lasso = const [],
     this.selection,
@@ -452,6 +470,9 @@ class LiveCanvasSurface extends StatefulWidget {
   });
   final LiveCanvasModel model;
   final void Function(PointerEvent, Offset)? input;
+  final ValueChanged<int>? onHistoryGesture;
+  final double? eraserRadius;
+  final bool eraserSelected;
   final bool fingerDrawing;
   final List<Offset> lasso;
   final Rect? selection;
@@ -470,6 +491,23 @@ class LiveCanvasSurface extends StatefulWidget {
 class _LiveCanvasSurfaceState extends State<LiveCanvasSurface> {
   static const _maximumZoom = 6.0;
   static const _paper = PdfPageFormat.a4;
+  final _eraserCursor = ValueNotifier<Offset?>(null);
+
+  void _trackEraser(PointerEvent event) {
+    final active = widget.eraserSelected || usesStylusEraser(event);
+    _eraserCursor.value =
+        active && event is! PointerCancelEvent && event is! PointerUpEvent
+        ? event.localPosition
+        : null;
+  }
+
+  @override
+  void dispose() {
+    _eraserCursor.dispose();
+    super.dispose();
+  }
+
+  final _drawingHistory = DrawingHistoryGesture();
   final _touches = <int, Offset>{};
   double _zoom = 1, _trackpadScale = 1;
   Offset _offset = Offset.zero;
@@ -537,6 +575,18 @@ class _LiveCanvasSurfaceState extends State<LiveCanvasSurface> {
     final page = _pageRect(fit, viewport);
     final touch = event.kind == PointerDeviceKind.touch;
     final position = event.localPosition;
+    final historyAction = _drawingHistory.observe(
+      event,
+      allowStart:
+          widget.onHistoryGesture != null &&
+          !widget.transforming &&
+          !NoterBinding.stylusContactActive &&
+          (_inkPointer == null || _fingerInk) &&
+          page.contains(position),
+    );
+    if (historyAction != null && widget.onHistoryGesture != null) {
+      widget.onHistoryGesture!(historyAction);
+    }
     if (event is PointerDownEvent) {
       if (widget.transforming) return;
       if (touch) {
@@ -649,102 +699,117 @@ class _LiveCanvasSurfaceState extends State<LiveCanvasSurface> {
         viewSize: page.size,
       );
       final center = viewport.center(Offset.zero);
-      void pointer(PointerEvent event) => _pointer(event, fit, viewport);
+      void pointer(PointerEvent event) {
+        _trackEraser(event);
+        _pointer(event, fit, viewport);
+      }
+
       return ColoredBox(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
         child: Stack(
           children: [
             Positioned.fill(
-              child: Listener(
-                behavior: HitTestBehavior.opaque,
-                onPointerDown: pointer,
-                onPointerMove: pointer,
-                onPointerUp: pointer,
-                onPointerCancel: pointer,
-                onPointerSignal: (event) {
-                  if (event is PointerScrollEvent && !_navigationLocked) {
+              child: MouseRegion(
+                onExit: (_) => _eraserCursor.value = null,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerHover: _trackEraser,
+                  onPointerDown: pointer,
+                  onPointerMove: pointer,
+                  onPointerUp: pointer,
+                  onPointerCancel: pointer,
+                  onPointerSignal: (event) {
+                    if (event is PointerScrollEvent && !_navigationLocked) {
+                      final keyboard = HardwareKeyboard.instance;
+                      final zoom =
+                          keyboard.isControlPressed || keyboard.isMetaPressed;
+                      _transform(
+                        fit,
+                        viewport,
+                        event.localPosition,
+                        zoom
+                            ? event.localPosition
+                            : event.localPosition - event.scrollDelta,
+                        zoom
+                            ? math.pow(1.002, -event.scrollDelta.dy).toDouble()
+                            : 1,
+                      );
+                    }
+                  },
+                  onPointerPanZoomStart: (_) => _trackpadScale = 1,
+                  onPointerPanZoomUpdate: (event) {
+                    if (_navigationLocked ||
+                        !event.scale.isFinite ||
+                        event.scale <= 0) {
+                      return;
+                    }
+                    final focus = event.localPosition + event.localPan;
                     _transform(
                       fit,
                       viewport,
-                      event.localPosition,
-                      event.localPosition,
-                      math.pow(1.002, -event.scrollDelta.dy).toDouble(),
+                      focus - event.localPanDelta,
+                      focus,
+                      event.scale / _trackpadScale,
                     );
-                  }
-                },
-                onPointerPanZoomStart: (_) => _trackpadScale = 1,
-                onPointerPanZoomUpdate: (event) {
-                  if (_navigationLocked ||
-                      !event.scale.isFinite ||
-                      event.scale <= 0) {
-                    return;
-                  }
-                  final focus = event.localPosition + event.localPan;
-                  _transform(
-                    fit,
-                    viewport,
-                    focus - event.localPanDelta,
-                    focus,
-                    event.scale / _trackpadScale,
-                  );
-                  _trackpadScale = event.scale;
-                },
-                child: Stack(
-                  children: [
-                    Positioned.fromRect(
-                      rect: page,
-                      child: ColoredBox(
-                        color: Colors.white,
-                        child: ClipRect(
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              InkLayer(
-                                controller: widget.model.ink,
-                                page: LiveCanvasModel.page,
-                                geometry: geometry,
-                                visible: Rect.fromLTRB(
-                                  (visible.left - page.left) / page.width,
-                                  (visible.top - page.top) / page.height,
-                                  (visible.right - page.left) / page.width,
-                                  (visible.bottom - page.top) / page.height,
+                    _trackpadScale = event.scale;
+                  },
+                  child: Stack(
+                    children: [
+                      Positioned.fromRect(
+                        rect: page,
+                        child: ColoredBox(
+                          color: Colors.white,
+                          child: ClipRect(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                InkLayer(
+                                  controller: widget.model.ink,
+                                  page: LiveCanvasModel.page,
+                                  geometry: geometry,
+                                  visible: Rect.fromLTRB(
+                                    (visible.left - page.left) / page.width,
+                                    (visible.top - page.top) / page.height,
+                                    (visible.right - page.left) / page.width,
+                                    (visible.bottom - page.top) / page.height,
+                                  ),
+                                  continuous: true,
+                                  cache: widget.model.cache,
+                                  live: widget.model.live,
                                 ),
-                                continuous: true,
-                                cache: widget.model.cache,
-                                live: widget.model.live,
-                              ),
-                              IgnorePointer(
-                                child: ValueListenableBuilder(
-                                  valueListenable: widget.model.laser,
-                                  builder: (context, position, _) =>
-                                      position == null
-                                      ? const SizedBox.shrink()
-                                      : CustomPaint(
-                                          painter: _LaserPainter(
-                                            geometry.toViewOffset(
-                                              position.dx,
-                                              position.dy,
+                                IgnorePointer(
+                                  child: ValueListenableBuilder(
+                                    valueListenable: widget.model.laser,
+                                    builder: (context, position, _) =>
+                                        position == null
+                                        ? const SizedBox.shrink()
+                                        : CustomPaint(
+                                            painter: _LaserPainter(
+                                              geometry.toViewOffset(
+                                                position.dx,
+                                                position.dy,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                ),
-                              ),
-                              if (widget.lasso.isNotEmpty)
-                                IgnorePointer(
-                                  child: CustomPaint(
-                                    painter: _LassoPainter(
-                                      geometry,
-                                      widget.lasso,
-                                      Theme.of(context).colorScheme.primary,
-                                    ),
                                   ),
                                 ),
-                            ],
+                                if (widget.lasso.isNotEmpty)
+                                  IgnorePointer(
+                                    child: CustomPaint(
+                                      painter: _LassoPainter(
+                                        geometry,
+                                        widget.lasso,
+                                        Theme.of(context).colorScheme.primary,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -812,6 +877,44 @@ class _LiveCanvasSurfaceState extends State<LiveCanvasSurface> {
                 ),
               ),
             ),
+            if (widget.eraserRadius case final radius?)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<Offset?>(
+                    valueListenable: _eraserCursor,
+                    builder: (context, point, _) {
+                      if (point == null || !visible.contains(point)) {
+                        return const SizedBox.shrink();
+                      }
+                      final diameter = radius * 2 * geometry.scale;
+                      return Stack(
+                        children: [
+                          Positioned.fromRect(
+                            rect: Rect.fromCenter(
+                              center: point,
+                              width: diameter,
+                              height: diameter,
+                            ),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurface,
+                                ),
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.surface.withValues(alpha: .3),
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
           ],
         ),
       );
