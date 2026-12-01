@@ -765,6 +765,13 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
             !session.preferences.fingerDrawsInk;
       case 'singlePage':
         active.key.currentState?.toggleSinglePage();
+      case 'pageRulers':
+        final display = session.repository.catalog.displayPreferences;
+        try {
+          await display.setPdfPageRulers(!display.showPdfPageRulers);
+        } catch (_) {
+          if (mounted) _message('Could not save page ruler visibility.');
+        }
       case 'addPage':
         await _addPage();
       case 'paste':
@@ -1201,6 +1208,11 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                       value: 'singlePage',
                       checked: active.key.currentState?.singlePage ?? false,
                       child: const Text('Single-page view'),
+                    ),
+                    CheckedPopupMenuItem(
+                      value: 'pageRulers',
+                      checked: session.preferences.showPageRulers,
+                      child: const Text('Show page rulers'),
                     ),
                     const PopupMenuItem(
                       value: 'split',

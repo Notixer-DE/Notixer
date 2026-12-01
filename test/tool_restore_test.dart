@@ -21,6 +21,7 @@ void main() {
     const prefix = 'dart_pdf_editor.editing.';
     await store.setBool('${prefix}showVerticalCursorGuide', true);
     await store.setBool('${prefix}showHorizontalCursorGuide', true);
+    await store.setBool('${prefix}showPageRulers', true);
     await store.setBool('${prefix}fingerDrawsInk', true);
     final repo = LocalNotebookRepository(root);
     final bytes = await createPaper('blank');
@@ -31,6 +32,7 @@ void main() {
 
     expect(session.preferences.showVerticalCursorGuide, isFalse);
     expect(session.preferences.showHorizontalCursorGuide, isFalse);
+    expect(session.preferences.showPageRulers, isFalse);
     expect(session.preferences.fingerDrawsInk, isTrue);
   });
 
