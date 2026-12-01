@@ -36,6 +36,7 @@ import 'knowledge_page.dart';
 import 'wiki_link_suggestions.dart';
 import 'busy_progress.dart';
 import 'action_error.dart';
+import 'template_library.dart' show askTemplateName;
 
 List<TextRange> _findInSource((String, String) search) {
   final (query, source) = search;
@@ -1356,19 +1357,56 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     ),
   );
 
-  Future<void> _insertTemplate({bool saveCurrent = false}) async {
+  Future<void> _insertTemplate({bool saveCurrent = false}) => _run(() async {
     final store = KnowledgeStore(widget.repository);
     await store.load();
     if (!mounted) return;
     if (saveCurrent) {
-      store.templates.add(
-        MarkdownTemplate(
-          LocalNotebookRepository.newId(),
-          _session.note.title,
-          _text.text,
-        ),
+      final title = _session.note.title;
+      final name = await askTemplateName(
+        context,
+        initial: title.length > 120 ? title.substring(0, 120) : title,
       );
-      await store.save();
+      if (name == null || !mounted) return;
+      final existing = store.templates
+          .where(
+            (template) => template.name.toLowerCase() == name.toLowerCase(),
+          )
+          .firstOrNull;
+      if (existing != null) {
+        final replace = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('Update “${existing.name}”?'),
+            content: const Text(
+              'Replace the template with this file’s Markdown.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Update template'),
+              ),
+            ],
+          ),
+        );
+        if (replace != true || !mounted) return;
+      }
+      final updated = MarkdownTemplate(
+        existing?.id ?? LocalNotebookRepository.newId(),
+        name,
+        _text.text,
+      );
+      await store.updateSettings((settings) {
+        settings.templates = [
+          for (final template in settings.templates)
+            template.id == updated.id ? updated : template,
+          if (existing == null) updated,
+        ];
+      });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1400,7 +1438,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     if (template != null && mounted) {
       _insertLiteral(template.render(DateTime.now(), _session.note.title));
     }
-  }
+  });
 
   Future<void> _graphView() async {
     final note = await Navigator.push<Notebook>(
@@ -1736,7 +1774,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
               await encodeMarkdownAsync(_session.document),
             );
       final path = await FileGateway().save(
-        '${_session.note.id}.noter',
+        FileGateway.exportName(_session.note.title, 'noter'),
         bytes,
         'application/zip',
       );

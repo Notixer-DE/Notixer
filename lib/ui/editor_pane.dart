@@ -32,6 +32,7 @@ import 'eraser_cursor.dart';
 import 'selection_transform_overlay.dart';
 import '../input/stylus_eraser.dart';
 import '../input/stylus_input.dart';
+import '../input/drawing_history_gesture.dart';
 
 enum _Mode { normal, lasso, tape }
 
@@ -204,6 +205,7 @@ class EditorPaneState extends State<EditorPane> {
   bool get allowsStylusEraser => !widget.readOnlyMode && !_learning;
   bool singlePage = false;
   final _maskedPointers = <int>{};
+  final _drawingHistory = DrawingHistoryGesture();
   final _touches = <int>{};
   bool _touchNavigation = false;
 
@@ -215,6 +217,9 @@ class EditorPaneState extends State<EditorPane> {
       if (mounted) viewer.jumpToPage(page);
     });
   }
+
+  double? get zoomForPersistence =>
+      _positionReady ? viewer.captureViewport()?.zoom : null;
 
   int? get pageForPersistence => _positionReady
       ? viewer.currentPage.clamp(0, editing.document.pageCount - 1)
@@ -267,6 +272,10 @@ class EditorPaneState extends State<EditorPane> {
                     ))
                 .clamp(0, editing.document.pageCount - 1);
         await navigation.restorePage(page);
+        final zoom = positions.pdfZoom(widget.session.note.id);
+        if (zoom != null && mounted) {
+          viewer.restoreViewport(PdfViewport(page: page, zoom: zoom));
+        }
       }
       if (mounted && widget.initialTapeId != null) {
         await beginReview(widget.initialTapeId!);
@@ -1628,7 +1637,22 @@ class EditorPaneState extends State<EditorPane> {
     }
     if (event.kind == PointerDeviceKind.touch) {
       if (event is PointerDownEvent && NoterBinding.stylusContactActive) {
+        _drawingHistory.reset();
         return _within(_pdfKey, event.position);
+      }
+      final drawing =
+          !widget.readOnlyMode &&
+          !_learning &&
+          (editing.tool == PdfEditTool.ink ||
+              editing.tool == PdfEditTool.highlight ||
+              editing.tool == PdfEditTool.eraser);
+      final historyAction = _drawingHistory.observe(
+        event,
+        allowStart: drawing && _within(_pdfKey, event.position),
+      );
+      if (_inkPointer == null && drawing) {
+        if (historyAction == 2) widget.session.undo();
+        if (historyAction == 3) widget.session.redo();
       }
       if (event is PointerDownEvent && _within(_pdfKey, event.position)) {
         _touches.add(event.pointer);
@@ -1816,6 +1840,7 @@ class EditorPaneState extends State<EditorPane> {
       );
     }
     _touches.clear();
+    _drawingHistory.reset();
     if (_touchNavigation) {
       _touchNavigation = false;
       widget.session.suspendTouchInk(this, false);
@@ -2034,6 +2059,9 @@ class EditorPaneState extends State<EditorPane> {
         editing.color.toARGB32(),
         widget.session.preferences.strokeWidth,
         opacity: widget.session.preferences.opacity,
+        shapeMinimum: editing.tool == PdfEditTool.ink
+            ? 24 / _inkGeometry!.scale
+            : null,
         straight: widget
             .session
             .repository

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -7,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:pdf_document/pdf_document.dart' show PdfRect, PdfPage;
 import '../data/ink.dart';
 import '../data/tapes.dart';
+import '../editor/ink_shape.dart';
 import 'pdf_thumbnail.dart';
 
 /// Cached pressure ribbons: one filled path, not a draw call per sample.
@@ -120,12 +122,30 @@ class LiveInk extends ChangeNotifier {
   int color = 0xff000000, order = 0;
   double width = 2;
   bool _straight = false;
+  double? _shapeMinimum;
+  Timer? _hold;
+  final _shapePath = <Offset>[];
+  List<Offset>? _shape;
+  double _shapePressure = .5;
   Offset? _startDirection;
   bool get active => id != null;
   int get tailPoints => _samples.length ~/ 3;
   InkStroke? get tail => !active || _samples.isEmpty
       ? null
+      : _shape != null
+      ? _shapeStroke()
       : _stroke('$id-tail', Float32List.fromList(_samples));
+
+  InkStroke _shapeStroke() => InkStroke(
+    id: '$id-shape',
+    page: page!,
+    order: order,
+    color: color,
+    width: width,
+    points: Float32List.fromList([
+      for (final point in _shape!) ...[point.dx, point.dy, _shapePressure],
+    ]),
+  );
   InkStroke _stroke(
     String key,
     Float32List points, {
@@ -150,6 +170,7 @@ class LiveInk extends ChangeNotifier {
     double width, {
     bool straight = false,
     double opacity = 1,
+    double? shapeMinimum,
   }) {
     cancel();
     this.page = page;
@@ -157,6 +178,7 @@ class LiveInk extends ChangeNotifier {
     this.color = (alpha.round() << 24) | (color & 0xffffff);
     this.width = width;
     _straight = straight;
+    _shapeMinimum = straight ? null : shapeMinimum;
     id = newInkId();
     order = controller.nextOrder;
   }
@@ -192,6 +214,7 @@ class LiveInk extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    _trackShape(Offset(x, y), pressure);
     _samples.addAll([x, y, pressure]);
     if (tailPoints > 65) {
       final end = 64 * 3;
@@ -217,9 +240,42 @@ class LiveInk extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _trackShape(Offset point, double pressure) {
+    final minimum = _shapeMinimum;
+    if (minimum == null) return;
+    if (_shapePath.isNotEmpty &&
+        (point - _shapePath.last).distance < minimum / 12) {
+      return;
+    }
+    if (_shape != null) {
+      _shape = null;
+      if (color >> 24 == 255) {
+        for (final chunk in _chunks) {
+          controller.showPreview(chunk);
+        }
+      }
+    }
+    _hold?.cancel();
+    if (_shapePath.length == 512) {
+      _shapeMinimum = null;
+      return;
+    }
+    _shapePath.add(point);
+    _hold = Timer(const Duration(milliseconds: 450), () {
+      final shape = snapInkShape(_shapePath, minimum);
+      if (shape == null) return;
+      _shape = shape;
+      _shapePressure = pressure.clamp(0, 1);
+      controller.clearPreview(_chunks.map((stroke) => stroke.id));
+      notifyListeners();
+    });
+  }
+
   void finish() {
     try {
-      if (active && _samples.isNotEmpty) {
+      if (active && _shape != null) {
+        controller.apply(InkEdit(add: [_shapeStroke()]));
+      } else if (active && _samples.isNotEmpty) {
         final stroke = _stroke(
           '$id-${_chunks.length}',
           Float32List.fromList(_samples),
@@ -235,6 +291,11 @@ class LiveInk extends ChangeNotifier {
     controller.clearPreview(_chunks.map((s) => s.id));
     _chunks.clear();
     _samples.clear();
+    _hold?.cancel();
+    _hold = null;
+    _shapeMinimum = null;
+    _shapePath.clear();
+    _shape = null;
     _startDirection = null;
     id = null;
     _straight = false;
@@ -763,7 +824,8 @@ class _LivePainter extends CustomPainter {
     _pageTransform(canvas, geometry);
     final path = Path();
     if (stroke.color >> 24 != 255) {
-      for (final chunk in live._chunks) {
+      for (final chunk
+          in live._shape == null ? live._chunks : const <InkStroke>[]) {
         path.addPath(cache.path(chunk), Offset.zero);
       }
     }
