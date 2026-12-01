@@ -386,12 +386,14 @@ class LocalNotebookRepository
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${Random.secure().nextInt(0x7fffffff).toRadixString(36)}';
   static Uint8List encode(Notebook note, Uint8List pdf, {InkDocument? ink}) {
     final metadata = _metadataBytes(note);
+    final manifest = ArchiveFile('manifest.json', metadata.length, metadata);
+    final payload = ArchiveFile(note.payloadName, pdf.length, pdf)
+      ..compression = CompressionType.none;
+    // Keep the deck at a fixed offset across changes to the manifest. The
+    // encrypted sync cache can then reuse the blocks with unchanged media.
     final archive = Archive()
-      ..addFile(ArchiveFile('manifest.json', metadata.length, metadata))
-      ..addFile(
-        ArchiveFile(note.payloadName, pdf.length, pdf)
-          ..compression = CompressionType.none,
-      );
+      ..addFile(note.isFlashcardDeck ? payload : manifest)
+      ..addFile(note.isFlashcardDeck ? manifest : payload);
     if (ink != null) {
       final bytes = ink.encode();
       if (bytes.length > InkDocument.maxBytes || !note.isPdf) {

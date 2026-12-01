@@ -409,8 +409,9 @@ class FlashcardDeck {
       '${names.isEmpty ? '' : '\n${names.map((name) => '[Card attachment]($name)').join('\n')}\n'}',
       {
         _asset: data,
-        reviewHistoryAsset: log,
         for (final name in names) name: assets[name]!,
+        // Appending a rating must not shift the media's existing sync blocks.
+        reviewHistoryAsset: log,
       },
     );
   }
@@ -448,7 +449,8 @@ class FlashcardDeck {
     final sorted = events.keys.toList()..sort();
     return chosen.copy(
       assets: {
-        ...chosen.assets,
+        for (final entry in chosen.assets.entries)
+          if (entry.key != reviewHistoryAsset) entry.key: entry.value,
         reviewHistoryAsset: _encodeReviews(sorted.map((id) => events[id]!)),
       },
     );
