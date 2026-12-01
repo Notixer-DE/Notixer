@@ -1340,8 +1340,12 @@ class _LibraryPageState extends State<LibraryPage> {
           (n) =>
               _kind == 'all' ||
               (_kind == 'conflicts' && _isConflict(n)) ||
-              (_kind == 'markdown' && n.isMarkdown && !n.isTodoList) ||
+              (_kind == 'markdown' &&
+                  n.isMarkdown &&
+                  !n.isTodoList &&
+                  !n.isFlashcardDeck) ||
               (_kind == 'todo' && n.isTodoList) ||
+              (_kind == 'flashcards' && n.isFlashcardDeck) ||
               (_kind == 'pdf' && n.paper == 'pdf') ||
               (_kind == 'notes' && n.isPdf && n.paper != 'pdf') ||
               (_kind == 'media' && n.isMedia),
@@ -1536,6 +1540,7 @@ class _LibraryPageState extends State<LibraryPage> {
                                         ('all', 'All'),
                                         ('markdown', 'Markdown'),
                                         ('todo', 'To-do lists'),
+                                        ('flashcards', 'Flashcard decks'),
                                         ('notes', 'Notebooks'),
                                         ('pdf', 'PDFs'),
                                         ('media', 'Media'),

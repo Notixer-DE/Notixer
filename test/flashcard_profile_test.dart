@@ -23,6 +23,59 @@ FlashcardProfile profile({
 
 void main() {
   test(
+    'pause, resume and reset survive a deck reload without deleting ratings',
+    () {
+      final at = DateTime.utc(2026, 12, 1, 10);
+      final rating = FlashcardReview(
+        'rating',
+        'card:front',
+        at,
+        fsrs.Rating.again,
+      );
+      final paused = FlashcardReview.control(
+        'pause',
+        'card:front',
+        at.add(const Duration(seconds: 1)),
+        FlashcardCardAction.pause,
+      );
+      final resumed = FlashcardReview.control(
+        'resume',
+        'card:front',
+        at.add(const Duration(seconds: 2)),
+        FlashcardCardAction.resume,
+      );
+      final reset = FlashcardReview.control(
+        'reset',
+        'card:front',
+        at.add(const Duration(seconds: 3)),
+        FlashcardCardAction.reset,
+      );
+      final due = at.add(const Duration(minutes: 2));
+      expect(
+        FlashcardStudy([rating, paused]).dueCards(['card:front'], due),
+        isEmpty,
+      );
+      expect(
+        FlashcardStudy([rating, paused, resumed]).dueCards(['card:front'], due),
+        ['card:front'],
+      );
+      final reloaded = FlashcardDeck.fromDocument(
+        FlashcardDeck(
+          [],
+          reviews: [reset, resumed, paused, rating],
+        ).toDocument(),
+      );
+      final study = FlashcardStudy(reloaded.reviews);
+      expect(study.due('card:front'), isNull);
+      expect(study.isPaused('card:front'), isFalse);
+      expect(
+        reloaded.reviews.where((event) => event.rating != null).single.id,
+        'rating',
+      );
+    },
+  );
+
+  test(
     'a profile change affects new ratings and preserves replay of earlier ones',
     () {
       final at = DateTime.utc(2026, 12, 1, 10);

@@ -4,6 +4,8 @@ import 'package:fsrs/fsrs.dart' as fsrs;
 
 import 'flashcard_profile.dart';
 
+enum FlashcardCardAction { pause, resume, reset }
+
 /// Persist the inputs to FSRS so scheduling is reproducible with a controlled
 /// clock. Native PDF review history uses its own existing rating model.
 class FlashcardReview {
@@ -13,12 +15,14 @@ class FlashcardReview {
     this.at,
     fsrs.Rating this.rating, {
     this.profile,
-  }) : undoes = null;
+  }) : undoes = null,
+       action = null;
 
   FlashcardReview.undo(this.id, this.at, FlashcardReview review)
     : cardId = review.cardId,
       rating = null,
       profile = null,
+      action = null,
       undoes = review.id {
     if (review.rating == null || id == review.id) {
       throw ArgumentError('An undo must refer to a different rating event.');
@@ -27,13 +31,24 @@ class FlashcardReview {
 
   const FlashcardReview._undo(this.id, this.cardId, this.at, this.undoes)
     : rating = null,
-      profile = null;
+      profile = null,
+      action = null;
+
+  const FlashcardReview.control(
+    this.id,
+    this.cardId,
+    this.at,
+    FlashcardCardAction this.action,
+  ) : rating = null,
+      profile = null,
+      undoes = null;
 
   final String id, cardId;
   final DateTime at;
   final fsrs.Rating? rating;
   final String? undoes;
   final FlashcardProfile? profile;
+  final FlashcardCardAction? action;
 
   Map<String, Object> toJson() => {
     'id': id,
@@ -42,6 +57,7 @@ class FlashcardReview {
     if (rating case final score?) 'rating': score.name,
     'undoes': ?undoes,
     'profile': ?profile?.toJson(),
+    'action': ?action?.name,
   };
 
   factory FlashcardReview.fromJson(Object? value) {
@@ -56,7 +72,8 @@ class FlashcardReview {
             .where((rating) => rating.name == value['rating'])
             .firstOrNull;
         final target = value['undoes'];
-        if (score != null && target == null) {
+        final action = value['action'];
+        if (score != null && target == null && action == null) {
           return FlashcardReview(
             id,
             card,
@@ -68,11 +85,20 @@ class FlashcardReview {
           );
         }
         if (value['rating'] == null &&
+            action == null &&
             target is String &&
             target.isNotEmpty &&
             target.length <= 120 &&
             target != id) {
           return FlashcardReview._undo(id, card, time, target);
+        }
+        if (value['rating'] == null && target == null && action is String) {
+          final command = FlashcardCardAction.values
+              .where((item) => item.name == action)
+              .firstOrNull;
+          if (command != null) {
+            return FlashcardReview.control(id, card, time, command);
+          }
         }
       }
     }
@@ -93,8 +119,9 @@ class FlashcardStudy {
         reviews
             .where(
               (review) =>
-                  review.rating != null &&
-                  !reverted.contains((review.cardId, review.id)),
+                  review.undoes == null &&
+                  (review.action != null ||
+                      !reverted.contains((review.cardId, review.id))),
             )
             .toList()
           ..sort((left, right) {
@@ -102,8 +129,21 @@ class FlashcardStudy {
             return time != 0 ? time : left.id.compareTo(right.id);
           });
     for (final review in ordered) {
-      _active.add(review);
-      _firstRatedAt.putIfAbsent(review.cardId, () => review.at);
+      switch (review.action) {
+        case FlashcardCardAction.pause:
+          _paused.add(review.cardId);
+          continue;
+        case FlashcardCardAction.resume:
+          _paused.remove(review.cardId);
+          continue;
+        case FlashcardCardAction.reset:
+          _schedules.remove(review.cardId);
+          _active.remove(review.cardId);
+          continue;
+        case null:
+          break;
+      }
+      (_active[review.cardId] ??= []).add(review);
       _schedules[review.cardId] = _next(
         review.cardId,
         review.rating!,
@@ -116,8 +156,9 @@ class FlashcardStudy {
   final FlashcardProfile profile;
   final _schedulers = <String, fsrs.Scheduler>{};
   final _schedules = <String, fsrs.Card>{};
-  final _active = <FlashcardReview>[];
-  final _firstRatedAt = <String, DateTime>{};
+  final _active = <String, List<FlashcardReview>>{};
+  final _paused = <String>{};
+  bool isPaused(String cardId) => _paused.contains(cardId);
   DateTime? due(String cardId) => _schedules[cardId]?.due;
   bool isRetry(String cardId) => switch (_schedules[cardId]?.state) {
     fsrs.State.learning || fsrs.State.relearning => true,
@@ -159,12 +200,13 @@ class FlashcardStudy {
         !value.isBefore(start) && value.isBefore(tomorrow);
     final valid = cardIds.toSet();
     final reviewed = {
-      for (final review in _active)
-        if (valid.contains(review.cardId) && todayOnly(review.at))
-          review.cardId,
+      for (final id in valid)
+        if (_active[id]?.reversed.any((review) => todayOnly(review.at)) ??
+            false)
+          id,
     };
     final newToday = reviewed
-        .where((id) => todayOnly(_firstRatedAt[id]!))
+        .where((id) => todayOnly(_active[id]!.first.at))
         .length;
     var newLeft = profile.newPerDay - newToday;
     var reviewsLeft = profile.reviewsPerDay - (reviewed.length - newToday);
@@ -172,7 +214,9 @@ class FlashcardStudy {
       for (final id in reviewed) id.split(':').first: id,
     };
     final candidates =
-        valid.where((id) => due(id)?.isAfter(now) != true).toList()
+        valid
+            .where((id) => !isPaused(id) && due(id)?.isAfter(now) != true)
+            .toList()
           ..sort((a, b) {
             if (isRetry(a) != isRetry(b)) return isRetry(a) ? -1 : 1;
             final first = due(a), second = due(b);

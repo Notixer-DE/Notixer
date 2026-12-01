@@ -44,12 +44,22 @@ class FlashcardDeckPage extends StatefulWidget {
 class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
   MarkdownSession? _session;
   FlashcardDeck? _deck;
+  FlashcardDeck? _scheduledDeck;
+  FlashcardStudy? _studySchedule;
   late Uint8List _storedBytes = widget.bytes;
   FlashcardNote? _selected;
   late String _anchor = widget.initialAnchor;
   String _query = '';
   String? _error;
   bool _busy = false;
+
+  FlashcardStudy _scheduleFor(FlashcardDeck deck) {
+    if (!identical(_scheduledDeck, deck)) {
+      _scheduledDeck = deck;
+      _studySchedule = FlashcardStudy(deck.reviews, profile: deck.profile);
+    }
+    return _studySchedule!;
+  }
 
   @override
   void initState() {
@@ -238,7 +248,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
   Future<void> _study() async {
     final deck = _deck;
     if (_busy || deck == null) return;
-    final schedule = FlashcardStudy(deck.reviews, profile: deck.profile);
+    final schedule = _scheduleFor(deck);
     final started = DateTime.now().toUtc();
     final cards = {
       for (final item in deck.notes)
@@ -538,6 +548,42 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Row(
+                  children: [
+                    if (_scheduleFor(_deck!).isPaused(card.id))
+                      Expanded(
+                        child: Text(
+                          'Paused',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    PopupMenuButton<FlashcardCardAction>(
+                      tooltip: 'Card learning actions',
+                      enabled: !_busy,
+                      onSelected: (action) =>
+                          _changeStudyState(card.id, action),
+                      itemBuilder: (_) => [
+                        if (_scheduleFor(_deck!).isPaused(card.id))
+                          const PopupMenuItem(
+                            value: FlashcardCardAction.resume,
+                            child: Text('Resume this card'),
+                          )
+                        else
+                          const PopupMenuItem(
+                            value: FlashcardCardAction.pause,
+                            child: Text('Pause this card'),
+                          ),
+                        if (_scheduleFor(_deck!).due(card.id) != null)
+                          const PopupMenuItem(
+                            value: FlashcardCardAction.reset,
+                            child: Text('Reset schedule'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
                 if (card.prompt.isNotEmpty) Text(card.prompt),
                 FlashcardAttachments(
                   names: card.promptAssets,
@@ -572,6 +618,42 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       ),
     ],
   );
+
+  Future<void> _changeStudyState(
+    String cardId,
+    FlashcardCardAction action,
+  ) async {
+    if (action == FlashcardCardAction.reset) {
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Reset this card’s schedule?'),
+          content: const Text(
+            'The next review starts a new schedule. Earlier ratings stay in the deck history.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Reset schedule'),
+            ),
+          ],
+        ),
+      );
+      if (approved != true || !mounted) return;
+    }
+    final deck = _deck!;
+    final event = FlashcardReview.control(
+      LocalNotebookRepository.newId(),
+      cardId,
+      DateTime.now().toUtc(),
+      action,
+    );
+    await _save(deck.notes, reviews: [...deck.reviews, event]);
+  }
 
   @override
   Widget build(BuildContext context) {
