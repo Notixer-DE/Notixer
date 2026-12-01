@@ -325,7 +325,7 @@ void main() {
       await tester.sendEventToBinding(pen.up());
       expect(model.ink.index.strokes.map((ink) => ink.color), [
         0xff3572db,
-        0x75238b7e,
+        0x75bce9c9,
       ]);
       await tester.pumpWidget(const SizedBox());
     },
