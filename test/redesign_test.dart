@@ -67,7 +67,9 @@ void main() {
   );
 
   for (final (platform, extent, height) in [
-    (TargetPlatform.linux, 36.0, 44.0),
+    (TargetPlatform.linux, 48.0, 52.0),
+    (TargetPlatform.windows, 48.0, 52.0),
+    (TargetPlatform.macOS, 36.0, 44.0),
     (TargetPlatform.android, 48.0, 52.0),
   ]) {
     testWidgets(

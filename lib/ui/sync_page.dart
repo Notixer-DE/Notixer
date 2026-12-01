@@ -606,6 +606,9 @@ class _SyncPageState extends State<SyncPage> {
                         decoration: InputDecoration(
                           labelText: 'Recovery key',
                           suffixIcon: IconButton(
+                            tooltip: _showKey
+                                ? 'Hide recovery key'
+                                : 'Show recovery key',
                             onPressed: () =>
                                 setState(() => _showKey = !_showKey),
                             icon: Icon(

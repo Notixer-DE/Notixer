@@ -203,7 +203,7 @@ void main() {
         ),
       );
       Finder handle(String label) => find.bySemanticsLabel(label);
-      final right = handle('Resize selection 1,0');
+      final right = handle('Resize selection from right edge');
       final gesture = await tester.startGesture(tester.getCenter(right));
       await gesture.moveBy(const Offset(100, 0));
       await tester.pump();

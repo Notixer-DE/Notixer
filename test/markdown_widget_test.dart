@@ -122,9 +122,13 @@ void main() {
       await open(tester, const Size(1024, 1000));
       final tasks = find.byType(Checkbox);
       expect(tasks, findsNWidgets(2));
+      expect(tester.widget<Checkbox>(tasks.first).semanticLabel, 'First item');
+      expect(tester.widget<Checkbox>(tasks.last).semanticLabel, 'Second item');
+      expect(tester.getSize(tasks.first).width, greaterThanOrEqualTo(44));
+      expect(tester.getSize(tasks.first).height, greaterThanOrEqualTo(44));
       expect(
         tester.getCenter(tasks.last).dy - tester.getCenter(tasks.first).dy,
-        lessThan(52),
+        lessThanOrEqualTo(56),
       );
       expect(find.text('Edit in preview'), findsNothing);
       expect(find.text('Write Markdown'), findsNothing);
@@ -934,11 +938,14 @@ void main() {
     await tester.pump();
     final second = find.widgetWithText(ListTile, 'Collect a parcel');
     final first = find.widgetWithText(ListTile, 'Buy [tea]');
-    expect(tester.getSize(first).height, lessThanOrEqualTo(46));
+    expect(tester.getSize(first).height, 48);
     expect(
-      tester.getTopLeft(second).dy - tester.getTopLeft(first).dy,
-      lessThanOrEqualTo(46),
+      tester
+          .getSize(find.descendant(of: first, matching: find.byType(Checkbox)))
+          .height,
+      greaterThanOrEqualTo(48),
     );
+    expect(tester.getTopLeft(second).dy - tester.getTopLeft(first).dy, 48);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pump();
