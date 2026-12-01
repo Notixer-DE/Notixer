@@ -2,8 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import '../data/document_task.dart';
-import '../data/journal_template.dart';
+import '../data/knowledge.dart';
 import 'markdown_style.dart';
+
+Future<(String, String, bool)?> showJournalTemplateSettings(
+  BuildContext context,
+  KnowledgeStore store,
+  DateTime date,
+) => showDialog<(String, String, bool)>(
+  context: context,
+  builder: (_) => JournalTemplateDialog(
+    templates: store.templates,
+    templateId: store.journalTemplate,
+    date: date,
+  ),
+);
 
 class JournalTemplateDialog extends StatefulWidget {
   const JournalTemplateDialog({

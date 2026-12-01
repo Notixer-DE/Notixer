@@ -74,7 +74,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
     final notes = [for (final entry in listing.entries) entry.note];
     final today = journalDate(DateTime.now());
     final found = await _store.scan(
-      const KnowledgeView('Due tasks', openTasks: true),
+      const KnowledgeView('Due to-dos', openTasks: true),
       listing: listing,
       cancelled: () => !mounted,
     );
@@ -263,9 +263,12 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
               key: const PageStorageKey('workspace-today'),
               padding: const EdgeInsets.all(16),
               children: [
-                Text(
-                  'Today',
-                  style: Theme.of(context).textTheme.headlineMedium,
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Today',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
                 ),
                 Text(
                   MaterialLocalizations.of(context).formatFullDate(now),
@@ -302,7 +305,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                           width: leading,
                           child: Column(
                             children: [
-                              _section('Due tasks', Icons.checklist, [
+                              _section('Due to-dos', Icons.checklist, [
                                 if (tasks.isEmpty &&
                                     !snapshot.hasError &&
                                     snapshot.hasData)
@@ -337,7 +340,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                                     trailing: _timer(task),
                                   ),
                                 ListTile(
-                                  title: const Text('All tasks due today'),
+                                  title: const Text('All to-dos due today'),
                                   trailing: const Icon(Icons.chevron_right),
                                   onTap: widget.onTasks,
                                 ),
@@ -408,7 +411,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                             children: [
                               _section(
                                 'Continue reading',
-                                Icons.menu_book_outlined,
+                                Icons.bookmark_outline,
                                 [
                                   if (snapshot.hasData && notes.isEmpty)
                                     Padding(

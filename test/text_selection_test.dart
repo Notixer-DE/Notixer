@@ -393,7 +393,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(AlertDialog),
-          matching: find.byTooltip('Color #238b7e'),
+          matching: find.byTooltip('Color · Teal'),
         ),
       );
       await tester.pumpAndSettle();

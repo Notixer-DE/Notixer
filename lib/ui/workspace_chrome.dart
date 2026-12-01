@@ -9,7 +9,7 @@ class WorkspaceToolbar extends StatelessWidget {
   final double minHeight;
   @override
   Widget build(BuildContext context) {
-    final compact = NoterTheme.desktopControls(context);
+    final compact = NoterTheme.compactControlTargets(context);
     final extent = NoterTheme.controlExtent(context);
     return Theme(
       data: Theme.of(context).copyWith(

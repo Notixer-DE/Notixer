@@ -98,7 +98,7 @@ def main():
                     assert exc.code == 401
             with browser.open(f"http://{address}/admin/api/me", timeout=30) as response:
                 assert json.load(response) == {"authenticated": True, "username": "admin"}
-            cookie = next(c.value for c in cookies if c.name == "noter_admin_session")
+            cookie = next(c.value for c in cookies if c.name == "notixer_admin_session")
             saved_hash = run("exec", "-T", "postgres", "psql", "-U", "notixer", "-d", "notixer",
                              "-Atc", "SELECT token_hash FROM admin_sessions").strip()
             assert saved_hash == hashlib.sha256(cookie.encode()).hexdigest()
@@ -193,6 +193,11 @@ def main():
                 assert actual == status, (method, path, actual, status, output[:300])
                 return output
 
+            assert json.loads(request("GET", "/session", token=paired_token))["device_name"] is None
+            request("PUT", "/device/name", token=paired_token, body={"name": "x" * 81}, status=400)
+            request("PUT", "/device/name", token=paired_token, body={"name": "  Tablet  "}, status=204)
+            assert json.loads(request("GET", "/session", token=paired_token))["device_name"] == "Tablet"
+            assert json.loads(request("GET", "/session"))["device_name"] is None
             assert json.loads(request("GET", "/session", token=paired_token))["account"] == pairing_owner
             request("POST", "/commits", token="invalid", body={"invalid": True}, status=401)
             request("PUT", "/key-check", token=paired_token, body={"value": "a" * 64}, status=204)
@@ -206,6 +211,9 @@ def main():
             assert listed[pairing_owner]["needs_key"] is True
             assert "key_check" not in listed[pairing_owner]
             assert len(listed[pairing_owner]["devices"]) == 2
+            assert any(item["display_name"] == "Tablet" for item in listed[pairing_owner]["devices"])
+            request("PUT", "/device/name", token=paired_token, body={"name": None}, status=204)
+            assert json.loads(request("GET", "/session", token=paired_token))["device_name"] is None
             assert listed[other]["needs_key"] is False
             expired_invite = create_pairing(pairing_owner)
             run("exec", "-T", "postgres", "psql", "-U", "notixer", "-d", "notixer", "-c",
@@ -221,13 +229,29 @@ def main():
             request("PUT", "/blobs/" + "0" * 64, body=payload, status=400)
             request("PUT", "/blobs/" + blob, body=payload, status=201)
             request("PUT", "/blobs/" + blob, body=payload, status=204)
-            run("exec", "-T", "postgres", "psql", "-U", "notixer", "-d", "notixer",
-                "-c", f"UPDATE accounts SET quota_bytes=8192 WHERE id='{owner}'")
+            def update_limits(quota_bytes, max_revisions, expected_status):
+                req = urllib.request.Request(
+                    f"http://{address}/admin/api/accounts/{owner}/quota",
+                    data=json.dumps({
+                        "quota_bytes": quota_bytes,
+                        "max_revisions": max_revisions,
+                    }).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="PUT",
+                )
+                try:
+                    with browser.open(req, timeout=30) as response:
+                        actual = response.status
+                except urllib.error.HTTPError as error:
+                    actual = error.code
+                assert actual == expected_status, (actual, expected_status)
+
+            update_limits(0, 1000000, 400)
+            update_limits(8192, 1000000, 204)
             over_quota = secrets.token_bytes(32)
             request("PUT", "/blobs/" + hashlib.sha256(over_quota).hexdigest(),
                     body=over_quota, status=507)
-            run("exec", "-T", "postgres", "psql", "-U", "notixer", "-d", "notixer",
-                "-c", f"UPDATE accounts SET quota_bytes=107374182400 WHERE id='{owner}'")
+            update_limits(107374182400, 1000000, 204)
             assert request("GET", "/blobs/" + blob) == payload
             request("GET", "/blobs/" + blob, token=foreign, status=404)
             manifest = base64.b64encode(secrets.token_bytes(64)).decode()

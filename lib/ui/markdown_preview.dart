@@ -14,11 +14,17 @@ import '../data/markdown_document.dart';
 import 'markdown_style.dart';
 
 class _PreviewBlock {
-  _PreviewBlock(this.node, this.key, this.offsets, this.headings);
+  _PreviewBlock(
+    this.node,
+    this.key,
+    this.offsets,
+    this.headings,
+    this.taskLabels,
+  );
   final md.Node node;
   final String key;
   final List<int> offsets;
-  final List<String> headings;
+  final List<String> headings, taskLabels;
 }
 
 Object _nodeKey(md.Node node) => node is md.Element
@@ -29,15 +35,32 @@ Object _nodeKey(md.Node node) => node is md.Element
       ]
     : (node as md.Text).text;
 
-int _taskCount(md.Node node) => node is md.Element
-    ? (node.tag == 'li' && node.attributes['class'] == 'task-list-item'
-              ? 1
-              : 0) +
-          (node.children ?? <md.Node>[]).fold<int>(
-            0,
-            (sum, child) => sum + _taskCount(child),
+List<String> _taskLabels(md.Node node) {
+  final labels = <String>[];
+  void visit(md.Node current) {
+    if (current is! md.Element) return;
+    final children = current.children ?? const <md.Node>[];
+    if (current.tag == 'li' &&
+        current.attributes['class'] == 'task-list-item') {
+      final label = children
+          .where(
+            (child) =>
+                child is! md.Element ||
+                (child.tag != 'ul' && child.tag != 'ol'),
           )
-    : 0;
+          .map((child) => child.textContent)
+          .join()
+          .trim();
+      labels.add(label.isEmpty ? 'To-do item' : label);
+    }
+    for (final child in children) {
+      visit(child);
+    }
+  }
+
+  visit(node);
+  return labels;
+}
 
 List<_PreviewBlock> _parsePreview(String source) {
   final nodes = <md.Node>[];
@@ -56,10 +79,11 @@ List<_PreviewBlock> _parsePreview(String source) {
     }
   }
   final offsets = markdownTaskOffsets(source, renderingOrder: true);
-  final counts = nodes.map(_taskCount).toList();
+  final taskLabels = nodes.map(_taskLabels).toList();
   // A parser mismatch must never make a checkbox edit a different task.
   final mapped =
-      counts.fold(0, (sum, count) => sum + count) == offsets.length &&
+      taskLabels.fold(0, (sum, labels) => sum + labels.length) ==
+          offsets.length &&
       offsets.toSet().length == offsets.length;
   var checkbox = 0, heading = 0;
   final headings = markdownHeadingsFromNodes(nodes);
@@ -68,7 +92,7 @@ List<_PreviewBlock> _parsePreview(String source) {
     for (var index = 0; index < nodes.length; index++)
       (() {
         final node = nodes[index];
-        final count = counts[index];
+        final count = taskLabels[index].length;
         final tasks = mapped
             ? offsets.sublist(checkbox, checkbox + count)
             : <int>[];
@@ -82,7 +106,13 @@ List<_PreviewBlock> _parsePreview(String source) {
         final headingCount = markdownHeadingsFromNodes([node]).length;
         final slugs = headings.sublist(heading, heading + headingCount);
         heading += headingCount;
-        return _PreviewBlock(node, '$fingerprint:$occurrence', tasks, slugs);
+        return _PreviewBlock(
+          node,
+          '$fingerprint:$occurrence',
+          tasks,
+          slugs,
+          taskLabels[index],
+        );
       })(),
   ];
 }
@@ -234,6 +264,7 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
               node: block.node,
               zoom: widget.zoom,
               offsets: block.offsets,
+              taskLabels: block.taskLabels,
               compactTaskSpacing: compactTaskSpacing,
               headingKeys: [for (final slug in block.headings) _anchors[slug]!],
               assets: widget.document.assets,
@@ -427,6 +458,7 @@ class _MarkdownBlock extends StatefulWidget {
     required this.node,
     required this.zoom,
     required this.offsets,
+    required this.taskLabels,
     required this.compactTaskSpacing,
     required this.headingKeys,
     required this.assets,
@@ -438,6 +470,7 @@ class _MarkdownBlock extends StatefulWidget {
   final md.Node node;
   final double zoom;
   final List<int> offsets;
+  final List<String> taskLabels;
   final bool compactTaskSpacing;
   final List<GlobalKey> headingKeys;
   final Map<String, Uint8List> assets;
@@ -475,7 +508,13 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
   void _build() {
     _release();
     var checkbox = 0, heading = 0;
-    final style = noterMarkdownStyle(context, zoom: widget.zoom);
+    final style = noterMarkdownStyle(context, zoom: widget.zoom).copyWith(
+      listIndent: widget.taskLabels.isEmpty
+          ? null
+          : widget.offsets.length > 1 && widget.onCopyTask != null
+          ? 88
+          : 44,
+    );
     MarkdownBuilder makeBuilder(
       Map<String, MarkdownElementBuilder> builders,
     ) => MarkdownBuilder(
@@ -533,6 +572,9 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
           width: 44,
           height: 44,
           child: Checkbox(
+            semanticLabel: index < widget.taskLabels.length
+                ? widget.taskLabels[index]
+                : 'To-do item',
             value: checked,
             onChanged: index >= widget.offsets.length
                 ? null
@@ -552,7 +594,7 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
                     IconButton(
                       tooltip: 'Copy linked to-do',
                       constraints: const BoxConstraints.tightFor(
-                        width: 28,
+                        width: 44,
                         height: 44,
                       ),
                       padding: EdgeInsets.zero,
@@ -631,10 +673,9 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
                   padding: const EdgeInsets.only(top: 4),
                   child: IconButton(
                     tooltip: 'Copy linked to-do',
-                    visualDensity: VisualDensity.compact,
                     constraints: const BoxConstraints.tightFor(
-                      width: 36,
-                      height: 36,
+                      width: 44,
+                      height: 44,
                     ),
                     padding: EdgeInsets.zero,
                     iconSize: 16,
@@ -674,7 +715,7 @@ class _HeadingBuilder extends MarkdownElementBuilder {
 Widget _anchoredHeading(GlobalKey key, Widget child) => Padding(
   key: key,
   padding: const EdgeInsets.only(top: 12, bottom: 8),
-  child: child,
+  child: Semantics(header: true, child: child),
 );
 
 // Advertise a text baseline without moving or shrinking the 44px hit target.

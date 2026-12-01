@@ -250,7 +250,7 @@ void main() {
       );
       await settleFileIo(
         tester,
-        () => find.text('Due tasks').evaluate().isNotEmpty,
+        () => find.text('Due to-dos').evaluate().isNotEmpty,
       );
       await _control(tester, LogicalKeyboardKey.keyK);
       final picker = find.byType(QuickSwitcher);
@@ -362,7 +362,7 @@ void main() {
     );
     await settleFileIo(
       tester,
-      () => find.text('Due tasks').evaluate().isNotEmpty,
+      () => find.text('Due to-dos').evaluate().isNotEmpty,
     );
     final state = tester.state<DocumentWorkspaceState>(
       find.byType(DocumentWorkspace),

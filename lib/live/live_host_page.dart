@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../data/catalog.dart';
-import '../ui/editor_toolbar.dart' show drawingPalette;
+import '../ui/drawing_palette.dart';
 import '../data/notebook.dart';
 import '../editor/ink_gestures.dart';
 import '../input/stylus_input.dart';
@@ -20,6 +20,8 @@ import 'live_sessions.dart';
 import '../ui/busy_progress.dart';
 
 enum _CanvasTool { pen, marker, eraser, lasso, laser }
+
+enum _CanvasExit { close, save }
 
 final _viewerId = RegExp(r'^[a-f0-9]{32}$');
 
@@ -64,8 +66,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
   bool _transforming = false, _invalidTransform = false;
   bool get _editingCanvas => _pointer != null || _transforming;
 
-  Color _penColor = const Color(0xff17232c);
-  Color _markerColor = const Color(0xfff4ca22);
+  Color _penColor = const Color(defaultPenColor);
+  Color _markerColor = const Color(defaultHighlighterColor);
   double _penWidth = 3, _markerWidth = 15;
   double _penOpacity = 1, _markerOpacity = 0x75 / 255;
   double _eraserDiameter = 22;
@@ -144,11 +146,16 @@ class _LiveHostPageState extends State<LiveHostPage> {
           _model.begin(
             _penColor.withValues(alpha: _penOpacity).toARGB32(),
             _penWidth,
+            straight:
+                widget.repository.catalog.drawingPreferences.straightStrokes,
+            shapeMinimum: 24,
           );
         case _CanvasTool.marker:
           _model.begin(
             _markerColor.withValues(alpha: _markerOpacity).toARGB32(),
             _markerWidth,
+            straight:
+                widget.repository.catalog.drawingPreferences.straightStrokes,
           );
         case _CanvasTool.eraser:
           _eraser = InkEraserGesture(
@@ -520,7 +527,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
     }
   }
 
-  Future<void> _save() => _work(() async {
+  Future<void> _save({bool feedback = true}) => _work(() async {
     final now = DateTime.now();
     final date = MaterialLocalizations.of(context).formatShortDate(now);
     final revision = _model.ink.sequence;
@@ -533,7 +540,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
     );
     _savedSequence = revision;
     widget.onSaved?.call(_savedNote!);
-    if (mounted) {
+    if (mounted && feedback) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Saved to your library')));
@@ -542,30 +549,42 @@ class _LiveHostPageState extends State<LiveHostPage> {
 
   Future<void> _leave() async {
     if (_busy || _leaving || _editingCanvas) return;
-    if (_session != null ||
-        (_model.ink.index.strokes.isNotEmpty &&
-            _savedSequence != _model.ink.sequence)) {
-      final leave = await showDialog<bool>(
+    final unsaved =
+        (_savedNote != null || _model.ink.index.strokes.isNotEmpty) &&
+        _savedSequence != _model.ink.sequence;
+    if (_session != null || unsaved) {
+      final leave = await showDialog<_CanvasExit>(
         context: context,
         builder: (context) => AlertDialog(
           scrollable: true,
           title: const Text('Close Live Canvas?'),
-          content: const Text(
-            'Save your drawing to the library before leaving if you want to keep it.',
+          content: Text(
+            unsaved
+                ? 'Save this drawing to your library before closing.'
+                : 'Closing ends the current broadcast.',
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(context),
               child: const Text('Cancel'),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Close'),
+            TextButton(
+              onPressed: () => Navigator.pop(context, _CanvasExit.close),
+              child: Text(unsaved ? 'Close without saving' : 'Close'),
             ),
+            if (unsaved)
+              FilledButton(
+                onPressed: () => Navigator.pop(context, _CanvasExit.save),
+                child: const Text('Save and close'),
+              ),
           ],
         ),
       );
-      if (leave != true || !mounted) return;
+      if (leave == null || !mounted) return;
+      if (leave == _CanvasExit.save) {
+        await _save(feedback: false);
+        if (!mounted || _savedSequence != _model.ink.sequence) return;
+      }
     }
     _leaving = true;
     if (mounted) Navigator.pop(context);
@@ -724,6 +743,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
                   ),
                   Slider(
                     value: width.isFinite ? width.clamp(.5, 30) : .5,
+                    semanticFormatterCallback: (value) =>
+                        'Stroke width, ${value.toStringAsFixed(1)} points',
                     min: .5,
                     max: 30,
                     onChanged: (value) => update(() {
@@ -734,6 +755,8 @@ class _LiveHostPageState extends State<LiveHostPage> {
                   Text('Opacity: ${(opacity * 100).round()} %'),
                   Slider(
                     value: opacity.clamp(.05, 1),
+                    semanticFormatterCallback: (value) =>
+                        'Opacity, ${(value * 100).round()} percent',
                     min: .05,
                     max: 1,
                     onChanged: (value) => update(() => opacity = value),
@@ -768,7 +791,9 @@ class _LiveHostPageState extends State<LiveHostPage> {
 
   Future<void> _editEraserDiameter() async {
     var diameter = _eraserDiameter;
-    final result = await showDialog<double>(
+    final drawing = widget.repository.catalog.drawingPreferences;
+    var wholeStroke = drawing.wholeStrokeEraser;
+    final result = await showDialog<(double, bool)>(
       context: context,
       builder: (_) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
@@ -780,9 +805,16 @@ class _LiveHostPageState extends State<LiveHostPage> {
               Text('${diameter.round()} pt'),
               Slider(
                 value: diameter,
+                semanticFormatterCallback: (value) =>
+                    'Eraser diameter, ${value.round()} points',
                 min: 4,
                 max: 80,
                 onChanged: (value) => update(() => diameter = value),
+              ),
+              SwitchListTile(
+                title: const Text('Erase whole strokes'),
+                value: wholeStroke,
+                onChanged: (value) => update(() => wholeStroke = value),
               ),
             ],
           ),
@@ -792,14 +824,17 @@ class _LiveHostPageState extends State<LiveHostPage> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(context, diameter),
+              onPressed: () => Navigator.pop(context, (diameter, wholeStroke)),
               child: const Text('Apply'),
             ),
           ],
         ),
       ),
     );
-    if (mounted && result != null) setState(() => _eraserDiameter = result);
+    if (mounted && result != null) {
+      setState(() => _eraserDiameter = result.$1);
+      await _work(() => drawing.setWholeStrokeEraser(result.$2));
+    }
   }
 
   Widget _widthPicker() {
@@ -871,7 +906,7 @@ class _LiveHostPageState extends State<LiveHostPage> {
                 for (final (tool, label, icon) in [
                   (_CanvasTool.pen, 'Pen', Icons.edit_outlined),
                   (_CanvasTool.marker, 'Highlighter', Icons.highlight_outlined),
-                  (_CanvasTool.eraser, 'Eraser', Icons.auto_fix_off),
+                  (_CanvasTool.eraser, 'Eraser', Icons.auto_fix_normal),
                   (_CanvasTool.lasso, 'Lasso selection', Icons.gesture),
                   (
                     _CanvasTool.laser,
@@ -890,6 +925,27 @@ class _LiveHostPageState extends State<LiveHostPage> {
                   _colorPicker(),
                   _widthPicker(),
                   ListenableBuilder(
+                    listenable: widget.repository.catalog.drawingPreferences,
+                    builder: (context, _) => IconButton(
+                      tooltip: 'Straight strokes (ruler)',
+                      isSelected: widget
+                          .repository
+                          .catalog
+                          .drawingPreferences
+                          .straightStrokes,
+                      onPressed: _editingCanvas
+                          ? null
+                          : () => _work(
+                              widget
+                                  .repository
+                                  .catalog
+                                  .drawingPreferences
+                                  .toggleStraightStrokes,
+                            ),
+                      icon: const Icon(Icons.straighten),
+                    ),
+                  ),
+                  ListenableBuilder(
                     listenable: widget.repository.catalog,
                     builder: (_, _) => PopupMenuButton<PenPreset>(
                       tooltip: 'Drawing presets',
@@ -901,7 +957,14 @@ class _LiveHostPageState extends State<LiveHostPage> {
                               preset.tool == 'highlight')
                             PopupMenuItem(
                               value: preset,
-                              child: Text(preset.name),
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(
+                                  Icons.circle,
+                                  color: Color(preset.color),
+                                ),
+                                title: Text(preset.name),
+                              ),
                             ),
                       ],
                       icon: const Icon(Icons.bookmark_outline),
@@ -954,6 +1017,10 @@ class _LiveHostPageState extends State<LiveHostPage> {
               child: LiveCanvasSurface(
                 model: _model,
                 input: _input,
+                eraserRadius: _eraserDiameter / 2,
+                eraserSelected: _tool == _CanvasTool.eraser,
+                onHistoryGesture: (count) =>
+                    setState(count == 2 ? _model.undo : _model.redo),
                 fingerDrawing: _fingerDrawing,
                 lasso: List.of(_lasso),
                 selectionOverlay: _selectionOverlay,

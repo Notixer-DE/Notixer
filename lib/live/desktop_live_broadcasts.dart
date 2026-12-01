@@ -27,7 +27,7 @@ class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
   bool get _canPoll =>
       mounted && _foreground && !_opening && widget.sync.enabled;
   LiveCredentials? _credentials;
-  List<({String id, String device})> _sessions = [];
+  List<ActiveLiveSession> _sessions = [];
   bool _checking = false, _opening = false;
 
   @override
@@ -95,13 +95,13 @@ class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
     }
   }
 
-  void _update(
-    LiveCredentials? credentials,
-    List<({String id, String device})> sessions,
-  ) {
+  void _update(LiveCredentials? credentials, List<ActiveLiveSession> sessions) {
     _credentials = credentials;
     if (!listEquals(_sessions, sessions)) setState(() => _sessions = sessions);
   }
+
+  String _deviceLabel(ActiveLiveSession session) =>
+      session.hostName ?? 'Device ${session.device.split('-').first}';
 
   Future<void> _watch() async {
     if (_opening) return;
@@ -122,7 +122,7 @@ class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
                     SimpleDialogOption(
                       onPressed: () => Navigator.pop(context, session.id),
                       child: Text(
-                        'Device ${session.device.split('-').first} · ${session.id.substring(0, 6)}',
+                        '${_deviceLabel(session)} · ${session.id.substring(0, 6)}',
                       ),
                     ),
                 ],
@@ -171,7 +171,7 @@ class _DesktopLiveBroadcastsState extends State<DesktopLiveBroadcasts> {
           leading: const Icon(Icons.cast_connected),
           title: Text(
             _sessions.length == 1
-                ? 'Live Canvas is being shared'
+                ? 'Live Canvas from ${_deviceLabel(_sessions.single)}'
                 : '${_sessions.length} Live Canvases are being shared',
           ),
           trailing: FilledButton.tonal(

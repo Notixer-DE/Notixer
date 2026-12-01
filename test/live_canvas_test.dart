@@ -286,7 +286,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Pen color'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Blue'));
+      await tester.tap(find.text('Royal blue'));
       await tester.pumpAndSettle();
       await tester.sendEventToBinding(pen.down(center));
       await tester.sendEventToBinding(pen.up());
@@ -325,7 +325,7 @@ void main() {
       await tester.sendEventToBinding(pen.up());
       expect(model.ink.index.strokes.map((ink) => ink.color), [
         0xff3572db,
-        0x75238b7e,
+        0x75bce9c9,
       ]);
       await tester.pumpWidget(const SizedBox());
     },
@@ -459,7 +459,9 @@ void main() {
     expect(viewer.ink.index.strokes.single.points, moved.points);
 
     final resize = await tester.startGesture(
-      tester.getCenter(find.bySemanticsLabel('Resize selection 1,0')),
+      tester.getCenter(
+        find.bySemanticsLabel('Resize selection from right edge'),
+      ),
     );
     await resize.moveBy(const Offset(56, 0));
     await tester.pump();
@@ -500,7 +502,9 @@ void main() {
     expect(viewer.ink.index.strokes.single.points, rotated.points);
 
     final cancel = await tester.startGesture(
-      tester.getCenter(find.bySemanticsLabel('Resize selection 1,0')),
+      tester.getCenter(
+        find.bySemanticsLabel('Resize selection from right edge'),
+      ),
     );
     await cancel.moveBy(const Offset(56, 0));
     await cancel.cancel();

@@ -26,7 +26,7 @@ Use Docker Compose 2.20 or newer. Compose uses `notixer` as both the PostgreSQL 
 3. Once the health check succeeds, initialize the dashboard administrator:
 
    ```sh
-   docker compose exec server noter-server admin init-admin
+   docker compose exec server notixer-server admin init-admin
    ```
 
    The command creates the `admin` account and displays a randomly generated password once. Save it and use it to sign in at `/admin`. If an administrator already exists, the command exits without overwriting the credentials.
@@ -76,8 +76,8 @@ Existing dashboard and sync accounts are retained.
 Public registration is disabled. Manage sync accounts and device access in the dashboard or with the server CLI.
 
 ```sh
-docker compose exec server noter-server admin create-account
-docker compose exec server noter-server admin add-device ACCOUNT_UUID
+docker compose exec server notixer-server admin create-account
+docker compose exec server notixer-server admin add-device ACCOUNT_UUID
 ```
 
 `add-device` displays the device ID and a random 256-bit access token **once**. The server stores only its SHA-256 hash. Generate a separate token for each device and keep it secret.
@@ -128,7 +128,7 @@ To check the 150 ms end-to-end target from [issue #31](https://github.com/Notixe
 ### Revoke a lost device
 
 ```sh
-docker compose exec server noter-server admin revoke-device DEVICE_UUID
+docker compose exec server notixer-server admin revoke-device DEVICE_UUID
 ```
 
 Revocation blocks new requests from that device. It does not delete data already downloaded or rotate the vault key. If the vault key is compromised, create a new account with a new key.
@@ -140,7 +140,9 @@ Disconnecting in the app only removes local credentials; revoke the device on th
 - A random 32-byte vault key is generated on the client. Keys are derived with HKDF-HMAC-SHA-256; AES-256-GCM encrypts data and authenticates metadata through AAD.
 - Documents, titles, tags, folder names, application metadata and study history are encrypted.
 - The server can see account/device identifiers, encrypted block sizes, revision relationships and order, and access/network metadata.
-- PostgreSQL (`postgres_data`) stores accounts, token hashes, the journal and encrypted revision manifests. `noter_files` stores encrypted 4-MiB blocks. Default account quota: 100 GiB and 1,000,000 revisions.
+- PostgreSQL (`postgres_data`) stores accounts, token hashes, the journal and encrypted revision manifests. `noter_files` stores encrypted 4-MiB blocks. The default account limits are 100 GiB and 1,000,000 revisions. The administration dashboard shows current usage and lets administrators set both limits. Lowering a limit preserves existing data and restricts new uploads or revisions when usage exceeds it.
+
+Set an optional display name under **Settings → Sync → Device name**. The server stores this name for the admin dashboard and shares it with devices on the same account that discover a new Live Canvas broadcast. Clear the name to display the device ID again.
 
 Unused upload blocks expire seven days after their last upload or availability check. The server reclaims their storage quota and clears orphaned files in an hourly background pass. Blocks referenced by revisions remain available.
 

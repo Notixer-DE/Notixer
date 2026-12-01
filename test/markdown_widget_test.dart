@@ -122,9 +122,13 @@ void main() {
       await open(tester, const Size(1024, 1000));
       final tasks = find.byType(Checkbox);
       expect(tasks, findsNWidgets(2));
+      expect(tester.widget<Checkbox>(tasks.first).semanticLabel, 'First item');
+      expect(tester.widget<Checkbox>(tasks.last).semanticLabel, 'Second item');
+      expect(tester.getSize(tasks.first).width, greaterThanOrEqualTo(44));
+      expect(tester.getSize(tasks.first).height, greaterThanOrEqualTo(44));
       expect(
         tester.getCenter(tasks.last).dy - tester.getCenter(tasks.first).dy,
-        lessThan(52),
+        lessThanOrEqualTo(56),
       );
       expect(find.text('Edit in preview'), findsNothing);
       expect(find.text('Write Markdown'), findsNothing);
@@ -445,9 +449,9 @@ void main() {
     tester,
   ) async {
     await open(tester, const Size(1440, 1000));
-    await tester.tap(find.byTooltip('Note actions'));
+    await tester.tap(find.byTooltip('File actions'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Folders and tags'));
+    await tester.tap(find.text('Folder and tags'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Tags'),
@@ -706,7 +710,7 @@ void main() {
     );
     await open(tester, const Size(390, 844));
     Future<void> openNavigation() async {
-      await tester.tap(find.byTooltip('Note actions'));
+      await tester.tap(find.byTooltip('File actions'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Outline and backlinks'));
       await tester.pumpAndSettle();
@@ -922,7 +926,7 @@ void main() {
     );
     expect(find.byType(TodoListPage), findsOneWidget);
     expect(find.byType(MarkdownEditorPage), findsNothing);
-    final input = find.widgetWithText(TextField, 'New task');
+    final input = find.widgetWithText(TextField, 'New to-do');
     await tester.enterText(input, 'Buy [tea]');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
@@ -934,11 +938,14 @@ void main() {
     await tester.pump();
     final second = find.widgetWithText(ListTile, 'Collect a parcel');
     final first = find.widgetWithText(ListTile, 'Buy [tea]');
-    expect(tester.getSize(first).height, lessThanOrEqualTo(46));
+    expect(tester.getSize(first).height, 48);
     expect(
-      tester.getTopLeft(second).dy - tester.getTopLeft(first).dy,
-      lessThanOrEqualTo(46),
+      tester
+          .getSize(find.descendant(of: first, matching: find.byType(Checkbox)))
+          .height,
+      greaterThanOrEqualTo(48),
     );
+    expect(tester.getTopLeft(second).dy - tester.getTopLeft(first).dy, 48);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pump();

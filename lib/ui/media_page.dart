@@ -409,7 +409,7 @@ class _MediaPageState extends State<MediaPage> {
                 const PopupMenuItem(value: 'rename', child: Text('Rename')),
                 const PopupMenuItem(
                   value: 'organize',
-                  child: Text('Folders and tags'),
+                  child: Text('Folder and tags'),
                 ),
                 const PopupMenuItem(
                   value: 'delete',
@@ -476,6 +476,8 @@ class _MediaPageState extends State<MediaPage> {
                             value: _position.clamp(0, _duration).toDouble(),
                             max: _duration.toDouble(),
                             label: _time(_position),
+                            semanticFormatterCallback: (position) =>
+                                'Playback position, ${_time(position.round())}',
                             onChanged: _showSeekPosition,
                             onChangeEnd: _seek,
                           ),

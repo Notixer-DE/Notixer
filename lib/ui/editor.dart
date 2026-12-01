@@ -22,6 +22,7 @@ import 'noter_theme.dart';
 import 'document_tab.dart';
 import 'workspace_chrome.dart';
 import 'busy_progress.dart';
+import '../data/media_gateway.dart';
 
 class EditorPage extends StatefulWidget {
   const EditorPage({
@@ -88,6 +89,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   late String? _reviewProgress = widget.reviewProgress;
   bool? _stacked;
   double _fraction = 0.5;
+  bool _splitDividerFocused = false;
   _Pane get active => _panes[_active];
   DocumentSession get session => active.session;
   KeyboardShortcuts? get _shortcuts =>
@@ -251,9 +253,12 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       pane.key.currentState?.finishInput();
     }
     final pages = <String, int>{};
+    final zooms = <String, double>{};
     for (final pane in [..._panes.where((p) => p != active), active]) {
       final page = pane.key.currentState?.pageForPersistence;
       if (page != null) pages[pane.session.note.id] = page;
+      final zoom = pane.key.currentState?.zoomForPersistence;
+      if (zoom != null) zooms[pane.session.note.id] = zoom;
     }
     var success = true;
     for (final s in _sessions.values.toList()) {
@@ -261,10 +266,12 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     }
     await widget.repository.flush();
     try {
-      await widget.repository.catalog.readingPositions.save(pages);
+      final positions = widget.repository.catalog.readingPositions;
+      await positions.save(pages);
+      await positions.savePdfZooms(zooms);
     } catch (_) {
       if (mounted) {
-        _message('Could not save the last opened page.');
+        _message('Could not save the reading position.');
       }
     }
     return success;
@@ -474,7 +481,31 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   });
   Future<void> _image() => _perform(() async {
     final pane = active;
-    final bytes = await FileGateway().pickImage();
+    ImportedMedia? capture;
+    if (MediaGateway.canCapture) {
+      final useCamera = await showDialog<bool>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Insert image'),
+          children: [
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Choose image file'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Take photo'),
+            ),
+          ],
+        ),
+      );
+      if (useCamera == null || !mounted) return;
+      if (useCamera) {
+        capture = await MediaGateway.capture(limit: 32 * 1024 * 1024);
+        if (capture == null) return;
+      }
+    }
+    final bytes = capture?.bytes ?? await FileGateway().pickImage();
     if (bytes == null || !mounted) return;
     pane.key.currentState?.normalTool();
     final editing = pane.session.editing;
@@ -498,6 +529,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       page,
       editing.document.page(page).annotations.length - 1,
     );
+    if (capture != null && await pane.session.save()) await capture.release();
   });
   Future<void> _pages() async {
     final pane = active;
@@ -848,33 +880,68 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       final lower = ((stacked ? 220.0 : 160.0) / extent).clamp(.25, .5);
       final upper = 1 - lower;
       final fraction = _fraction.clamp(lower, upper);
+      void resize(double amount) {
+        setState(
+          () => _fraction = (_fraction.clamp(lower, upper) + amount).clamp(
+            lower,
+            upper,
+          ),
+        );
+      }
+
       final divider = Semantics(
         label: 'View sizes',
         value: '${(fraction * 100).round()} percent',
         increasedValue:
-            '${((_fraction + .1).clamp(lower, upper) * 100).round()} percent',
+            '${((fraction + .1).clamp(lower, upper) * 100).round()} percent',
         decreasedValue:
-            '${((_fraction - .1).clamp(lower, upper) * 100).round()} percent',
+            '${((fraction - .1).clamp(lower, upper) * 100).round()} percent',
         slider: true,
-        onIncrease: () =>
-            setState(() => _fraction = (fraction + .1).clamp(lower, upper)),
-        onDecrease: () =>
-            setState(() => _fraction = (fraction - .1).clamp(lower, upper)),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onPanUpdate: (d) => setState(
-            () => _fraction =
-                (_fraction.clamp(lower, upper) +
-                        (stacked ? d.delta.dy : d.delta.dx) / extent)
-                    .clamp(lower, upper),
-          ),
-          child: SizedBox(
-            width: stacked ? null : 48,
-            height: stacked ? 48 : null,
-            child: Center(
-              child: Icon(
-                stacked ? Icons.drag_handle : Icons.drag_indicator,
-                size: 20,
+        onIncrease: () => resize(.1),
+        onDecrease: () => resize(-.1),
+        child: Focus(
+          onFocusChange: (focused) {
+            if (mounted) setState(() => _splitDividerFocused = focused);
+          },
+          onKeyEvent: (_, event) {
+            if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+              return KeyEventResult.ignored;
+            }
+            final shrink = stacked
+                ? LogicalKeyboardKey.arrowUp
+                : LogicalKeyboardKey.arrowLeft;
+            final grow = stacked
+                ? LogicalKeyboardKey.arrowDown
+                : LogicalKeyboardKey.arrowRight;
+            if (event.logicalKey == shrink || event.logicalKey == grow) {
+              resize(event.logicalKey == grow ? .05 : -.05);
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: MouseRegion(
+            cursor: stacked
+                ? SystemMouseCursors.resizeUpDown
+                : SystemMouseCursors.resizeLeftRight,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanUpdate: (details) => resize(
+                (stacked ? details.delta.dy : details.delta.dx) / extent,
+              ),
+              child: ColoredBox(
+                color: _splitDividerFocused
+                    ? Theme.of(context).colorScheme.primaryContainer
+                    : Colors.transparent,
+                child: SizedBox(
+                  width: stacked ? null : 48,
+                  height: stacked ? 48 : null,
+                  child: Center(
+                    child: Icon(
+                      stacked ? Icons.drag_handle : Icons.drag_indicator,
+                      size: 20,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -947,7 +1014,11 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
           child: Row(
             children: [
               for (final (value, label, icon) in [
-                (_PdfWorkspaceMode.read, 'Read', Icons.menu_book_outlined),
+                (
+                  _PdfWorkspaceMode.read,
+                  'Read',
+                  Icons.chrome_reader_mode_outlined,
+                ),
                 (_PdfWorkspaceMode.draw, 'Draw', Icons.draw_outlined),
               ])
                 TextButton.icon(
@@ -966,7 +1037,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               TextButton.icon(
                 key: const ValueKey('pdf-mode-pages'),
                 onPressed: _busy ? null : _pages,
-                icon: const Icon(Icons.view_module_outlined),
+                icon: const Icon(Icons.grid_view_outlined),
                 label: const Text('Pages'),
               ),
               const SizedBox(width: 8),
@@ -1023,7 +1094,8 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
 
   bool _inlineModeStrip(BuildContext context) =>
       _workspaceModes &&
-      NoterTheme.desktopControls(context) &&
+      MediaQuery.sizeOf(context).width >= 760 &&
+      MediaQuery.textScalerOf(context).scale(14) <= 21 &&
       !(active.key.currentState?.learningActive ?? false);
 
   Widget _buildEditor(BuildContext context) => PopScope(
@@ -1052,6 +1124,8 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                     ),
               title: _inlineModeStrip(context)
                   ? _modeStrip()
+                  : DocumentTabsChrome.visible(context)
+                  ? null
                   : Text(session.note.title, overflow: TextOverflow.ellipsis),
               actions: [
                 IconButton(
@@ -1098,7 +1172,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                         session.repository is LocalNotebookRepository)
                       const PopupMenuItem(
                         value: 'organize',
-                        child: Text('Folders and tags'),
+                        child: Text('Folder and tags'),
                       ),
                     if (session.editing.hasAnnotationClipboard)
                       const PopupMenuItem(
@@ -1163,7 +1237,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                     ),
                     const PopupMenuItem(
                       value: 'noter',
-                      child: Text('Export as Notixer file (.noter)'),
+                      child: Text('Export Notixer archive'),
                     ),
                   ],
                 ),

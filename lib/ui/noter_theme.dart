@@ -50,15 +50,19 @@ abstract final class NoterTheme {
       MediaQuery.sizeOf(context).height >= 600 &&
       MediaQuery.textScalerOf(context).scale(14) <= 21;
 
+  // Windows and Linux also run on touch convertibles.
+  static bool compactControlTargets(BuildContext context) =>
+      defaultTargetPlatform == TargetPlatform.macOS && desktopControls(context);
+
   static double controlExtent(BuildContext context) =>
-      desktopControls(context) ? 36 : 48;
+      compactControlTargets(context) ? 36 : 48;
 
   static double headerHeight(BuildContext context) =>
       desktopControls(context) ? 48 : 56;
 
   static ThemeData forWindow(BuildContext context) {
     final theme = Theme.of(context);
-    if (!desktopControls(context)) return theme;
+    if (!compactControlTargets(context)) return theme;
     const size = WidgetStatePropertyAll(Size(0, 36));
     const padding = WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: 12, vertical: 6),

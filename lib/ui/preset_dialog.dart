@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../data/catalog.dart';
 import 'drawing_color_swatch.dart';
+import 'drawing_palette.dart';
 
 class PresetDialog extends StatefulWidget {
   const PresetDialog({super.key, required this.preset});
@@ -77,26 +78,21 @@ class _PresetDialogState extends State<PresetDialog> {
             const SizedBox(height: 8),
             Wrap(
               children: [
-                for (final c in [
-                  0x202020,
-                  0xBC2424,
-                  0xFFD740,
-                  0x2468B0,
-                  0x315F50,
-                  0x9C3EAD,
-                ])
+                for (final (label, c) in drawingPalette)
                   IconButton(
-                    tooltip: 'Color #${c.toRadixString(16)}',
+                    tooltip: 'Color · $label',
                     onPressed: () => setState(
-                      () => color.text = c
+                      () => color.text = (c & 0xFFFFFF)
                           .toRadixString(16)
                           .padLeft(6, '0')
                           .toUpperCase(),
                     ),
-                    isSelected: int.tryParse(color.text, radix: 16) == c,
+                    isSelected:
+                        int.tryParse(color.text, radix: 16) == (c & 0xFFFFFF),
                     icon: DrawingColorSwatch(
-                      Color(0xFF000000 | c),
-                      selected: int.tryParse(color.text, radix: 16) == c,
+                      Color(c),
+                      selected:
+                          int.tryParse(color.text, radix: 16) == (c & 0xFFFFFF),
                     ),
                   ),
               ],
@@ -104,6 +100,8 @@ class _PresetDialogState extends State<PresetDialog> {
             Text('Stroke width: ${width.toStringAsFixed(1)} pt'),
             Slider(
               value: width.clamp(.5, 30),
+              semanticFormatterCallback: (value) =>
+                  'Stroke width, ${value.toStringAsFixed(1)} points',
               min: .5,
               max: 30,
               onChanged: (v) => setState(() => width = v),
@@ -111,6 +109,8 @@ class _PresetDialogState extends State<PresetDialog> {
             Text('Opacity: ${(opacity * 100).round()} %'),
             Slider(
               value: opacity,
+              semanticFormatterCallback: (value) =>
+                  'Opacity, ${(value * 100).round()} percent',
               min: .05,
               max: 1,
               onChanged: (v) => setState(() => opacity = v),

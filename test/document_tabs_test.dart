@@ -127,7 +127,11 @@ void main() {
         await io();
         final zoom = pane.viewer.zoom;
         final tabsBar = find.byKey(const ValueKey('document-tabs-bar'));
-        expect(tester.getSize(tabsBar).height, 44);
+        expect(tester.getSize(tabsBar).height, 52);
+        expect(
+          tester.getSize(find.byTooltip('Close tab: ${a.title}')).height,
+          greaterThanOrEqualTo(48),
+        );
         // The tab strip consumes the status inset once. The editor must start
         // immediately below it rather than reserving another empty status bar.
         final header = find.byType(AppBar);

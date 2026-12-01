@@ -52,7 +52,7 @@ void main() {
     );
     await settleFileIo(
       tester,
-      () => find.text('Due tasks').evaluate().isNotEmpty,
+      () => find.text('Due to-dos').evaluate().isNotEmpty,
     );
   }
 
@@ -69,7 +69,7 @@ void main() {
       await tester.pumpWidget(NoterApp(repository: repository));
       await settleFileIo(
         tester,
-        () => find.text('Due tasks').evaluate().isNotEmpty,
+        () => find.text('Due to-dos').evaluate().isNotEmpty,
       );
       Brightness appearance() =>
           Theme.of(tester.element(find.byType(DocumentWorkspace))).brightness;
@@ -261,9 +261,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await settleFileIo(
       tester,
-      () => find.text('All tasks due today').evaluate().isNotEmpty,
+      () => find.text('All to-dos due today').evaluate().isNotEmpty,
     );
-    await tester.tap(find.text('All tasks due today'));
+    await tester.tap(find.text('All to-dos due today'));
     final today = find.widgetWithText(ChoiceChip, 'Today');
     await settleFileIo(
       tester,
@@ -591,6 +591,13 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pump();
     expect(_destination('journal'), findsOneWidget);
+    await tester.tap(_destination('journal'));
+    final date = find.byKey(
+      ValueKey('journal-day-${journalDate(DateTime.now())}'),
+    );
+    await settleFileIo(tester, () => date.evaluate().isNotEmpty);
+    expect(tester.getSize(date).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(date).height, greaterThanOrEqualTo(44));
     expect(tester.takeException(), isNull);
     await _disposeWorkspace(tester, repository);
   });

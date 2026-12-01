@@ -22,6 +22,7 @@ import 'workspace_chrome.dart';
 import 'editor.dart';
 import 'library.dart';
 import 'keyboard_settings.dart';
+import 'journal_template_dialog.dart';
 import 'markdown_editor.dart';
 import 'todo_list_page.dart';
 import 'todo_timer.dart';
@@ -30,7 +31,11 @@ import 'study_page.dart';
 import 'sync_page.dart';
 import 'workspace_navigation.dart';
 import 'quick_switcher.dart';
+import 'note_picker.dart';
 import 'workspace_today.dart';
+import 'action_error.dart';
+
+enum _FileConflictAction { replace, keepBoth, delete }
 
 class _OpenDocument {
   _OpenDocument(
@@ -450,7 +455,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     try {
       await action();
     } catch (error) {
-      _message('Could not complete the action: $error');
+      _message('Could not complete the action. ${actionErrorMessage(error)}');
     } finally {
       if (mounted) setState(() => _homeRevision++);
     }
@@ -541,9 +546,18 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 entry(
                   'Search PDFs',
                   Icons.picture_as_pdf_outlined,
-                  () => _action(
-                    _library.actions[LibraryWorkspaceAction.searchPdfs],
-                  ),
+                  () =>
+                      _openSavedView(const KnowledgeView('PDFs', kind: 'pdf')),
+                ),
+                entry(
+                  'Graph view',
+                  Icons.hub_outlined,
+                  () => _action(_library.commands[AppShortcut.graph]),
+                ),
+                entry(
+                  'Saved views',
+                  Icons.bookmarks_outlined,
+                  () => _openArea(WorkspaceArea.views),
                 ),
                 entry(
                   'Templates',
@@ -569,19 +583,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   _openKeyboardSettings,
                 ),
                 entry(
-                  'Backup settings',
-                  Icons.backup_outlined,
-                  () => _openArea(WorkspaceArea.backups),
-                ),
-                entry(
                   'Journal settings',
                   Icons.calendar_today_outlined,
-                  () => _openArea(WorkspaceArea.journal),
-                ),
-                entry(
-                  'Templates',
-                  Icons.dashboard_customize_outlined,
-                  () => _openArea(WorkspaceArea.templates),
+                  _editJournalSettings,
                 ),
                 entry('Open-source licenses', Icons.info_outline, () {
                   showLicensePage(context: context, applicationName: 'Notixer');
@@ -654,6 +658,21 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     );
   }
 
+  Future<void> _editJournalSettings() => _action(() async {
+    final store = KnowledgeStore(widget.repository);
+    await store.load();
+    if (!mounted) return;
+    final selection = await showJournalTemplateSettings(
+      context,
+      store,
+      DateTime.now(),
+    );
+    if (selection == null || !mounted) return;
+    final (id, source, edited) = selection;
+    await store.selectJournalTemplate(id, source, edited: edited);
+    await _library.syncJournal?.call(null);
+  });
+
   Widget _knowledgeArea(WorkspaceArea area) => KnowledgePage(
     includeNote: _settingsSync ? null : _sync.includesNote,
     key: area == WorkspaceArea.search ? _search : ValueKey(area),
@@ -691,8 +710,6 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     onOpenViews: () => _openArea(WorkspaceArea.views),
     onOpenGraph: () => _action(_library.commands[AppShortcut.graph]),
     onManageTemplates: () => _openArea(WorkspaceArea.templates),
-    onNotebookTemplates: () =>
-        _action(_library.commands[AppShortcut.templates]),
     hasRecoverableMedia: _library.hasRecoverableMedia,
     onRecoverMedia: () =>
         _action(_library.actions[LibraryWorkspaceAction.recoverMedia]),
@@ -779,6 +796,8 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       PopupMenuItem(value: create, child: const Text('New file')),
     if (_library.commands[AppShortcut.importFile] case final import?)
       PopupMenuItem(value: import, child: const Text('Import file')),
+    if (_library.actions[LibraryWorkspaceAction.addMedia] case final add?)
+      PopupMenuItem(value: add, child: const Text('Add media')),
     if (_library.commands[AppShortcut.quickTodo] case final todo?)
       PopupMenuItem(value: todo, child: const Text('Quick to-do')),
     if (_library.actions[LibraryWorkspaceAction.capture] case final capture?)
@@ -817,19 +836,18 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       onSelect: _openArea,
       back: _destinations.contains(_area) ? null : _backArea,
       actions: [
-        if (_area != WorkspaceArea.files)
-          Builder(
-            builder: (context) {
-              final restore = DocumentTabsChrome.action(context);
-              return restore == null
-                  ? const SizedBox.shrink()
-                  : IconButton(
-                      tooltip: 'Show document tabs',
-                      onPressed: restore,
-                      icon: const Icon(Icons.tab),
-                    );
-            },
-          ),
+        Builder(
+          builder: (context) {
+            final restore = DocumentTabsChrome.action(context);
+            return restore == null
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'Show document tabs',
+                    onPressed: restore,
+                    icon: const Icon(Icons.tab),
+                  );
+          },
+        ),
         _globalSearch(),
         _syncStatus(),
         _createMenu(),
@@ -1001,7 +1019,148 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     }
   }
 
-  Future<bool> closeNotebook(String id) async {
+  Widget _fileConflictBanner(Notebook note) => MaterialBanner(
+    leading: const Icon(Icons.merge_type),
+    content: const Text('A different version of this file was synced.'),
+    actions: [
+      PopupMenuButton<_FileConflictAction>(
+        tooltip: 'Resolve file conflict',
+        onSelected: (action) => _resolveFileConflict(note, action),
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+            value: _FileConflictAction.replace,
+            child: Text('Keep this version'),
+          ),
+          PopupMenuItem(
+            value: _FileConflictAction.keepBoth,
+            child: Text('Keep both'),
+          ),
+          PopupMenuItem(
+            value: _FileConflictAction.delete,
+            child: Text('Delete conflict copy'),
+          ),
+        ],
+        child: const Padding(
+          padding: EdgeInsets.all(12),
+          child: Text('Resolve conflict'),
+        ),
+      ),
+    ],
+  );
+
+  Future<void> _resolveFileConflict(
+    Notebook note,
+    _FileConflictAction action,
+  ) => _action(() async {
+    if (_busy || _sync.busy) {
+      _message('Wait for the current operation to finish and try again.');
+      return;
+    }
+    Notebook? original;
+    if (action == _FileConflictAction.replace) {
+      final candidates = (await widget.repository.list())
+          .where(
+            (entry) =>
+                entry.id != note.id &&
+                !entry.isUnresolvedFileConflict &&
+                entry.extension == note.extension &&
+                entry.isTodoList == note.isTodoList &&
+                (note.conflictSourceId == null ||
+                    note.conflictSourceId == entry.id),
+          )
+          .toList();
+      if (!mounted) return;
+      if (candidates.isEmpty) {
+        _message('The original is unavailable. You can still keep this copy.');
+        return;
+      }
+      original = note.conflictSourceId == null
+          ? await showNotePicker(
+              context,
+              title: 'Choose the original note',
+              notes: candidates,
+            )
+          : candidates.single;
+      if (!mounted || original == null) return;
+    }
+    if (action != _FileConflictAction.keepBoth) {
+      final title = original == null
+          ? 'Delete conflict copy?'
+          : 'Replace “${original.title}”?';
+      final content = original == null
+          ? 'You can recover the copy from Trash.'
+          : 'This version will replace the original. The previous version '
+                'remains available in Version history.';
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(content),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+                foregroundColor: Theme.of(context).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(
+                original == null ? 'Delete copy' : 'Replace original',
+              ),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    if (original != null) {
+      final originalId = original.id;
+      if (_tabs.any((tab) => tab.note.id == originalId) &&
+          !await closeNotebook(originalId, sync: false)) {
+        return;
+      }
+      if (_pdfSessions.contains(originalId)) {
+        _message('Close the original PDF in the split editor and try again.');
+        return;
+      }
+    }
+    if (!await closeNotebook(note.id, sync: false) || !mounted) return;
+    Notebook? resolved;
+    setState(() => _busy = true);
+    try {
+      if (_sync.busy) {
+        _message('Wait for sync to finish and reopen the conflict copy.');
+        return;
+      }
+      if (action == _FileConflictAction.delete) {
+        await widget.repository.delete(note.id);
+      } else {
+        resolved = await widget.repository.resolveFileConflict(
+          note.id,
+          replaceId: original?.id,
+        );
+      }
+      if (!mounted) return;
+      await _library.refresh?.call();
+      await _library.syncFiles?.call([
+        if (resolved != null && resolved.id != note.id) resolved.id,
+        note.id,
+      ]);
+      _message(switch (action) {
+        _FileConflictAction.replace => 'Original updated.',
+        _FileConflictAction.keepBoth => 'Both versions kept.',
+        _FileConflictAction.delete => 'Conflict copy moved to Trash.',
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (resolved != null && mounted) await openNotebook(resolved);
+  });
+
+  Future<bool> closeNotebook(String id, {bool sync = true}) async {
     final index = _tabs.indexWhere((tab) => tab.note.id == id);
     if (_busy || index < 0) return false;
     setState(() => _busy = true);
@@ -1022,7 +1181,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         tab.controller.dispose();
-        if (mounted) unawaited(_library.syncJournal?.call(tab.note));
+        if (mounted && sync) unawaited(_library.syncJournal?.call(tab.note));
       });
       await _library.refresh?.call();
       return true;
@@ -1239,20 +1398,29 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: TextButton(
-                    key: ValueKey('document-tab-${tab.note.id}'),
-                    onPressed: _busy ? null : () => _select(index),
-                    child: Text(
-                      '${tab.controller.dirty ? '• ' : ''}${tab.controller.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  child: Semantics(
+                    selected: index == _selected,
+                    child: SizedBox(
+                      height: 48,
+                      child: TextButton(
+                        key: ValueKey('document-tab-${tab.note.id}'),
+                        onPressed: _busy ? null : () => _select(index),
+                        child: Text(
+                          '${tab.controller.dirty ? '• ' : ''}${tab.controller.title}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Close tab: ${tab.controller.title}',
-                  onPressed: _busy ? null : () => closeNotebook(tab.note.id),
-                  icon: const Icon(Icons.close, size: 18),
+                SizedBox.square(
+                  dimension: 48,
+                  child: IconButton(
+                    tooltip: 'Close tab: ${tab.controller.title}',
+                    onPressed: _busy ? null : () => closeNotebook(tab.note.id),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
                 ),
               ],
             ),
@@ -1298,7 +1466,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 top: _activeTimer == null,
                 child: SizedBox(
                   key: const ValueKey('document-tabs-bar'),
-                  height: 44,
+                  height: 52,
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final compact =
@@ -1355,6 +1523,8 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 unawaited(_library.syncFiles?.call([note.id]));
               },
             ),
+          if (_selected >= 0 && _tabs[_selected].note.isUnresolvedFileConflict)
+            _fileConflictBanner(_tabs[_selected].note),
           Expanded(
             child: Stack(
               fit: StackFit.expand,
@@ -1393,6 +1563,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                                     _tabs.any((tab) => tab.note.id == id),
                                 onOpenNotebook: openNotebook,
                                 onOpenDestination: openNotebook,
+                                onSearch: _openSavedView,
                                 onChangeTask: _changeKnowledgeTask,
                                 onRefreshDocuments: _refreshOpenDocuments,
                                 beforeStudy: saveAll,

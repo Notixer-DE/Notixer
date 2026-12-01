@@ -78,7 +78,7 @@ void main() {
         addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
         await tester.tap(find.byTooltip('File menu'));
         await tester.pumpAndSettle();
-        expect(find.text('Folders and tags'), findsOneWidget);
+        expect(find.text('Folder and tags'), findsOneWidget);
         await tester.tap(find.text('Export media file'));
         await settleFileIo(tester, destination.existsSync);
         expect(await tester.runAsync(destination.readAsBytes), samplePng);

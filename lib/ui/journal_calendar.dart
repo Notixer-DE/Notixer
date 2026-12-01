@@ -50,38 +50,49 @@ class JournalCalendar extends StatelessWidget {
             ),
           ],
         ),
-        Table(
-          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-          children: [
-            TableRow(
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const minimumWidth = 7 * 44.0;
+            final calendar = Table(
+              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
               children: [
-                for (var column = 0; column < 7; column++)
-                  Center(
-                    child: Text(
-                      locale.narrowWeekdays[(column +
-                              locale.firstDayOfWeekIndex) %
-                          7],
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
+                TableRow(
+                  children: [
+                    for (var column = 0; column < 7; column++)
+                      Center(
+                        child: Text(
+                          locale.narrowWeekdays[(column +
+                                  locale.firstDayOfWeekIndex) %
+                              7],
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      ),
+                  ],
+                ),
+                for (var week = 0; week < (offset + days + 6) ~/ 7; week++)
+                  TableRow(
+                    children: [
+                      for (var column = 0; column < 7; column++)
+                        if (week * 7 + column - offset + 1 case final day
+                            when day > 0 && day <= days)
+                          _dayButton(
+                            context,
+                            DateTime(month.year, month.month, day),
+                            today,
+                          )
+                        else
+                          const SizedBox.shrink(),
+                    ],
                   ),
               ],
-            ),
-            for (var week = 0; week < (offset + days + 6) ~/ 7; week++)
-              TableRow(
-                children: [
-                  for (var column = 0; column < 7; column++)
-                    if (week * 7 + column - offset + 1 case final day
-                        when day > 0 && day <= days)
-                      _dayButton(
-                        context,
-                        DateTime(month.year, month.month, day),
-                        today,
-                      )
-                    else
-                      const SizedBox.shrink(),
-                ],
-              ),
-          ],
+            );
+            return constraints.maxWidth < minimumWidth
+                ? SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(width: minimumWidth, child: calendar),
+                  )
+                : calendar;
+          },
         ),
         const SizedBox(height: 8),
         Row(

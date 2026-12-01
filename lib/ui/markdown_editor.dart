@@ -35,6 +35,8 @@ import '../data/linked_tasks.dart';
 import 'knowledge_page.dart';
 import 'wiki_link_suggestions.dart';
 import 'busy_progress.dart';
+import 'action_error.dart';
+import 'template_library.dart' show askTemplateName;
 
 List<TextRange> _findInSource((String, String) search) {
   final (query, source) = search;
@@ -912,7 +914,9 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _message = 'Could not load links: $e');
+        setState(
+          () => _message = 'Could not load links. ${actionErrorMessage(e)}',
+        );
       }
     } finally {
       if (mounted && generation == _loadGeneration) {
@@ -930,7 +934,9 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     try {
       await action();
     } catch (e) {
-      if (mounted) setState(() => _message = 'Action failed: $e');
+      if (mounted) {
+        setState(() => _message = 'Action failed. ${actionErrorMessage(e)}');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1351,19 +1357,56 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     ),
   );
 
-  Future<void> _insertTemplate({bool saveCurrent = false}) async {
+  Future<void> _insertTemplate({bool saveCurrent = false}) => _run(() async {
     final store = KnowledgeStore(widget.repository);
     await store.load();
     if (!mounted) return;
     if (saveCurrent) {
-      store.templates.add(
-        MarkdownTemplate(
-          LocalNotebookRepository.newId(),
-          _session.note.title,
-          _text.text,
-        ),
+      final title = _session.note.title;
+      final name = await askTemplateName(
+        context,
+        initial: title.length > 120 ? title.substring(0, 120) : title,
       );
-      await store.save();
+      if (name == null || !mounted) return;
+      final existing = store.templates
+          .where(
+            (template) => template.name.toLowerCase() == name.toLowerCase(),
+          )
+          .firstOrNull;
+      if (existing != null) {
+        final replace = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('Update “${existing.name}”?'),
+            content: const Text(
+              'Replace the template with this file’s Markdown.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Update template'),
+              ),
+            ],
+          ),
+        );
+        if (replace != true || !mounted) return;
+      }
+      final updated = MarkdownTemplate(
+        existing?.id ?? LocalNotebookRepository.newId(),
+        name,
+        _text.text,
+      );
+      await store.updateSettings((settings) {
+        settings.templates = [
+          for (final template in settings.templates)
+            template.id == updated.id ? updated : template,
+          if (existing == null) updated,
+        ];
+      });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1395,7 +1438,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     if (template != null && mounted) {
       _insertLiteral(template.render(DateTime.now(), _session.note.title));
     }
-  }
+  });
 
   Future<void> _graphView() async {
     final note = await Navigator.push<Notebook>(
@@ -1480,7 +1523,10 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       );
     } catch (error) {
       if (mounted) {
-        setState(() => _message = 'Could not load PDF pages: $error');
+        setState(
+          () => _message =
+              'Could not load PDF pages. ${actionErrorMessage(error)}',
+        );
       }
       return null;
     }
@@ -1532,7 +1578,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
         ),
       );
     } catch (error) {
-      if (mounted) setState(() => _message = 'Could not load headings: $error');
+      if (mounted) {
+        setState(
+          () => _message =
+              'Could not load headings. ${actionErrorMessage(error)}',
+        );
+      }
       return null;
     }
   }
@@ -1541,111 +1592,136 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     final url = TextEditingController();
     final label = TextEditingController();
     String query = '';
+    String? urlError;
     final result = await showDialog<(String, String)>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          scrollable: true,
-          title: const Text('Insert link'),
-          content: SizedBox(
-            width: 400,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  decoration: const InputDecoration(labelText: 'Find note'),
-                  onChanged: (v) => update(() => query = v),
+        builder: (context, update) {
+          final matches = _notes
+              .where(
+                (note) => note.title.toLowerCase().contains(
+                  query.trim().toLowerCase(),
                 ),
-                const SizedBox(height: 8),
-                ListTile(
-                  leading: const Icon(Icons.segment),
-                  title: const Text('Heading in this note'),
-                  onTap: () async {
-                    final result = await _headingLink(_session.note);
-                    if (result != null && context.mounted) {
-                      Navigator.pop(context, result);
-                    }
-                  },
-                ),
-                for (final note in _notes.where(
-                  (n) => n.title.toLowerCase().contains(query.toLowerCase()),
-                ))
-                  ListTile(
-                    dense: true,
-                    title: Text(note.title),
-                    subtitle: Text(
-                      note.isMedia
-                          ? note.mediaFormat!.kind
-                          : note.isMarkdown
-                          ? 'Markdown'
-                          : 'PDF / handwriting',
+              )
+              .take(13)
+              .toList();
+          void insertWebLink() {
+            final uri = Uri.tryParse(url.text.trim());
+            if (uri == null ||
+                !const {'https', 'http'}.contains(uri.scheme) ||
+                uri.host.isEmpty) {
+              update(
+                () => urlError =
+                    'Enter a valid address beginning with https:// or http://.',
+              );
+              return;
+            }
+            Navigator.pop(context, (
+              label.text.trim().isEmpty ? uri.toString() : label.text.trim(),
+              uri.toString(),
+            ));
+          }
+
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('Insert link'),
+            content: SizedBox(
+              width: 400,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: label,
+                    decoration: const InputDecoration(labelText: 'Link text'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: url,
+                    keyboardType: TextInputType.url,
+                    onSubmitted: (_) => insertWebLink(),
+                    onChanged: (_) {
+                      if (urlError != null) update(() => urlError = null);
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Web address (https://…)',
+                      errorText: urlError,
                     ),
-                    trailing: note.isMedia
-                        ? null
-                        : note.isMarkdown
-                        ? IconButton(
-                            tooltip: 'Link to heading in ${note.title}',
-                            icon: const Icon(Icons.segment),
-                            onPressed: () async {
-                              final result = await _headingLink(note);
-                              if (result != null && context.mounted) {
-                                Navigator.pop(context, result);
-                              }
-                            },
-                          )
-                        : IconButton(
-                            tooltip: 'Link to page in ${note.title}',
-                            icon: const Icon(Icons.find_in_page_outlined),
-                            onPressed: () async {
-                              final result = await _pdfPageLink(note);
-                              if (result != null && context.mounted) {
-                                Navigator.pop(context, result);
-                              }
-                            },
-                          ),
-                    onTap: () => Navigator.pop(context, (
-                      note.title,
-                      MarkdownLibrary.linkTo(_session.note, note),
-                    )),
                   ),
-                const Divider(),
-                TextField(
-                  controller: label,
-                  decoration: const InputDecoration(labelText: 'Link text'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: url,
-                  decoration: const InputDecoration(
-                    labelText: 'Web address (https://…)',
+                  const Divider(height: 24),
+                  TextField(
+                    decoration: const InputDecoration(labelText: 'Find note'),
+                    onChanged: (v) => update(() => query = v),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  ListTile(
+                    leading: const Icon(Icons.segment),
+                    title: const Text('Heading in this note'),
+                    onTap: () async {
+                      final result = await _headingLink(_session.note);
+                      if (result != null && context.mounted) {
+                        Navigator.pop(context, result);
+                      }
+                    },
+                  ),
+                  for (final note in matches.take(12))
+                    ListTile(
+                      dense: true,
+                      title: Text(note.title),
+                      subtitle: Text(
+                        note.isMedia
+                            ? note.mediaFormat!.kindLabel
+                            : note.isMarkdown
+                            ? 'Markdown'
+                            : 'PDF / handwriting',
+                      ),
+                      trailing: note.isMedia
+                          ? null
+                          : note.isMarkdown
+                          ? IconButton(
+                              tooltip: 'Link to heading in ${note.title}',
+                              icon: const Icon(Icons.segment),
+                              onPressed: () async {
+                                final result = await _headingLink(note);
+                                if (result != null && context.mounted) {
+                                  Navigator.pop(context, result);
+                                }
+                              },
+                            )
+                          : IconButton(
+                              tooltip: 'Link to page in ${note.title}',
+                              icon: const Icon(Icons.find_in_page_outlined),
+                              onPressed: () async {
+                                final result = await _pdfPageLink(note);
+                                if (result != null && context.mounted) {
+                                  Navigator.pop(context, result);
+                                }
+                              },
+                            ),
+                      onTap: () => Navigator.pop(context, (
+                        note.title,
+                        MarkdownLibrary.linkTo(_session.note, note),
+                      )),
+                    ),
+                  if (matches.length > 12)
+                    const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Text('Refine your search to find more notes.'),
+                    ),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final uri = Uri.tryParse(url.text.trim());
-                if (uri != null &&
-                    ['https', 'http'].contains(uri.scheme) &&
-                    uri.host.isNotEmpty) {
-                  Navigator.pop(context, (
-                    label.text.trim().isEmpty
-                        ? url.text.trim()
-                        : label.text.trim(),
-                    uri.toString(),
-                  ));
-                }
-              },
-              child: const Text('Insert web link'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: insertWebLink,
+                child: const Text('Insert web link'),
+              ),
+            ],
+          );
+        },
       ),
     );
     // Dialog disposal finishes after the exit animation.
@@ -1680,6 +1756,10 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     if (await _saveDocument()) await media.release();
   });
 
+  void _exportFeedback(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message), showCloseIcon: true));
+
   Future<void> _export(String kind) => _run(() async {
     if (kind == 'rescue') {
       final saved = await _saveDocument();
@@ -1694,12 +1774,12 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
               await encodeMarkdownAsync(_session.document),
             );
       final path = await FileGateway().save(
-        '${_session.note.id}.noter',
+        FileGateway.exportName(_session.note.title, 'noter'),
         bytes,
         'application/zip',
       );
       if (mounted && path) {
-        setState(() => _message = 'Note exported as a .noter file.');
+        _exportFeedback('Notixer archive exported.');
       }
       return;
     }
@@ -1715,8 +1795,8 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       kind == 'bundle' ? 'application/zip' : 'text/markdown',
     );
     if (saved && mounted) {
-      setState(
-        () => _message = kind == 'bundle'
+      _exportFeedback(
+        kind == 'bundle'
             ? 'Markdown exported with linked notes and images.'
             : 'Markdown exported. Use ZIP export for local images and linked notes.',
       );
@@ -2174,7 +2254,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                           alignment: Alignment.centerLeft,
                           child: DocumentTypeBadge(
                             note.isMedia
-                                ? note.mediaFormat!.kind
+                                ? note.mediaFormat!.kindLabel
                                 : note.isTodoList
                                 ? 'To-do list'
                                 : note.isMarkdown
@@ -2550,14 +2630,16 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                               selectedIcon: const Icon(Icons.file_copy),
                               onPressed: () => _toggleNoteList(desktop),
                             ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _session.note.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          if (!DocumentTabsChrome.visible(context)) ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _session.note.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                       actions: [
@@ -2592,7 +2674,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                         ),
                         PopupMenuButton<String>(
                           tooltip: widget.tabController == null
-                              ? 'Note actions'
+                              ? 'File actions'
                               : 'File menu',
                           onSelected: (value) {
                             if (value == 'knowledge') {
@@ -2624,7 +2706,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                             ),
                             const PopupMenuItem(
                               value: 'organize',
-                              child: Text('Folders and tags'),
+                              child: Text('Folder and tags'),
                             ),
                             const PopupMenuDivider(),
                             if (_source || widget.tabController == null)
@@ -2649,7 +2731,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                             ),
                             const PopupMenuItem(
                               value: 'rescue',
-                              child: Text('Export as Notixer file (.noter)'),
+                              child: Text('Export Notixer archive'),
                             ),
                             const PopupMenuDivider(),
                             if (widget.tabController == null)
@@ -2770,6 +2852,13 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                                         TextButton(
                                           onPressed: () => _saveDocument(),
                                           child: const Text('Retry'),
+                                        ),
+                                      if (_message != null)
+                                        IconButton(
+                                          tooltip: 'Dismiss message',
+                                          onPressed: () =>
+                                              setState(() => _message = null),
+                                          icon: const Icon(Icons.close),
                                         ),
                                     ],
                                   ),
