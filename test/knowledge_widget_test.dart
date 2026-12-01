@@ -1209,6 +1209,9 @@ void main() {
     );
     await tester.tap(find.byTooltip('Create Markdown template'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Save template'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a template name.'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Template name'),
       'Meeting',

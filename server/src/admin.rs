@@ -84,6 +84,7 @@ pub(crate) fn routes() -> DocumentedRoutes {
         .add(routes!(change_password))
         .add(routes!(list_accounts, create_account))
         .add(routes!(delete_account))
+        .add(routes!(set_quota))
         .add(routes!(add_device))
         .add(routes!(crate::pairing::create))
         .add(routes!(revoke_device))
@@ -111,6 +112,7 @@ struct CreatedAccount {
 #[derive(Serialize, Deserialize, ToSchema)]
 struct AdminDevice {
     id: Uuid,
+    display_name: Option<String>,
     revoked: bool,
     #[schema(format = DateTime)]
     created_at: String,
@@ -421,6 +423,7 @@ async fn list_accounts(
                     json_agg(
                         json_build_object(
                             'id', d.id::text,
+                            'display_name', d.display_name,
                             'revoked', d.revoked,
                             'created_at', d.created_at
                         ) ORDER BY d.created_at DESC
@@ -503,6 +506,51 @@ async fn create_account(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     Ok(Json(CreatedAccount { id }))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct AccountQuota {
+    #[schema(minimum = 1)]
+    quota_bytes: i64,
+    #[schema(minimum = 1)]
+    max_revisions: i64,
+}
+
+#[utoipa::path(
+    put, path = "/admin/api/accounts/{id}/quota", tag = "Administration",
+    summary = "Set storage and revision limits for an account",
+    params(("id" = Uuid, Path, description = "Account UUID")),
+    security(("admin_session" = [])),
+    request_body = AccountQuota,
+    responses((status = 204, description = "Quota saved"), (status = 400, description = "Invalid quota"), (status = 401, description = "Admin sign-in required"), (status = 404, description = "Account not found"))
+)]
+async fn set_quota(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(quota): Json<AccountQuota>,
+) -> Result<StatusCode, StatusCode> {
+    authenticate_admin(&ctx.db, &headers).await?;
+    if quota.quota_bytes <= 0 || quota.max_revisions <= 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let updated = ctx
+        .db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE accounts SET quota_bytes=$1, max_revisions=$2 WHERE id=$3::uuid",
+            vec![
+                quota.quota_bytes.into(),
+                quota.max_revisions.into(),
+                id.to_string().into(),
+            ],
+        ))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if updated.rows_affected() != 1 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(

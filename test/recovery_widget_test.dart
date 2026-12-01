@@ -148,6 +148,35 @@ void main() {
     },
   );
 
+  testWidgets('restores from Trash directly without opening a preview', (
+    tester,
+  ) async {
+    await tester.runAsync(() => repository.delete(note.id));
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(navigatorKey: navigator, home: const Scaffold()),
+    );
+    final restoration = navigator.currentState!.push<Notebook>(
+      MaterialPageRoute(builder: (_) => RecoveryPage(repository: repository)),
+    );
+    await settleFileIo(
+      tester,
+      () => find.byTooltip('Trash actions').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.byTooltip('Trash actions'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PdfViewer), findsNothing);
+    await tester.tap(find.text('Restore from trash'));
+    await settleFileIo(
+      tester,
+      () => find.byType(RecoveryPage).evaluate().isEmpty,
+    );
+    final restored = await restoration;
+    expect(restored!.id, isNot(note.id));
+    expect((await tester.runAsync(repository.list))!.single.id, restored.id);
+    expect(await tester.runAsync(repository.recovery), isEmpty);
+  });
+
   testWidgets('empty trash requires confirmation and preserves live notes', (
     tester,
   ) async {

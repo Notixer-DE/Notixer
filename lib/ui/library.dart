@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../data/flashcard_deck.dart';
 import 'flashcard_deck_page.dart';
+import 'note_picker.dart';
 import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridLayout;
 import 'package:path/path.dart' as p;
@@ -110,6 +111,7 @@ class _LibraryPageState extends State<LibraryPage> {
   List<String> _recoverableCaptures = [];
   final _scaffold = GlobalKey<ScaffoldState>();
   final _searchFocus = FocusNode();
+  final _filesScroll = ScrollController();
   final _searchText = TextEditingController();
   final _selectedNotes = <String>{};
   bool _selecting = false;
@@ -322,6 +324,7 @@ class _LibraryPageState extends State<LibraryPage> {
     FileGateway.sharedText.removeListener(_sharedCapture);
     if (widget.syncController == null) _sync.dispose();
     _previews.dispose();
+    _filesScroll.dispose();
     _searchText.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -331,7 +334,7 @@ class _LibraryPageState extends State<LibraryPage> {
       (_settingsSync &&
           note.isSettingsConflict &&
           !note.isArchivedSettingsConflict) ||
-      note.id.startsWith('conflict_');
+      note.isUnresolvedFileConflict;
 
   void _updateConflicts(List<Notebook> notes) {
     final conflicts = widget.workspaceController?.conflicts;
@@ -1292,23 +1295,10 @@ class _LibraryPageState extends State<LibraryPage> {
   Future<void> _findHistory() async {
     final notes = await widget.repository.list();
     if (!mounted) return;
-    final note = await showDialog<Notebook>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Version history'),
-        children: [
-          if (notes.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(20),
-              child: Text('No notes available.'),
-            ),
-          for (final note in notes)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, note),
-              child: Text(note.title),
-            ),
-        ],
-      ),
+    final note = await showNotePicker(
+      context,
+      title: 'Version history',
+      notes: notes.where(_sync.includesNote).toList(),
     );
     if (mounted && note != null) await _recovery(note: note);
   }
@@ -1320,7 +1310,16 @@ class _LibraryPageState extends State<LibraryPage> {
       ),
     );
     await _refresh();
-    if (restored != null) await _open(restored);
+    if (restored != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            note == null ? 'Restored from Trash.' : 'Restored as a new note.',
+          ),
+        ),
+      );
+      await _open(restored);
+    }
   });
 
   @override
@@ -1478,7 +1477,8 @@ class _LibraryPageState extends State<LibraryPage> {
                     alignment: Alignment.topCenter,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1120),
-                      child: CustomScrollView(
+                      child: _fileScroller(
+                        context,
                         slivers: [
                           SliverPadding(
                             padding: EdgeInsets.all(phone ? 16 : 20),
@@ -2060,6 +2060,15 @@ class _LibraryPageState extends State<LibraryPage> {
     ],
   );
 
+  Widget _fileScroller(BuildContext context, {required List<Widget> slivers}) =>
+      Scrollbar(
+        controller: _filesScroll,
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: CustomScrollView(controller: _filesScroll, slivers: slivers),
+        ),
+      );
+
   Widget _noteControl(Notebook note) {
     if (!_selecting) return _noteActions(note);
     return Checkbox(
@@ -2102,7 +2111,7 @@ class _LibraryPageState extends State<LibraryPage> {
         : note.paper == 'grid'
         ? 'Grid'
         : 'Blank';
-    return Card(
+    final card = Card(
       key: ValueKey('library-row-${note.id}'),
       color: _selectedNotes.contains(note.id)
           ? Theme.of(context).colorScheme.primaryContainer
@@ -2202,11 +2211,15 @@ class _LibraryPageState extends State<LibraryPage> {
         ),
       ),
     );
+    return Semantics(
+      selected: _selecting ? _selectedNotes.contains(note.id) : null,
+      child: card,
+    );
   }
 
   Widget _noteCard(Notebook note, {required bool compact}) {
     final date = note.modified.toLocal();
-    return Card(
+    final card = Card(
       color: _selectedNotes.contains(note.id)
           ? Theme.of(context).colorScheme.primaryContainer
           : null,
@@ -2285,6 +2298,10 @@ class _LibraryPageState extends State<LibraryPage> {
           ],
         ),
       ),
+    );
+    return Semantics(
+      selected: _selecting ? _selectedNotes.contains(note.id) : null,
+      child: card,
     );
   }
 }
@@ -2593,6 +2610,9 @@ class _TitleDialogState extends State<_TitleDialog> {
       maxLength: 120,
       decoration: InputDecoration(labelText: widget.label),
       onChanged: (_) => setState(() {}),
+      onSubmitted: (value) {
+        if (value.trim().isNotEmpty) Navigator.pop(context, value.trim());
+      },
     ),
     actions: [
       TextButton(

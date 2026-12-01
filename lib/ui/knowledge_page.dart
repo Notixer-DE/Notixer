@@ -28,6 +28,7 @@ import 'task_row_actions.dart';
 import 'inbox_capture_dialog.dart';
 import 'organize_dialog.dart';
 import 'busy_progress.dart';
+import 'action_error.dart';
 
 class KnowledgePage extends StatefulWidget {
   const KnowledgePage({
@@ -139,7 +140,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   String? _error, _backupStatus;
   KnowledgeScan? _scan;
   List<Notebook> _notes = [];
-  List<File> _backups = [];
+  List<({File file, FileStat stat})> _backups = [];
   DateTime _today = DateUtils.dateOnly(DateTime.now());
   late DateTime _date = _today;
   Timer? _midnight;
@@ -265,7 +266,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     try {
       await action();
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) setState(() => _error = actionErrorMessage(error));
     } finally {
       _finishOperation();
     }
@@ -275,7 +276,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     await _store.reload();
     await widget.repository.catalog.load();
     final notes = await widget.repository.list();
-    final backups = await _backup.list();
+    final backups = await _backupFiles();
     String? backupStatus;
     final statusFile = File('${_backup.directory.path}/status.json');
     if (await statusFile.exists()) {
@@ -383,7 +384,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       }
     } catch (error) {
       if (mounted && generation == _generation) {
-        setState(() => _error = '$error');
+        setState(() => _error = actionErrorMessage(error));
       }
     } finally {
       _finishOperation();
@@ -403,33 +404,47 @@ class KnowledgePageState extends State<KnowledgePage> {
     String title, {
     String initial = '',
     String? helper,
+    bool allowEmpty = false,
   }) async {
-    final controller = TextEditingController(text: initial);
-    final value = await showDialog<String>(
+    final form = GlobalKey<FormState>();
+    var name = initial;
+    return showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(title),
-        content: TextField(
-          autofocus: true,
-          controller: controller,
-          decoration: InputDecoration(labelText: 'Name', helperText: helper),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+      builder: (context) {
+        void submit() {
+          if (form.currentState!.validate()) {
+            Navigator.pop(context, name.trim());
+          }
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          title: Text(title),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              autofocus: true,
+              initialValue: initial,
+              onChanged: (value) => name = value,
+              onFieldSubmitted: (_) => submit(),
+              validator: (value) =>
+                  (value?.trim().isEmpty ?? true) ? 'Enter a name.' : null,
+              decoration: InputDecoration(
+                labelText: 'Name',
+                helperText: helper,
+              ),
+            ),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(onPressed: submit, child: const Text('Save')),
+          ],
+        );
+      },
     );
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    controller.dispose();
-    return value;
   }
 
   Future<void> _capture([String initial = '']) async {
@@ -489,54 +504,66 @@ class KnowledgePageState extends State<KnowledgePage> {
   }
 
   Future<void> _template([MarkdownTemplate? template]) async {
-    final name = TextEditingController(text: template?.name),
-        source = TextEditingController(text: template?.source);
+    final name = TextEditingController(text: template?.name);
+    final source = TextEditingController(text: template?.source);
+    final form = GlobalKey<FormState>();
     final value = await showDialog<(String, String)>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(
-          template == null
-              ? 'Create Markdown template'
-              : 'Edit Markdown template',
-        ),
-        content: SizedBox(
-          width: 560,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Template name'),
+      builder: (context) {
+        void submit() {
+          if (form.currentState!.validate()) {
+            Navigator.pop(context, (name.text.trim(), source.text));
+          }
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          title: Text(
+            template == null
+                ? 'Create Markdown template'
+                : 'Edit Markdown template',
+          ),
+          content: SizedBox(
+            width: 560,
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: name,
+                    decoration: const InputDecoration(
+                      labelText: 'Template name',
+                    ),
+                    validator: (value) => (value?.trim().isEmpty ?? true)
+                        ? 'Enter a template name.'
+                        : null,
+                    onFieldSubmitted: (_) => submit(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: source,
+                    minLines: 8,
+                    maxLines: 18,
+                    decoration: const InputDecoration(
+                      labelText: 'Markdown',
+                      helperText:
+                          '{{date}} · {{weekday}} · {{year}} · {{title}}',
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: source,
-                minLines: 8,
-                maxLines: 18,
-                decoration: const InputDecoration(
-                  labelText: 'Markdown',
-                  helperText: '{{date}} · {{weekday}} · {{year}} · {{title}}',
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (name.text.trim().isNotEmpty) {
-                Navigator.pop(context, (name.text.trim(), source.text));
-              }
-            },
-            child: const Text('Save template'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(onPressed: submit, child: const Text('Save template')),
+          ],
+        );
+      },
     );
     await Future<void>.delayed(const Duration(milliseconds: 250));
     name.dispose();
@@ -577,6 +604,7 @@ class KnowledgePageState extends State<KnowledgePage> {
           ),
         ];
       });
+      _showFeedback('Search view saved.');
     });
   }
 
@@ -722,7 +750,10 @@ class KnowledgePageState extends State<KnowledgePage> {
       await widget.onQuickTodosChanged?.call();
     } catch (error) {
       if (mounted) {
-        setState(() => _error = 'Could not sync task changes: $error');
+        setState(
+          () => _error =
+              'Could not sync task changes. ${actionErrorMessage(error)}',
+        );
       }
     }
   }
@@ -1512,7 +1543,10 @@ class KnowledgePageState extends State<KnowledgePage> {
     }
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.symmetric(
+        vertical: 16,
+        horizontal: MediaQuery.sizeOf(context).width < 340 ? 6 : 16,
+      ),
       children: [
         Wrap(
           spacing: 8,
@@ -1834,6 +1868,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       'Rename or merge tag',
       initial: tag,
       helper: 'Empty name removes the tag.',
+      allowEmpty: true,
     );
     if (value == null || !mounted) return;
     await _work(() async {
@@ -1926,7 +1961,10 @@ class KnowledgePageState extends State<KnowledgePage> {
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _error = 'Could not sync metadata changes: $error');
+        setState(
+          () => _error =
+              'Could not sync metadata changes. ${actionErrorMessage(error)}',
+        );
       }
     }
   }
@@ -2005,6 +2043,29 @@ class KnowledgePageState extends State<KnowledgePage> {
         ),
     ],
   );
+  Future<List<({File file, FileStat stat})>> _backupFiles() async => [
+    for (final file in await _backup.list())
+      (file: file, stat: await file.stat()),
+  ];
+
+  void _showFeedback(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  String _backupDate(FileStat stat) {
+    final local = stat.modified.toLocal();
+    final localization = MaterialLocalizations.of(context);
+    final time = localization.formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return '${localization.formatMediumDate(local)} · $time';
+  }
+
   Future<void> _restoreBackup({
     required Future<int> Function() length,
     required Future<Uint8List> Function() read,
@@ -2012,7 +2073,28 @@ class KnowledgePageState extends State<KnowledgePage> {
     if (await length() > LibraryBackup.maxBytes) {
       throw const FormatException('Backup exceeds 512 MB.');
     }
-    if (!mounted || !await FileGateway.prepareClose()) {
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Restore backup as copies?'),
+        content: const Text(
+          'This adds copies of the backed-up files and restores library settings. Existing files are kept.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Restore copies'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    if (!await FileGateway.prepareClose()) {
       throw const FormatException('Could not save open files.');
     }
     final notes = await _backup.restore(await read());
@@ -2114,7 +2196,8 @@ class KnowledgePageState extends State<KnowledgePage> {
                       throw const FormatException('Could not save open files.');
                     }
                     await _backup.create();
-                    _backups = await _backup.list();
+                    _backups = await _backupFiles();
+                    _showFeedback('Backup created.');
                   }),
             child: const Text('Create backup'),
           ),
@@ -2133,9 +2216,14 @@ class KnowledgePageState extends State<KnowledgePage> {
           ),
         ],
       ),
-      for (final file in _backups)
+      for (final (:file, :stat) in _backups)
         ListTile(
-          title: Text(file.uri.pathSegments.last),
+          title: Text(_backupDate(stat)),
+          subtitle: Text(
+            stat.size >= 1024 * 1024
+                ? '${(stat.size / (1024 * 1024)).toStringAsFixed(1)} MiB'
+                : '${(stat.size / 1024).toStringAsFixed(1)} KiB',
+          ),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2157,11 +2245,13 @@ class KnowledgePageState extends State<KnowledgePage> {
                 onPressed: _busy
                     ? null
                     : () => _work(() async {
-                        await FileGateway().save(
+                        if (await FileGateway().save(
                           file.uri.pathSegments.last,
                           await file.readAsBytes(),
                           'application/zip',
-                        );
+                        )) {
+                          _showFeedback('Backup exported.');
+                        }
                       }),
               ),
             ],
@@ -2496,7 +2586,7 @@ class _JournalEntryDialogState extends State<_JournalEntryDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = '$error';
+        _error = actionErrorMessage(error);
       });
     }
   }

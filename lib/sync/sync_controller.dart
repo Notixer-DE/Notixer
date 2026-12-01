@@ -285,6 +285,25 @@ class SyncController extends ChangeNotifier {
     await _save();
   });
 
+  Future<String?> readDeviceName() async {
+    String? name;
+    await _action(() async {
+      await _loadForAction();
+      name = await _remote?.deviceName();
+    });
+    return name;
+  }
+
+  Future<void> setDeviceName(String? name) => _action(() async {
+    await _loadForAction();
+    final remote = _remote;
+    if (remote == null) {
+      throw const SyncFailure('Connect to a sync server first.');
+    }
+    await remote.setDeviceName(name);
+    status = name == null ? 'Device name cleared.' : 'Device name saved.';
+  });
+
   Future<void> setAutomatic(bool value) => _action(() async {
     await _loadForAction();
     automatic = value;

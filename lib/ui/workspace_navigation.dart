@@ -152,6 +152,11 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
               top: false,
               child: Material(
                 color: Theme.of(context).colorScheme.surface,
+                shape: Border(
+                  top: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
+                ),
                 child: Row(
                   children: [
                     for (final destination in destinations)

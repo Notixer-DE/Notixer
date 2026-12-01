@@ -591,6 +591,13 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pump();
     expect(_destination('journal'), findsOneWidget);
+    await tester.tap(_destination('journal'));
+    final date = find.byKey(
+      ValueKey('journal-day-${journalDate(DateTime.now())}'),
+    );
+    await settleFileIo(tester, () => date.evaluate().isNotEmpty);
+    expect(tester.getSize(date).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(date).height, greaterThanOrEqualTo(44));
     expect(tester.takeException(), isNull);
     await _disposeWorkspace(tester, repository);
   });
