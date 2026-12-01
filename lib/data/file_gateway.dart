@@ -120,19 +120,6 @@ class FileGateway {
         }
       }
     }
-    if (Platform.isIOS) {
-      final directory = await (await getTemporaryDirectory()).createTemp(
-        'notixer-export-',
-      );
-      try {
-        final staged = File(p.join(directory.path, p.basename(name)));
-        await staged.writeAsBytes(bytes, flush: true);
-        return await _channel.invokeMethod<bool>('exportFile', staged.path) ??
-            false;
-      } finally {
-        await directory.delete(recursive: true);
-      }
-    }
     final location = await getSaveLocation(suggestedName: name);
     if (location == null) return false;
     await XFile.fromData(
