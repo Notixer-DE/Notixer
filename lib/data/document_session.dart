@@ -18,6 +18,14 @@ class _DocumentPreferences extends PdfEditingPreferences {
   final suspendedTouchInk = <Object>{};
   bool fingerChoiceChanged = false;
 
+  // The PDF editor uses pen and eraser previews without page-wide crosshairs,
+  // including when an older installation has these preferences enabled.
+  @override
+  bool get showVerticalCursorGuide => false;
+
+  @override
+  bool get showHorizontalCursorGuide => false;
+
   @override
   bool get fingerDrawsInk => suspendedTouchInk.isEmpty && super.fingerDrawsInk;
 
