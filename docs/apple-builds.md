@@ -1,6 +1,6 @@
 # Apple platform builds
 
-The Apple builds use the `de.noter.noter` bundle identifier. GitHub Actions uses Flutter 3.44.0 and Xcode 26.3 on an Apple Silicon runner.
+The Apple builds use the `de.noter.noter` bundle identifier. GitHub Actions uses Flutter 3.44.0 and Xcode 26.3 on the `macos-15-intel` runner. The macOS packaging step verifies that the application contains both Intel and Apple Silicon binaries.
 
 - On macOS, run `flutter pub get --enforce-lockfile` and `flutter build macos --release`. The app bundle is at `build/macos/Build/Products/Release/Notixer.app`. The release ZIP contains the preview app and licenses. Extract the archive and open `Notixer.app` from Finder. The preview uses ad hoc signing and macOS can block downloaded copies. Distribution that passes Gatekeeper requires a Developer ID signing certificate and Apple notarization. CI launches the app on Apple Silicon.
 - On iOS and iPadOS, run `flutter build ios --simulator --debug` for the simulator. The release's unsigned device ZIP contains the arm64 build from `flutter build ios --release --no-codesign`. Apple signing and provisioning are required before device installation. Use a protected release environment for signing credentials.

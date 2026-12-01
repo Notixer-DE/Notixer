@@ -20,7 +20,7 @@ env:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +43,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = de.noter.noter
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$APP_VERSION"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.plist")" = "$APPLE_BUILD_NUMBER"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Notixer"
           lipo -archs "$app/Contents/MacOS/Notixer"
           codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/Notixer" >"$RUNNER_TEMP/notixer-macos.log" 2>&1 &
@@ -70,7 +71,7 @@ jobs:
           retention-days: 14
 
   ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
