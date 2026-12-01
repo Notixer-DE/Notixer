@@ -12,6 +12,7 @@ import 'catalog.dart';
 import 'journal_template.dart';
 import 'document_task.dart';
 import 'file_gateway.dart';
+import 'flashcard_deck.dart';
 import 'linked_tasks.dart';
 import 'markdown_document.dart';
 import 'markdown_library.dart';

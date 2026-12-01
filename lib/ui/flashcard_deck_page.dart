@@ -18,6 +18,7 @@ class FlashcardDeckPage extends StatefulWidget {
     required this.note,
     required this.bytes,
     required this.repository,
+    this.initialAnchor = '',
     this.tabController,
     this.onLibrary,
   });
@@ -25,6 +26,7 @@ class FlashcardDeckPage extends StatefulWidget {
   final Notebook note;
   final Uint8List bytes;
   final LocalNotebookRepository repository;
+  final String initialAnchor;
   final DocumentTabController? tabController;
   final Future<void> Function()? onLibrary;
 
@@ -36,6 +38,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
   MarkdownSession? _session;
   FlashcardDeck? _deck;
   FlashcardNote? _selected;
+  late String _anchor = widget.initialAnchor;
   String _query = '';
   String? _error;
   bool _busy = false;
@@ -45,7 +48,18 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     super.initState();
     _load();
     final tab = widget.tabController;
-    tab?.attach(this, save: () async => await _session?.save() ?? true);
+    tab?.attach(
+      this,
+      save: () async => await _session?.save() ?? true,
+      anchor: (anchor) async {
+        _anchor = anchor;
+        if (_deck case final deck?) {
+          if (_noteAtAnchor(deck) case final note?) {
+            setState(() => _selected = note);
+          }
+        }
+      },
+    );
     tab?.commandFor = (action) => switch (action) {
       AppShortcut.save => () async {
         await _session?.save();
@@ -64,6 +78,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       setState(() {
         _deck = deck;
         _session = session;
+        _selected = _noteAtAnchor(deck);
       });
     } catch (error) {
       if (mounted) {
@@ -71,6 +86,11 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       }
     }
   }
+
+  FlashcardNote? _noteAtAnchor(FlashcardDeck deck) =>
+      _anchor.startsWith('card=')
+      ? deck.notes.where((item) => item.id == _anchor.substring(5)).firstOrNull
+      : null;
 
   void _sessionChanged() {
     final session = _session;

@@ -915,6 +915,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 note: destination.note,
                 bytes: bytes,
                 repository: widget.repository,
+                initialAnchor: destination.anchor,
               )
             : destination.note.isTodoList
             ? TodoListPage(

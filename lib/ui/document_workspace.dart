@@ -1584,6 +1584,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                                           note: _tabs[i].note,
                                           bytes: _tabs[i].bytes,
                                           repository: widget.repository,
+                                          initialAnchor: _tabs[i].anchor ?? '',
                                           tabController: _tabs[i].controller,
                                           onLibrary: showLibrary,
                                         )

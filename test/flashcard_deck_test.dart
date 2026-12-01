@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fsrs/fsrs.dart' as fsrs;
 import 'package:noter/data/flashcard_deck.dart';
 import 'package:noter/data/flashcard_study.dart';
+import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 
@@ -114,6 +115,40 @@ void main() {
       isNot(FlashcardStudy([first, second]).due('item')),
     );
   });
+
+  test(
+    'global search returns the matching learning item with a stable anchor',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'noter-deck-search-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final repository = LocalNotebookRepository(directory);
+      final note = await createFlashcardDeck(repository, 'Botany');
+      Future<void> write(String answer) => repository.save(
+        note,
+        FlashcardDeck([
+          FlashcardNote(
+            id: 'metabolism',
+            kind: FlashcardKind.basic,
+            prompt: 'How do plants store energy?',
+            answer: answer,
+          ),
+        ]).toDocument().encode(),
+      );
+      await write('Through photosynthesis.');
+      const query = KnowledgeView('Search', query: 'PHOTOSYNTHESIS');
+      final cold = await KnowledgeStore(repository).scan(query);
+      expect(cold.hits.single.anchor, 'card=metabolism');
+      expect(cold.hits.single.note.id, note.id);
+      final warm = await KnowledgeStore(
+        LocalNotebookRepository(directory),
+      ).scan(query);
+      expect(warm.hits.single.snippet, 'Through photosynthesis.');
+      await write('Through the production of glucose.');
+      expect((await KnowledgeStore(repository).scan(query)).hits, isEmpty);
+    },
+  );
 
   test(
     'native archive roundtrip keeps the card asset during Markdown pruning',
