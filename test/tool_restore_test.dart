@@ -14,6 +14,26 @@ import 'package:noter/ui/editor_pane.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('PDF sessions suppress both legacy crosshair guides', () async {
+    final root = await Directory.systemTemp.createTemp('noter-cursor-guides-');
+    addTearDown(() => root.delete(recursive: true));
+    final store = PdfMemoryPreferencesStore();
+    const prefix = 'dart_pdf_editor.editing.';
+    await store.setBool('${prefix}showVerticalCursorGuide', true);
+    await store.setBool('${prefix}showHorizontalCursorGuide', true);
+    await store.setBool('${prefix}fingerDrawsInk', true);
+    final repo = LocalNotebookRepository(root);
+    final bytes = await createPaper('blank');
+    final note = await repo.create('No crosshair', bytes);
+    final session = DocumentSession(note, bytes, repo, preferencesStore: store);
+    addTearDown(session.dispose);
+    await Future.wait([session.ready, session.inputPreferencesReady]);
+
+    expect(session.preferences.showVerticalCursorGuide, isFalse);
+    expect(session.preferences.showHorizontalCursorGuide, isFalse);
+    expect(session.preferences.fingerDrawsInk, isTrue);
+  });
+
   test(
     'corrupt optional drawing preferences do not block future writes',
     () async {
