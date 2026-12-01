@@ -355,6 +355,7 @@ class _StudyPageState extends State<StudyPage> {
           schedule: current.schedule,
           at: _now.toUtc(),
           progress: 'Review ${reviewed + 1} of ${reviewed + _tasks.length}',
+          assets: deck.assets,
         ).whenComplete(() {
           if (mounted) setState(() => _ratingCard = false);
         });
@@ -368,6 +369,7 @@ class _StudyPageState extends State<StudyPage> {
     final updated = FlashcardDeck(
       deck.notes,
       reviews: [...deck.reviews, review],
+      assets: deck.assets,
     );
     final saved = await repository.saveFlashcardDeck(
       note,
@@ -439,7 +441,9 @@ class _StudyPageState extends State<StudyPage> {
                     key: ValueKey('${task.note.id}:${task.itemId}'),
                     leading: const Icon(Icons.style_outlined),
                     title: Text(
-                      task.card.prompt,
+                      task.card.prompt.isEmpty
+                          ? 'Media card'
+                          : task.card.prompt,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),

@@ -162,10 +162,11 @@ class _FlashcardCaptureDialogState extends State<_FlashcardCaptureDialog> {
         }
         final raw = await repo.load(latest.id);
         final old = FlashcardDeck.fromDocument(await decodeMarkdownAsync(raw));
-        final changed = FlashcardDeck([
-          ...old.notes,
-          item,
-        ], reviews: old.reviews);
+        final changed = FlashcardDeck(
+          [...old.notes, item],
+          reviews: old.reviews,
+          assets: old.assets,
+        );
         saved = await repo.saveFlashcardDeck(
           latest,
           await encodeMarkdownAsync(changed.toDocument()),

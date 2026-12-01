@@ -2,6 +2,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../data/anki_archive.dart';
+import '../data/anki_export.dart';
+import '../data/anki_import.dart';
 import '../data/file_gateway.dart';
 import '../data/flashcard_deck.dart';
 import '../data/flashcard_study.dart';
@@ -155,6 +158,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
   Future<bool> _save(
     Iterable<FlashcardNote> notes, {
     Iterable<FlashcardReview>? reviews,
+    Map<String, Uint8List>? assets,
   }) async {
     final session = _session;
     if (_busy || session == null) return false;
@@ -163,7 +167,11 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       _busy = true;
     });
     try {
-      final updated = FlashcardDeck(notes, reviews: reviews ?? _deck!.reviews);
+      final updated = FlashcardDeck(
+        notes,
+        reviews: reviews ?? _deck!.reviews,
+        assets: assets ?? _deck!.assets,
+      );
       if (!await session.saveDocument(updated.toDocument())) {
         if (mounted) setState(() => _error = session.error);
         return false;
@@ -205,6 +213,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
 
   Future<void> _delete(FlashcardNote note) async {
     final sequence = _deck!.notes;
+    final previousAssets = _deck!.assets;
     final index = sequence.indexOf(note);
     if (!await _save(sequence.where((entry) => entry.id != note.id)) ||
         !mounted) {
@@ -218,7 +227,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
           onPressed: () async {
             final current = _deck!.notes.toList();
             current.insert(index.clamp(0, current.length), note);
-            await _save(current);
+            await _save(current, assets: {..._deck!.assets, ...previousAssets});
           },
         ),
       ),
@@ -257,6 +266,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
         schedule: schedule,
         at: DateTime.now().toUtc(),
         progress: 'Card ${index + 1} of ${ready.length}',
+        assets: deck.assets,
       );
       if (!mounted) return;
       if (rating == null) break;
@@ -359,7 +369,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       builder: (context) => AlertDialog(
         title: Text('Export ${tabs ? 'TSV' : 'CSV'}?'),
         content: const Text(
-          'The table includes questions, answers, hints, card types, tags and IDs. Source links and review history are kept in the Notixer archive.',
+          'The table includes questions, answers, hints, card types, tags and IDs. Media, source links and review history are kept in the Notixer archive.',
         ),
         actions: [
           TextButton(
@@ -383,8 +393,108 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
         bytes,
         tabs ? 'text/tab-separated-values' : 'text/csv',
       );
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not export the table.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importAnki() async {
+    try {
+      final file = await FileGateway().pickAnkiPackage();
+      if (file == null || !mounted) return;
+      if (await file.length() > AnkiArchive.maxBytes) {
+        throw const FormatException(
+          'Choose an Anki package of at most 128 MB.',
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _error = null;
+        _busy = true;
+      });
+      final preview = await readAnkiPackage(await file.readAsBytes());
+      if (!mounted) return;
+      final choice = await showDialog<_AnkiImportChoice>(
+        context: context,
+        builder: (_) =>
+            _AnkiImportDialog(preview: preview, destination: widget.note.title),
+      );
+      if (choice == null || !mounted) return;
+      final deck = _deck!;
+      final merged = mergeFlashcardTable(
+        deck.notes,
+        [for (final name in choice.decks) ...preview.decks[name]!],
+        choice.duplicates,
+        preserveExistingMedia: false,
+      );
+      setState(() => _busy = false);
+      if (merged.added + merged.updated > 0 &&
+          !await _save(
+            merged.notes,
+            assets: {...deck.assets, ...preview.assets},
+          )) {
+        return;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${merged.added} added · ${merged.updated} updated · ${merged.skipped} skipped',
+            ),
+          ),
+        );
+      }
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not open this Anki package.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportAnki() async {
+    final deck = _deck;
+    if (_busy || deck == null || deck.notes.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Export Anki package?'),
+        content: const Text(
+          'The package contains Basic, Reverse and Cloze content, tags and attached media. Review history, links to Notixer files and standalone hints stay in your Notixer deck.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Export'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final bytes = await writeAnkiPackage(widget.note.title, deck);
+      if (!mounted) return;
+      await FileGateway().save(
+        FileGateway.exportName(widget.note.title, 'apkg'),
+        bytes,
+        'application/octet-stream',
+      );
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not export the Anki package.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -398,7 +508,11 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       return ListTile(
         key: ValueKey(item.id),
         selected: _selected?.id == item.id,
-        title: Text(item.prompt, maxLines: 2, overflow: TextOverflow.ellipsis),
+        title: Text(
+          item.prompt.isEmpty ? 'Media card' : item.prompt,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
         subtitle: Text(item.kind.name),
         onTap: _busy ? null : () => setState(() => _selected = item),
         trailing: IconButton(
@@ -415,9 +529,23 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     children: [
       for (final card in note.cards)
         Card(
-          child: ListTile(
-            title: Text(card.prompt),
-            subtitle: SelectableText(card.answer),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (card.prompt.isNotEmpty) Text(card.prompt),
+                FlashcardAttachments(
+                  names: card.promptAssets,
+                  assets: _deck!.assets,
+                ),
+                if (card.answer.isNotEmpty) SelectableText(card.answer),
+                FlashcardAttachments(
+                  names: card.answerAssets,
+                  assets: _deck!.assets,
+                ),
+              ],
+            ),
           ),
         ),
       if (note.source case final source?)
@@ -474,12 +602,25 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
                 await _importTable();
               } else if (action == 'reload') {
                 await _refreshDeck();
+              } else if (action == 'importAnki') {
+                await _importAnki();
+              } else if (action == 'exportAnki') {
+                await _exportAnki();
               } else {
                 await _exportTable(tabs: action == 'tsv');
               }
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'reload', child: Text('Reload deck')),
+              const PopupMenuItem(
+                value: 'importAnki',
+                child: Text('Import Anki package'),
+              ),
+              PopupMenuItem(
+                value: 'exportAnki',
+                enabled: notes?.isNotEmpty ?? false,
+                child: const Text('Export Anki package'),
+              ),
               const PopupMenuItem(
                 value: 'import',
                 child: Text('Import CSV or TSV'),
@@ -571,6 +712,100 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       ),
     );
   }
+}
+
+typedef _AnkiImportChoice = ({
+  Set<String> decks,
+  FlashcardDuplicates duplicates,
+});
+
+class _AnkiImportDialog extends StatefulWidget {
+  const _AnkiImportDialog({required this.preview, required this.destination});
+
+  final AnkiImportPreview preview;
+  final String destination;
+
+  @override
+  State<_AnkiImportDialog> createState() => _AnkiImportDialogState();
+}
+
+class _AnkiImportDialogState extends State<_AnkiImportDialog> {
+  late final _selected = widget.preview.decks.keys.toSet();
+  var _duplicates = FlashcardDuplicates.skip;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Review Anki import'),
+    content: SizedBox(
+      width: 460,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Destination: ${widget.destination}'),
+          Text(
+            '${widget.preview.total} learning items · ${widget.preview.assets.length} media files',
+          ),
+          for (final (name, cards) in widget.preview.decks.entries.map(
+            (entry) => (entry.key, entry.value),
+          ))
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(name),
+              subtitle: Text('${cards.length} learning items'),
+              value: _selected.contains(name),
+              onChanged: (include) => setState(() {
+                if (include == true) {
+                  _selected.add(name);
+                } else {
+                  _selected.remove(name);
+                }
+              }),
+            ),
+          DropdownButtonFormField<FlashcardDuplicates>(
+            initialValue: _duplicates,
+            decoration: const InputDecoration(labelText: 'Matching items'),
+            items: const [
+              DropdownMenuItem(
+                value: FlashcardDuplicates.skip,
+                child: Text('Skip duplicates'),
+              ),
+              DropdownMenuItem(
+                value: FlashcardDuplicates.update,
+                child: Text('Update contents'),
+              ),
+              DropdownMenuItem(
+                value: FlashcardDuplicates.copy,
+                child: Text('Import as copies'),
+              ),
+            ],
+            onChanged: (value) => setState(() => _duplicates = value!),
+          ),
+          for (final warning in widget.preview.warnings)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(warning),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _selected.isEmpty
+            ? null
+            : () => Navigator.pop(context, (
+                decks: _selected,
+                duplicates: _duplicates,
+              )),
+        child: const Text('Import'),
+      ),
+    ],
+  );
 }
 
 typedef _TableMapping = ({
@@ -737,6 +972,8 @@ class _CardDialogState extends State<_CardDialog> {
           source: widget.initial?.source,
           externalId: widget.initial?.externalId,
           tags: widget.initial?.tags ?? const [],
+          promptAssets: widget.initial?.promptAssets ?? const [],
+          answerAssets: widget.initial?.answerAssets ?? const [],
         ),
       );
     } on FormatException catch (error) {

@@ -157,6 +157,16 @@ class FileGateway {
     ],
   );
 
+  Future<XFile?> pickAnkiPackage() => openFile(
+    acceptedTypeGroups: const [
+      XTypeGroup(
+        label: 'Anki deck package',
+        extensions: ['apkg'],
+        mimeTypes: ['application/octet-stream', 'application/zip'],
+      ),
+    ],
+  );
+
   Future<XFile?> pick() => openFile(
     acceptedTypeGroups: [
       XTypeGroup(

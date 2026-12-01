@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import 'markdown_document.dart';
 import 'flashcard_study.dart';
+import 'media.dart';
 import 'notebook.dart';
 
 enum FlashcardKind { basic, reverse, cloze }
@@ -31,7 +34,22 @@ final _clozeGroup = RegExp(
   caseSensitive: false,
 );
 
-typedef Flashcard = ({String id, String prompt, String answer, String hint});
+MediaFormat? flashcardAssetFormat(String name) {
+  final match = RegExp(
+    r'^assets/[0-9a-f]{64}\.([a-z0-9]{2,5})$',
+  ).firstMatch(name);
+  final format = match == null ? null : MediaFormat.of(match[1]!);
+  return format?.kind == 'video' ? null : format;
+}
+
+typedef Flashcard = ({
+  String id,
+  String prompt,
+  String answer,
+  String hint,
+  List<String> promptAssets,
+  List<String> answerAssets,
+});
 
 class FlashcardNote {
   FlashcardNote({
@@ -43,9 +61,13 @@ class FlashcardNote {
     this.source,
     this.externalId,
     Iterable<String> tags = const [],
-  }) : tags = List.unmodifiable(tags.toSet()) {
+    Iterable<String> promptAssets = const [],
+    Iterable<String> answerAssets = const [],
+  }) : tags = List.unmodifiable(tags.toSet()),
+       promptAssets = List.unmodifiable(promptAssets.toSet()),
+       answerAssets = List.unmodifiable(answerAssets.toSet()) {
     if (!_validId.hasMatch(id) ||
-        prompt.trim().isEmpty ||
+        (prompt.trim().isEmpty && this.promptAssets.isEmpty) ||
         prompt.length > 16384 ||
         answer.length > 16384 ||
         hint.length > 2048 ||
@@ -58,10 +80,20 @@ class FlashcardNote {
           (tag) =>
               tag.isEmpty || tag.length > 80 || RegExp(r'\s').hasMatch(tag),
         ) ||
-        (kind != FlashcardKind.cloze && answer.trim().isEmpty)) {
+        (kind != FlashcardKind.cloze &&
+            answer.trim().isEmpty &&
+            this.answerAssets.isEmpty)) {
       throw const FormatException(
         'Enter a question and answer within the length limits.',
       );
+    }
+    if (this.promptAssets.length > 32 ||
+        this.answerAssets.length > 32 ||
+        [
+          ...this.promptAssets,
+          ...this.answerAssets,
+        ].any((name) => flashcardAssetFormat(name) == null)) {
+      throw const FormatException('Invalid or too many card attachments.');
     }
     if (kind == FlashcardKind.cloze) {
       _readClozes(prompt);
@@ -73,6 +105,7 @@ class FlashcardNote {
   final FlashcardSource? source;
   final String? externalId;
   final List<String> tags;
+  final List<String> promptAssets, answerAssets;
 
   static List<({int group, int start, int end, String text, String hint})>
   _readClozes(String text) {
@@ -108,9 +141,23 @@ class FlashcardNote {
   List<Flashcard> get cards {
     if (kind != FlashcardKind.cloze) {
       return [
-        (id: '$id:forward', prompt: prompt, answer: answer, hint: hint),
+        (
+          id: '$id:forward',
+          prompt: prompt,
+          answer: answer,
+          hint: hint,
+          promptAssets: promptAssets,
+          answerAssets: answerAssets,
+        ),
         if (kind == FlashcardKind.reverse)
-          (id: '$id:reverse', prompt: answer, answer: prompt, hint: ''),
+          (
+            id: '$id:reverse',
+            prompt: answer,
+            answer: prompt,
+            hint: '',
+            promptAssets: answerAssets,
+            answerAssets: promptAssets,
+          ),
       ];
     }
     final clozes = _readClozes(prompt);
@@ -137,8 +184,10 @@ class FlashcardNote {
         (
           id: '$id:cloze:$group',
           prompt: render(group),
-          answer: render(null),
+          answer: answer.isEmpty ? render(null) : '${render(null)}\n\n$answer',
           hint: hint,
+          promptAssets: promptAssets,
+          answerAssets: answerAssets,
         ),
     ];
   }
@@ -152,6 +201,8 @@ class FlashcardNote {
     if (source != null) 'source': source!.toJson(),
     'externalId': ?externalId,
     if (tags.isNotEmpty) 'tags': tags,
+    if (promptAssets.isNotEmpty) 'promptAssets': promptAssets,
+    if (answerAssets.isNotEmpty) 'answerAssets': answerAssets,
   };
 
   factory FlashcardNote.fromJson(Object? value) {
@@ -167,11 +218,17 @@ class FlashcardNote {
       final hint = value['hint'] ?? '';
       final externalId = value['externalId'];
       final tags = value['tags'] ?? const [];
+      final promptAssets = value['promptAssets'] ?? const [];
+      final answerAssets = value['answerAssets'] ?? const [];
       if (type != null &&
           hint is String &&
           (externalId == null || externalId is String) &&
           tags is List &&
-          tags.every((tag) => tag is String)) {
+          tags.every((tag) => tag is String) &&
+          promptAssets is List &&
+          promptAssets.every((name) => name is String) &&
+          answerAssets is List &&
+          answerAssets.every((name) => name is String)) {
         return FlashcardNote(
           id: id,
           kind: type,
@@ -179,6 +236,8 @@ class FlashcardNote {
           answer: answer,
           externalId: externalId as String?,
           tags: tags.cast<String>(),
+          promptAssets: promptAssets.cast<String>(),
+          answerAssets: answerAssets.cast<String>(),
           hint: hint,
           source: value['source'] == null
               ? null
@@ -194,6 +253,7 @@ class FlashcardDeck {
   FlashcardDeck(
     Iterable<FlashcardNote> notes, {
     Iterable<FlashcardReview> reviews = const [],
+    Map<String, Uint8List> assets = const {},
   }) : notes = List.unmodifiable(notes),
        reviews = List.unmodifiable(reviews) {
     if (this.reviews.map((review) => review.id).toSet().length !=
@@ -206,11 +266,35 @@ class FlashcardDeck {
         'The deck contains too many or duplicate learning items.',
       );
     }
+    final references = {
+      for (final item in this.notes) ...item.promptAssets,
+      for (final item in this.notes) ...item.answerAssets,
+    };
+    final included = <String, Uint8List>{};
+    var total = 0;
+    for (final name in references) {
+      final content = assets[name];
+      if (content == null ||
+          content.length > MarkdownDocument.maxAssetBytes ||
+          !name.startsWith('assets/${sha256.convert(content)}.')) {
+        throw const FormatException('A card attachment is missing or invalid.');
+      }
+      flashcardAssetFormat(name)!.validate(content);
+      total += content.length;
+      if (total > MarkdownDocument.maxTotalBytes) {
+        throw const FormatException(
+          'Card attachments exceed the deck size limit.',
+        );
+      }
+      included[name] = content;
+    }
+    this.assets = Map.unmodifiable(included);
   }
   static const _asset = 'assets/notixer-flashcard-deck.json';
   static const reviewHistoryAsset = 'assets/notixer-flashcard-reviews.json';
   final List<FlashcardNote> notes;
   final List<FlashcardReview> reviews;
+  late final Map<String, Uint8List> assets;
 
   MarkdownDocument toDocument() {
     final data = utf8.encode(
@@ -224,11 +308,17 @@ class FlashcardDeck {
     }
     final log = _encodeReviews(reviews);
     // Older versions can preserve and sync this archive as Markdown.
+    final names = assets.keys.toList()..sort();
     return MarkdownDocument(
       '# Flashcard deck\n\n[Deck data]($_asset)\n\n'
       '[Review history]($reviewHistoryAsset)\n\n'
-      'Open this file in a Notixer version with flashcard support.\n',
-      {_asset: data, reviewHistoryAsset: log},
+      'Open this file in a Notixer version with flashcard support.\n'
+      '${names.isEmpty ? '' : '\n${names.map((name) => '[Card attachment]($name)').join('\n')}\n'}',
+      {
+        _asset: data,
+        reviewHistoryAsset: log,
+        for (final name in names) name: assets[name]!,
+      },
     );
   }
 
@@ -298,6 +388,7 @@ class FlashcardDeck {
       return FlashcardDeck(
         entries.map(FlashcardNote.fromJson),
         reviews: _readReviews(document),
+        assets: document.assets,
       );
     }
     throw const FormatException('Invalid or unsupported flashcard deck.');
@@ -309,6 +400,7 @@ Future<Notebook> createFlashcardDeck(
   String title, {
   NotebookPlacement placement = const NotebookPlacement(),
   Iterable<FlashcardNote> notes = const [],
+  Map<String, Uint8List> assets = const {},
 }) {
   final id = LocalNotebookRepository.newId();
   final now = DateTime.now();
@@ -323,6 +415,6 @@ Future<Notebook> createFlashcardDeck(
         linkPath: '${Notebook.flashcardDeckDirectory}/$id.md',
       ),
     ),
-    FlashcardDeck(notes).toDocument().encode(),
+    FlashcardDeck(notes, assets: assets).toDocument().encode(),
   );
 }

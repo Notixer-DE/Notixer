@@ -1,8 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:fsrs/fsrs.dart' as fsrs;
 
 import '../data/flashcard_deck.dart';
 import '../data/flashcard_study.dart';
+import 'media_page.dart';
 
 Future<fsrs.Rating?> showFlashcardReview(
   BuildContext context, {
@@ -10,6 +13,7 @@ Future<fsrs.Rating?> showFlashcardReview(
   required FlashcardStudy schedule,
   required DateTime at,
   required String progress,
+  required Map<String, Uint8List> assets,
 }) {
   var revealed = false;
   return showDialog<fsrs.Rating>(
@@ -23,8 +27,13 @@ Future<fsrs.Rating?> showFlashcardReview(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SelectableText(card.prompt),
+            FlashcardAttachments(names: card.promptAssets, assets: assets),
             if (card.hint.isNotEmpty && !revealed) Text(card.hint),
-            if (revealed) ...[const Divider(), SelectableText(card.answer)],
+            if (revealed) ...[
+              const Divider(),
+              SelectableText(card.answer),
+              FlashcardAttachments(names: card.answerAssets, assets: assets),
+            ],
           ],
         ),
         actions: [
@@ -53,6 +62,55 @@ Future<fsrs.Rating?> showFlashcardReview(
         ],
       ),
     ),
+  );
+}
+
+class FlashcardAttachments extends StatelessWidget {
+  const FlashcardAttachments({
+    super.key,
+    required this.names,
+    required this.assets,
+  });
+
+  final List<String> names;
+  final Map<String, Uint8List> assets;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (final (index, name) in names.indexed)
+        if (assets[name] case final bytes?)
+          if (flashcardAssetFormat(name) case final format?)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: format.kind == 'image'
+                  ? Image.memory(
+                      bytes,
+                      width: 360,
+                      height: 200,
+                      fit: BoxFit.contain,
+                      cacheWidth: 768,
+                      semanticLabel: 'Card image ${index + 1}',
+                      errorBuilder: (_, _, _) =>
+                          const Text('Image could not be displayed.'),
+                    )
+                  : OutlinedButton.icon(
+                      icon: const Icon(Icons.volume_up_outlined),
+                      label: Text('Open audio ${index + 1}'),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => MediaPage(
+                            name: 'Card audio',
+                            bytes: bytes,
+                            format: format,
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+    ],
   );
 }
 

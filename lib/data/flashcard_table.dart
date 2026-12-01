@@ -152,6 +152,15 @@ class FlashcardTable {
   );
 
   static Uint8List _write(List<FlashcardNote> notes, {required bool tabs}) {
+    if (notes.any(
+      (note) =>
+          note.prompt.trim().isEmpty ||
+          (note.kind != FlashcardKind.cloze && note.answer.trim().isEmpty),
+    )) {
+      throw const FormatException(
+        'Use an Anki package or Notixer archive for cards with a media-only side.',
+      );
+    }
     final codec = Csv(fieldDelimiter: tabs ? '\t' : ',', autoDetect: false);
     return utf8.encode(
       codec.encode([
@@ -198,8 +207,9 @@ Future<FlashcardTableImport> previewFlashcardTableImport(
 FlashcardTableImport mergeFlashcardTable(
   Iterable<FlashcardNote> existing,
   Iterable<FlashcardNote> incoming,
-  FlashcardDuplicates strategy,
-) {
+  FlashcardDuplicates strategy, {
+  bool preserveExistingMedia = true,
+}) {
   String key(FlashcardNote note) => note.externalId ?? note.id;
   final notes = {for (final note in existing) note.id: note};
   final byExternalId = <String, FlashcardNote>{
@@ -220,6 +230,12 @@ FlashcardTableImport mergeFlashcardTable(
       answer: item.answer,
       hint: item.hint,
       tags: item.tags,
+      promptAssets: preserveExistingMedia
+          ? previous?.promptAssets ?? item.promptAssets
+          : item.promptAssets,
+      answerAssets: preserveExistingMedia
+          ? previous?.answerAssets ?? item.answerAssets
+          : item.answerAssets,
       source: previous?.source,
       externalId: copy ? null : item.externalId,
     );
