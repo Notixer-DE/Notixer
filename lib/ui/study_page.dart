@@ -1,21 +1,61 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../data/flashcard_deck.dart';
+import '../data/flashcard_study.dart';
 import '../data/learning.dart';
 import '../data/keyboard_shortcuts.dart';
+import '../data/markdown_document.dart';
 import '../data/notebook.dart';
 import '../data/tapes.dart';
 import 'editor.dart';
 import 'document_tab.dart';
 import 'busy_progress.dart';
+import 'flashcard_review_dialog.dart';
 
-class StudyTask {
-  const StudyTask(this.note, this.target, this.schedule);
+sealed class StudyItem {
+  const StudyItem(this.note);
   final Notebook note;
-  final TapeTarget target;
-  final ReviewSchedule? schedule;
+  String get itemId;
+  DateTime? get dueAt;
+  bool get isRetry;
 }
 
-Future<(List<StudyTask>, List<String>, int)> loadStudyQueue(
+class StudyTask extends StudyItem {
+  const StudyTask(super.note, this.target, this.schedule);
+  final TapeTarget target;
+  final ReviewSchedule? schedule;
+  @override
+  String get itemId => target.id;
+  @override
+  DateTime? get dueAt => schedule?.due;
+  @override
+  bool get isRetry => schedule?.isRetry ?? false;
+}
+
+class _CardStudyItem extends StudyItem {
+  const _CardStudyItem(super.note, this.card, this.schedule);
+  final Flashcard card;
+  final FlashcardStudy schedule;
+  @override
+  String get itemId => card.id;
+  @override
+  DateTime? get dueAt => schedule.due(itemId);
+  @override
+  bool get isRetry => schedule.isRetry(itemId);
+}
+
+class _IndexedDeck {
+  _IndexedDeck(this.note, this.deck)
+    : schedule = FlashcardStudy(deck.reviews),
+      cards = [for (final item in deck.notes) ...item.cards];
+
+  final Notebook note;
+  final FlashcardDeck deck;
+  final FlashcardStudy schedule;
+  final List<Flashcard> cards;
+}
+
+Future<(List<StudyItem>, List<String>, int)> loadStudyQueue(
   NotebookRepository repository,
   DateTime clock, {
   Future<List<Notebook>>? listing,
@@ -28,9 +68,11 @@ Future<(List<StudyTask>, List<String>, int)> loadStudyQueue(
 
 class _StudyIndex {
   final documents = <String, (Notebook, List<TapeTarget>)>{};
+  final decks = <String, _IndexedDeck>{};
   final errors = <String>[];
   int get total =>
-      documents.values.fold(0, (sum, entry) => sum + entry.$2.length);
+      documents.values.fold(0, (sum, entry) => sum + entry.$2.length) +
+      decks.values.fold(0, (sum, entry) => sum + entry.cards.length);
 
   Future<void> refresh(
     NotebookRepository repository, {
@@ -38,14 +80,30 @@ class _StudyIndex {
     bool Function()? cancelled,
   }) async {
     final previous = Map.of(documents);
+    final previousDecks = Map.of(decks);
     documents.clear();
+    decks.clear();
     errors.clear();
     try {
       final notes = await (listing ?? repository.list());
       for (final note in notes) {
-        if (!note.isPdf) continue;
+        if (!note.isPdf && !note.isFlashcardDeck) continue;
         if (cancelled?.call() == true) return;
         try {
+          if (note.isFlashcardDeck) {
+            final cached = previousDecks[note.id];
+            if (cached != null && cached.note.modified == note.modified) {
+              decks[note.id] = cached;
+            } else {
+              final bytes = await repository.load(note.id);
+              final deck = FlashcardDeck.fromDocument(
+                await decodeMarkdownAsync(bytes),
+              );
+              if (cancelled?.call() == true) return;
+              decks[note.id] = _IndexedDeck(note, deck);
+            }
+            continue;
+          }
           final cached = previous[note.id];
           if (cached != null && cached.$1.modified == note.modified) {
             documents[note.id] = (note, cached.$2);
@@ -66,8 +124,8 @@ class _StudyIndex {
     }
   }
 
-  List<StudyTask> due(DateTime now) {
-    final tasks = <StudyTask>[];
+  List<StudyItem> due(DateTime now) {
+    final tasks = <StudyItem>[];
     for (final (note, targets) in documents.values) {
       for (final target in targets) {
         final schedule = note.learning.schedule(target.id);
@@ -76,13 +134,29 @@ class _StudyIndex {
         }
       }
     }
+    for (final entry in decks.values) {
+      for (final card in entry.cards) {
+        if (entry.schedule.due(card.id)?.isAfter(now) != true) {
+          tasks.add(_CardStudyItem(entry.note, card, entry.schedule));
+        }
+      }
+    }
     return tasks..sort((a, b) {
-      final order = ReviewSchedule.compareDue(a.schedule, b.schedule);
-      if (order != 0) return order;
+      if (a.isRetry != b.isRetry) return a.isRetry ? -1 : 1;
+      final first = a.dueAt, second = b.dueAt;
+      if (first == null && second != null) return 1;
+      if (first != null && second == null) return -1;
+      if (first != null && second != null) {
+        final order = first.compareTo(second);
+        if (order != 0) return order;
+      }
       final note = a.note.id.compareTo(b.note.id);
       if (note != 0) return note;
-      final page = a.target.page.compareTo(b.target.page);
-      return page != 0 ? page : a.target.index.compareTo(b.target.index);
+      if (a is StudyTask && b is StudyTask) {
+        final page = a.target.page.compareTo(b.target.page);
+        return page != 0 ? page : a.target.index.compareTo(b.target.index);
+      }
+      return a.itemId.compareTo(b.itemId);
     });
   }
 }
@@ -107,9 +181,10 @@ class StudyPage extends StatefulWidget {
 
 class _StudyPageState extends State<StudyPage> {
   final _index = _StudyIndex();
-  List<StudyTask> _tasks = [];
+  List<StudyItem> _tasks = [];
   List<String> _errors = [];
   bool _loading = false, _opening = false;
+  bool _ratingCard = false;
   int _total = 0;
   Timer? _timer;
   DateTime get _now => (widget.clock ?? DateTime.now)();
@@ -151,16 +226,25 @@ class _StudyPageState extends State<StudyPage> {
     });
   }
 
-  Future<void> _open(StudyTask task) async {
+  Future<void> _open(StudyItem task) async {
     if (_opening || _loading) return;
     setState(() => _opening = true);
     try {
-      StudyTask? next = task;
+      StudyItem? next = task;
       var reviewed = 0;
       while (mounted) {
         final current = next;
         if (current == null) break;
         next = null;
+        if (current is _CardStudyItem) {
+          final reviewedCard = await _openCard(current, reviewed);
+          if (!mounted || reviewedCard == null) break;
+          if (reviewedCard) reviewed++;
+          setState(() => _tasks = _index.due(_now));
+          next = _tasks.firstOrNull;
+          continue;
+        }
+        final cover = current as StudyTask;
         final note = (await widget.repository.list())
             .where((n) => n.id == current.note.id)
             .firstOrNull;
@@ -175,7 +259,7 @@ class _StudyPageState extends State<StudyPage> {
             : await scanTapes(bytes);
         _index.documents[note.id] = (note, targets);
         final target = targets
-            .where((t) => t.id == current.target.id)
+            .where((t) => t.id == cover.target.id)
             .firstOrNull;
         if (target == null) {
           throw StateError('The study cover was removed.');
@@ -211,7 +295,7 @@ class _StudyPageState extends State<StudyPage> {
                   _total = _index.total;
                 });
                 final upcoming = _tasks.firstOrNull;
-                if (upcoming != null && upcoming.note.id == saved.id) {
+                if (upcoming is StudyTask && upcoming.note.id == saved.id) {
                   return (
                     tapeId: upcoming.target.id,
                     progress:
@@ -239,6 +323,61 @@ class _StudyPageState extends State<StudyPage> {
     }
   }
 
+  Future<bool?> _openCard(_CardStudyItem entry, int reviewed) async {
+    final repository = widget.repository;
+    if (repository is! LocalNotebookRepository) {
+      throw StateError('Flashcard review needs a local library.');
+    }
+    final note = (await repository.list())
+        .where((note) => note.id == entry.note.id && note.isFlashcardDeck)
+        .firstOrNull;
+    if (note == null) {
+      _index.decks.remove(entry.note.id);
+      return false;
+    }
+    final bytes = await repository.load(note.id);
+    final document = await decodeMarkdownAsync(bytes);
+    final deck = FlashcardDeck.fromDocument(document);
+    final current = _IndexedDeck(note, deck);
+    _index.decks[note.id] = current;
+    final card = current.cards
+        .where((card) => card.id == entry.itemId)
+        .firstOrNull;
+    if (card == null || current.schedule.due(card.id)?.isAfter(_now) == true) {
+      return false;
+    }
+    if (!mounted) return null;
+    setState(() => _ratingCard = true);
+    final rating =
+        await showFlashcardReview(
+          context,
+          card: card,
+          schedule: current.schedule,
+          at: _now.toUtc(),
+          progress: 'Review ${reviewed + 1} of ${reviewed + _tasks.length}',
+        ).whenComplete(() {
+          if (mounted) setState(() => _ratingCard = false);
+        });
+    if (rating == null || !mounted) return null;
+    final review = FlashcardReview(
+      LocalNotebookRepository.newId(),
+      card.id,
+      _now.toUtc(),
+      rating,
+    );
+    final updated = FlashcardDeck(
+      deck.notes,
+      reviews: [...deck.reviews, review],
+    );
+    final saved = await repository.saveFlashcardDeck(
+      note,
+      await encodeMarkdownAsync(updated.toDocument()),
+      previous: bytes,
+    );
+    _index.decks[note.id] = _IndexedDeck(saved, updated);
+    return true;
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -260,12 +399,12 @@ class _StudyPageState extends State<StudyPage> {
     body: SafeArea(
       child: Column(
         children: [
-          BusyProgress(busy: _loading || _opening),
+          BusyProgress(busy: _loading || (_opening && !_ratingCard)),
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
-              '${_tasks.length} ${_tasks.length == 1 ? 'review' : 'reviews'} due · $_total ${_total == 1 ? 'cover' : 'covers'}\n'
-              'New covers are due immediately. Reveal and rate the answer in the original document.',
+              '${_tasks.length} ${_tasks.length == 1 ? 'review' : 'reviews'} due · $_total ${_total == 1 ? 'item' : 'items'}\n'
+              'Reveal and rate answers from cards and PDF study covers.',
             ),
           ),
           Expanded(
@@ -290,24 +429,40 @@ class _StudyPageState extends State<StudyPage> {
                           : 'No reviews due in readable notes.',
                     ),
                     subtitle: const Text(
-                      'Draw study covers in the editor to add reviews.',
+                      'Add flashcards or draw study covers to start reviewing.',
                     ),
                   );
                 }
                 final task = _tasks[taskIndex];
+                if (task is _CardStudyItem) {
+                  return ListTile(
+                    key: ValueKey('${task.note.id}:${task.itemId}'),
+                    leading: const Icon(Icons.style_outlined),
+                    title: Text(
+                      task.card.prompt,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      '${task.note.title} · ${task.dueAt == null ? 'New' : 'Due'}',
+                    ),
+                    onTap: _loading || _opening ? null : () => _open(task),
+                  );
+                }
+                final cover = task as StudyTask;
                 return ListTile(
-                  key: ValueKey('${task.note.id}:${task.target.id}'),
+                  key: ValueKey('${cover.note.id}:${cover.target.id}'),
                   leading: const Icon(Icons.school_outlined),
                   title: Text(
-                    '${task.note.title} · Page ${task.target.page + 1}',
+                    '${cover.note.title} · Page ${cover.target.page + 1}',
                   ),
                   subtitle: Text(
-                    'Cover ${task.target.index + 1} · '
-                    '${task.schedule == null
+                    'Cover ${cover.target.index + 1} · '
+                    '${cover.schedule == null
                         ? "New"
-                        : task.schedule!.concurrent
+                        : cover.schedule!.concurrent
                         ? "Concurrent ratings · due"
-                        : "${task.schedule!.count} ${task.schedule!.count == 1 ? 'rating' : 'ratings'} · due"}',
+                        : "${cover.schedule!.count} ${cover.schedule!.count == 1 ? 'rating' : 'ratings'} · due"}',
                   ),
                   onTap: _loading || _opening ? null : () => _open(task),
                 );

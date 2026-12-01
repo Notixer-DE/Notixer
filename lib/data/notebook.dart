@@ -704,7 +704,23 @@ class LocalNotebookRepository
   }
 
   @override
-  Future<Notebook> save(Notebook note, Uint8List pdf) {
+  Future<Notebook> save(Notebook note, Uint8List pdf) => _save(note, pdf);
+
+  Future<Notebook> saveFlashcardDeck(
+    Notebook note,
+    Uint8List bytes, {
+    required Uint8List previous,
+  }) => _save(
+    note,
+    bytes,
+    previousDeck: TransferableTypedData.fromList([previous]),
+  );
+
+  Future<Notebook> _save(
+    Notebook note,
+    Uint8List pdf, {
+    TransferableTypedData? previousDeck,
+  }) {
     // One isolated snapshot, even when a caller mutates its buffer immediately.
     final snapshot = TransferableTypedData.fromList([pdf]);
     final frozen = note.copy(tags: note.tags);
@@ -717,6 +733,16 @@ class LocalNotebookRepository
       );
       final path = _file(note.id).path;
       final isNew = !await File(path).exists();
+      if (previousDeck != null) {
+        final sameDeck =
+            !isNew &&
+            await _matchesSavedDeck(path, frozen.modified, previousDeck);
+        if (!sameDeck) {
+          throw const FormatException(
+            'This deck changed. Reload it before saving.',
+          );
+        }
+      }
       if (!isNew) {
         await _checkpointInkJournalAsync(path);
         _loadedInk.remove(note.id);
@@ -1302,6 +1328,19 @@ void _writeNotebook(
     ZipEncoder().encodeStream(archive, output);
   });
 }
+
+Future<bool> _matchesSavedDeck(
+  String path,
+  DateTime modified,
+  TransferableTypedData expected,
+) => Isolate.run(() {
+  final (note, payload) = LocalNotebookRepository.decode(
+    File(path).readAsBytesSync(),
+  );
+  return note.isFlashcardDeck &&
+      note.modified.isAtSameMomentAs(modified) &&
+      listEquals(payload, expected.materialize().asUint8List());
+}, debugName: 'noter:match-flashcard-revision');
 
 Future<Notebook> _updateMediaArchive(
   String path,

@@ -102,6 +102,20 @@ void main() {
   );
 
   test(
+    'a rating from an outdated open deck cannot overwrite recent edits',
+    () async {
+      final old = (await a.list()).single;
+      final previous = await a.load(note.id);
+      await write(a, 'A saved correction', 'existing-review');
+      final change = a.saveFlashcardDeck(old, previous, previous: previous);
+      await expectLater(change, throwsFormatException);
+      final saved = await read(a, note);
+      expect(saved.notes.single.answer, 'A saved correction');
+      expect(saved.reviews.single.id, 'existing-review');
+    },
+  );
+
+  test(
     'two different card edits keep both versions and retain the reviews',
     () async {
       await write(a, 'Tablet answer', 'tablet-review');

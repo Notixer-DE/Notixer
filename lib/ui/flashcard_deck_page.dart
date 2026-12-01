@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:fsrs/fsrs.dart' as fsrs;
 
 import '../data/file_gateway.dart';
 import '../data/flashcard_deck.dart';
@@ -12,6 +11,7 @@ import '../data/markdown_document.dart';
 import '../data/markdown_session.dart';
 import '../data/notebook.dart';
 import 'document_tab.dart';
+import 'flashcard_review_dialog.dart';
 import 'workspace_chrome.dart';
 
 class FlashcardDeckPage extends StatefulWidget {
@@ -39,6 +39,7 @@ class FlashcardDeckPage extends StatefulWidget {
 class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
   MarkdownSession? _session;
   FlashcardDeck? _deck;
+  late Uint8List _storedBytes = widget.bytes;
   FlashcardNote? _selected;
   late String _anchor = widget.initialAnchor;
   String _query = '';
@@ -68,6 +69,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       },
       _ => null,
     };
+    tab?.refreshMetadata = _refreshDeck;
   }
 
   Future<void> _load() async {
@@ -75,8 +77,20 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       final document = await decodeMarkdownAsync(widget.bytes);
       if (!mounted) return;
       final deck = FlashcardDeck.fromDocument(document);
-      final session = MarkdownSession(widget.note, document, widget.repository)
-        ..addListener(_sessionChanged);
+      final session = MarkdownSession(
+        widget.note,
+        document,
+        widget.repository,
+        persist: (note, bytes) async {
+          final saved = await widget.repository.saveFlashcardDeck(
+            note,
+            bytes,
+            previous: _storedBytes,
+          );
+          _storedBytes = bytes;
+          return saved;
+        },
+      )..addListener(_sessionChanged);
       setState(() {
         _deck = deck;
         _session = session;
@@ -85,6 +99,35 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     } catch (error) {
       if (mounted) {
         setState(() => _error = 'Could not open this flashcard deck.');
+      }
+    }
+  }
+
+  Future<void> _refreshDeck() async {
+    final session = _session;
+    if (session == null || session.dirty || _busy) return;
+    try {
+      final note = (await widget.repository.list())
+          .where((note) => note.id == session.note.id && note.isFlashcardDeck)
+          .firstOrNull;
+      if (note == null) throw StateError('The deck was removed.');
+      final bytes = await widget.repository.load(note.id);
+      final document = await decodeMarkdownAsync(bytes);
+      final deck = FlashcardDeck.fromDocument(document);
+      if (!mounted || session.dirty || _busy) return;
+      final selected = _selected?.id;
+      setState(() {
+        session.note = note;
+        session.document = document;
+        _storedBytes = bytes;
+        _deck = deck;
+        _selected = deck.notes.where((item) => item.id == selected).firstOrNull;
+        _error = null;
+      });
+      _sessionChanged();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not reload this flashcard deck.');
       }
     }
   }
@@ -207,49 +250,12 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     FlashcardReview? lastRating;
     for (final (index, card) in ready.indexed) {
       if (!mounted) return;
-      final previewAt = DateTime.now().toUtc();
-      var revealed = false;
-      final rating = await showDialog<fsrs.Rating>(
-        context: context,
-        builder: (_) => StatefulBuilder(
-          builder: (context, update) => AlertDialog(
-            scrollable: true,
-            title: Text('Card ${index + 1} of ${ready.length}'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SelectableText(card.prompt),
-                if (card.hint.isNotEmpty && !revealed) Text(card.hint),
-                if (revealed) ...[const Divider(), SelectableText(card.answer)],
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Finish'),
-              ),
-              if (!revealed)
-                FilledButton(
-                  onPressed: () => update(() => revealed = true),
-                  child: const Text('Reveal answer'),
-                )
-              else
-                for (final (score, label) in const [
-                  (fsrs.Rating.again, 'Again'),
-                  (fsrs.Rating.hard, 'Hard'),
-                  (fsrs.Rating.good, 'Good'),
-                  (fsrs.Rating.easy, 'Easy'),
-                ])
-                  OutlinedButton(
-                    onPressed: () => Navigator.pop(context, score),
-                    child: Text(
-                      '$label · ${_interval(schedule.preview(card.id, score, previewAt).difference(previewAt))}',
-                    ),
-                  ),
-            ],
-          ),
-        ),
+      final rating = await showFlashcardReview(
+        context,
+        card: card,
+        schedule: schedule,
+        at: DateTime.now().toUtc(),
+        progress: 'Card ${index + 1} of ${ready.length}',
       );
       if (!mounted) return;
       if (rating == null) break;
@@ -372,7 +378,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       final bytes = await FlashcardTable.write(notes, tabs: tabs);
       if (!mounted) return;
       await FileGateway().save(
-        FileGateway.exportName(widget.note.title, tabs ? '.tsv' : '.csv'),
+        FileGateway.exportName(widget.note.title, tabs ? 'tsv' : 'csv'),
         bytes,
         tabs ? 'text/tab-separated-values' : 'text/csv',
       );
@@ -381,12 +387,6 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  String _interval(Duration duration) {
-    if (duration.inDays >= 1) return '${duration.inDays} d';
-    if (duration.inHours >= 1) return '${duration.inHours} h';
-    return '${duration.inMinutes.clamp(1, 60)} min';
   }
 
   Widget _list(List<FlashcardNote> visible) => ListView.builder(
@@ -461,11 +461,14 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
             onSelected: (action) async {
               if (action == 'import') {
                 await _importTable();
+              } else if (action == 'reload') {
+                await _refreshDeck();
               } else {
                 await _exportTable(tabs: action == 'tsv');
               }
             },
             itemBuilder: (_) => [
+              const PopupMenuItem(value: 'reload', child: Text('Reload deck')),
               const PopupMenuItem(
                 value: 'import',
                 child: Text('Import CSV or TSV'),

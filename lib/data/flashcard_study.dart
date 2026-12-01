@@ -90,6 +90,10 @@ class FlashcardStudy {
   final fsrs.Scheduler _scheduler;
   final _schedules = <String, fsrs.Card>{};
   DateTime? due(String cardId) => _schedules[cardId]?.due;
+  bool isRetry(String cardId) => switch (_schedules[cardId]?.state) {
+    fsrs.State.learning || fsrs.State.relearning => true,
+    _ => false,
+  };
 
   fsrs.Card _next(String cardId, fsrs.Rating rating, DateTime now) => _scheduler
       .reviewCard(

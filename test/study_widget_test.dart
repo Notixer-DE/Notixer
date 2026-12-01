@@ -3,7 +3,9 @@ import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/document_session.dart';
+import 'package:noter/data/flashcard_deck.dart';
 import 'package:noter/data/learning.dart';
+import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/editor/operations.dart';
@@ -279,6 +281,55 @@ void main() {
       expect(editor.initialTapeId, id);
       expect(find.text('Reveal answer'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'rating a card advances the shared queue to the original PDF cover',
+    (tester) async {
+      final deck = await tester.runAsync(() async {
+        final note = await createFlashcardDeck(repo, 'Biology');
+        return repo.save(
+          note,
+          FlashcardDeck([
+            FlashcardNote(
+              id: 'flashcard',
+              kind: FlashcardKind.basic,
+              prompt: 'Which pigment absorbs light?',
+              answer: 'Chlorophyll',
+            ),
+          ]).toDocument().encode(),
+        );
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudyPage(repository: repo, clock: () => now),
+        ),
+      );
+      final question = find.text('Which pigment absorbs light?');
+      await waitStudyIo(tester, () => question.evaluate().isNotEmpty);
+      expect(find.textContaining('2 reviews due'), findsOneWidget);
+      await tester.tap(question);
+      final reveal = find.widgetWithText(FilledButton, 'Reveal answer');
+      await waitStudyIo(tester, () => reveal.evaluate().isNotEmpty);
+      expect(find.text('Chlorophyll'), findsNothing);
+      await tester.tap(reveal);
+      await tester.pumpAndSettle();
+      expect(find.text('Chlorophyll'), findsOneWidget);
+      await tester.tap(find.textContaining('Good ·'));
+      await waitStudyIo(
+        tester,
+        () => find.text('Reveal answer').evaluate().isNotEmpty,
+      );
+      final editor = tester.widget<EditorPage>(find.byType(EditorPage));
+      expect(editor.initialTapeId, session.tapes.single.id);
+      final saved = await tester.runAsync(
+        () async => FlashcardDeck.fromDocument(
+          MarkdownDocument.decode(await repo.load(deck!.id)),
+        ),
+      );
+      expect(saved!.reviews.single.rating?.name, 'good');
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

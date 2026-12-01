@@ -46,8 +46,8 @@ class WorkspaceToday extends StatefulWidget {
 class _WorkspaceTodayState extends State<WorkspaceToday> {
   late final _store = KnowledgeStore(widget.repository);
   late Future<(List<KnowledgeTask>, List<Notebook>)> _data;
-  late Future<(List<StudyTask>, List<String>, int)> _study;
-  Future<(List<StudyTask>, List<String>, int)>? _cachedStudy;
+  late Future<(List<StudyItem>, List<String>, int)> _study;
+  Future<(List<StudyItem>, List<String>, int)>? _cachedStudy;
   List<(String, DateTime)>? _reviewVersions;
   String? _reviewDay;
   final _pending = <String>{};
@@ -93,11 +93,14 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
     _study = _studyFor(_data.then((data) => data.$2));
   }
 
-  Future<(List<StudyTask>, List<String>, int)> _studyFor(
+  Future<(List<StudyItem>, List<String>, int)> _studyFor(
     Future<List<Notebook>> listing,
   ) async {
-    final notes = (await listing).where((note) => note.isPdf).toList()
-      ..sort((a, b) => a.id.compareTo(b.id));
+    final notes =
+        (await listing)
+            .where((note) => note.isPdf || note.isFlashcardDeck)
+            .toList()
+          ..sort((a, b) => a.id.compareTo(b.id));
     final versions = [for (final note in notes) (note.id, note.modified)];
     final now = DateTime.now();
     final today = journalDate(now);
