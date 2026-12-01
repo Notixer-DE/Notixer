@@ -4,7 +4,8 @@ import 'dart:ui' show Picture;
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderSemanticsAnnotations;
+import 'package:flutter/rendering.dart'
+    show RenderSemanticsAnnotations, RendererBinding;
 import 'package:flutter/services.dart';
 import 'package:pdf_document/pdf_document.dart'
     show PdfRect, PdfGoToAction, PdfNamedAction, PdfAnnotationEditing;
@@ -104,6 +105,7 @@ class EditorPaneState extends State<EditorPane> {
   Offset _inkMoveStart = Offset.zero;
   int? _inkPointer;
   Offset _lastInkPosition = Offset.zero;
+  PointerEvent? _inkCursorEvent;
   PdfPageGeometry? _inkGeometry;
   int? _inkPage;
   Offset _inkOrigin = Offset.zero;
@@ -292,6 +294,11 @@ class EditorPaneState extends State<EditorPane> {
   @override
   void didUpdateWidget(EditorPane oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.active) _clearInkCursor();
+      });
+    }
     if (oldWidget.readOnlyMode == widget.readOnlyMode) return;
     if (widget.readOnlyMode) {
       _mode = _Mode.normal;
@@ -361,6 +368,7 @@ class EditorPaneState extends State<EditorPane> {
       editing.selectedAnnotationSlots.isNotEmpty,
     );
     if (chrome == _lastChrome) return;
+    if (chrome.$2 != _lastChrome?.$2) _clearInkCursor();
     _lastChrome = chrome;
     _viewChanged();
   }
@@ -1626,6 +1634,13 @@ class EditorPaneState extends State<EditorPane> {
   /// overlay intentionally sits above pageOverlayBuilder, so an outer widget
   /// listener cannot reliably implement lasso/learning taps there.
   bool handleCustomInput(PointerEvent event) {
+    if (event is PointerHoverEvent) {
+      if (_usesPenCursor && _within(_pdfKey, event.position)) {
+        _inkCursorEvent = event;
+      } else if (_inkCursorEvent?.device == event.device) {
+        _inkCursorEvent = null;
+      }
+    }
     if (event is PointerDownEvent && _within(_pdfKey, event.position)) {
       // Page overlays contain real buttons (selection toolbars and PDF chips).
       // Their hit targets take precedence over ink underneath them.
@@ -1841,8 +1856,10 @@ class EditorPaneState extends State<EditorPane> {
           position: _lastInkPosition,
           kind: PointerDeviceKind.stylus,
         ),
+        trackCursor: false,
       );
     }
+    _clearInkCursor();
     _touches.clear();
     _drawingHistory.reset();
     if (_touchNavigation) {
@@ -1860,7 +1877,54 @@ class EditorPaneState extends State<EditorPane> {
     editing.finishInk();
   }
 
-  bool? _handleInkInput(PointerEvent event) {
+  bool get _usesPenCursor =>
+      editing.tool == PdfEditTool.ink || editing.tool == PdfEditTool.highlight;
+
+  PointerHoverEvent _cursorHover(PointerEvent event, Offset position) =>
+      PointerHoverEvent(
+        viewId: event.viewId,
+        timeStamp: event.timeStamp,
+        pointer: event.pointer,
+        kind: event.kind,
+        device: event.device,
+        position: position,
+      );
+
+  void _trackInkCursor(PointerEvent event) {
+    if (event.kind == PointerDeviceKind.touch ||
+        event is PointerCancelEvent ||
+        event is PointerRemovedEvent) {
+      _clearInkCursor();
+      return;
+    }
+    if (event is! PointerDownEvent &&
+        event is! PointerMoveEvent &&
+        event is! PointerUpEvent) {
+      return;
+    }
+    // Notixer consumes the contact for vector ink. Dispatch a hover-only
+    // update so the viewer can move its existing cursor without drawing a
+    // second stroke or adding this contact to Flutter's gesture arena.
+    final hover = _cursorHover(event, event.position);
+    final binding = RendererBinding.instance;
+    final hit = HitTestResult();
+    binding.hitTestInView(hit, event.position, event.viewId);
+    _inkCursorEvent = event;
+    binding.dispatchEvent(hover, hit);
+  }
+
+  void _clearInkCursor() {
+    final event = _inkCursorEvent;
+    if (event == null) return;
+    _inkCursorEvent = null;
+    // Leave the currently hovered regions without removing the input device.
+    RendererBinding.instance.mouseTracker.updateWithEvent(
+      _cursorHover(event, const Offset(-1, -1)),
+      HitTestResult(),
+    );
+  }
+
+  bool? _handleInkInput(PointerEvent event, {bool trackCursor = true}) {
     if (event.kind == PointerDeviceKind.touch &&
         NoterBinding.stylusContactActive &&
         event is PointerDownEvent) {
@@ -1870,6 +1934,9 @@ class EditorPaneState extends State<EditorPane> {
       _lastInkPosition = event.position;
       final erasing = _inkErase != null;
       final wholeErasing = _pdfWholeErase != null;
+      if (trackCursor && _usesPenCursor && !erasing && _inkMove == null) {
+        _trackInkCursor(event);
+      }
       final page = _inkPage!;
       if (page < editing.document.pageCount) {
         final crop = editing.document.page(page).cropBox;
@@ -2075,6 +2142,7 @@ class EditorPaneState extends State<EditorPane> {
       );
       _inkPressure = _pressure(event);
       _liveInk!.add(p.$1, p.$2, _inkPressure);
+      if (trackCursor) _trackInkCursor(event);
       return true;
     }
     return null;

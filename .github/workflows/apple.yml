@@ -1,4 +1,4 @@
-name: Apple builds
+name: iOS and iPadOS builds
 
 on:
   workflow_call:
@@ -19,59 +19,10 @@ env:
   APPLE_BUILD_NUMBER: ${{ github.run_number }}
 
 jobs:
-  macos:
-    runs-on: macos-15
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode 26.3
-        run: |
-          sudo xcode-select --switch /Applications/Xcode_26.3.app
-          xcodebuild -version
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.44.0'
-          channel: stable
-          cache: true
-      - name: Build and verify macOS application
-        run: |
-          set -euo pipefail
-          flutter pub get --enforce-lockfile
-          flutter build macos --release --no-pub --build-name "$APP_VERSION" --build-number "$APPLE_BUILD_NUMBER"
-          app=build/macos/Build/Products/Release/Notixer.app
-          test -x "$app/Contents/MacOS/Notixer"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = de.noter.noter
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$APP_VERSION"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.plist")" = "$APPLE_BUILD_NUMBER"
-          lipo -archs "$app/Contents/MacOS/Notixer"
-          codesign --verify --deep --strict "$app"
-          "$app/Contents/MacOS/Notixer" >"$RUNNER_TEMP/notixer-macos.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          sleep 8
-          if ! kill -0 "$pid"; then
-            cat "$RUNNER_TEMP/notixer-macos.log"
-            exit 1
-          fi
-          mkdir -p dist
-          cp LICENSE COPYRIGHT assets/fonts/roboto/Roboto_LICENSE.txt dist/
-          notices="$(find "$app" -type f -path '*/flutter_assets/NOTICES.Z' -print -quit)"
-          test -n "$notices"
-          gzip -t "$notices"
-          ditto "$app" dist/Notixer.app
-          package="$RUNNER_TEMP/notixer_${APP_VERSION}_build-${BUILD_NUMBER}_macos-preview.zip"
-          ditto -c -k --sequesterRsrc --keepParent dist "$package"
-          unzip -tq "$package"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-package
-          path: ${{ runner.temp }}/notixer_*_macos-preview.zip
-          if-no-files-found: error
-          retention-days: 14
-
   ios:
-    runs-on: macos-15
-    timeout-minutes: 35
+    runs-on: macos-15-intel
+    # A cold Intel run also has to save the Flutter SDK after packaging.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode 26.3

@@ -2,7 +2,7 @@
 
 Notixer is an offline-first notes and knowledge management app for Android, Linux and Windows. It combines handwriting, PDF annotations, Markdown, quick to-dos and study tools, with optional self-hosted end-to-end encrypted sync.
 
-**Platforms:** Android 8 or later (API 26), Debian 13 (amd64), Windows (x64), and a macOS preview. iOS and iPadOS builds require Apple signing and provisioning for device installation.
+**Platforms:** Android 8 or later (API 26), Debian 13 (amd64), and Windows (x64). iOS and iPadOS builds require Apple signing and provisioning for device installation.
 
 > [!NOTE]
 > This project was developed with AI assistance. Review the code, features and configuration before relying on it for production use. Keep external backups of important notes.
@@ -14,7 +14,7 @@ Notixer is an offline-first notes and knowledge management app for Android, Linu
 - Use **Create → New file** or **Create → Import file** in the workspace header. **Files** holds folders, tags, the Inbox and Trash. Use the title filter to narrow the visible list or use **Search** (**Ctrl+Shift+K**) to search content across the library. **Ctrl+K** opens the quick switcher for recent files and common commands.
 - Select **To-do list** as the file type to open a dedicated task editor. Type a task and press Enter or tap **Add task**. These checkboxes also appear in **Tasks → All tasks**. Use **File menu → Export as Notixer file (.noter)** to export the list as a `.noter` file.
 - Use **Select files** next to the title search, or long-press a list row or grid card. Select different file types together and move them to a folder or to Trash. **Select all visible files** respects the current filters.
-- Keep several documents open in tabs. Hide or show the tab strip without closing documents or losing their state. Use the restore button or **Ctrl+Alt+T** (**Cmd+Alt+T** on macOS).
+- Keep several documents open in tabs. Hide or show the tab strip without closing documents or losing their state. Use the restore button or **Ctrl+Alt+T**.
 - Open two views side by side or stacked, including two views of the same note. Each view keeps its own navigation position.
 - The workspace uses bottom navigation on small displays and a navigation rail when there is room. The rail can collapse on wide displays. Inside a document, **Hide toolbars** gives the page more space.
 
@@ -105,7 +105,7 @@ See the [workspace walkthrough and acceptance checklist](docs/workspace.md) for 
 
 ## Install and build
 
-Download Android APKs, Debian packages, Windows ZIPs, the macOS preview, unsigned iOS builds and checksums from [GitHub Releases](https://github.com/Notixer-DE/Notixer/releases/latest). See [Apple platform builds](docs/apple-builds.md) for signing and installation details.
+Download Android APKs, Debian packages, Windows ZIPs, unsigned iOS builds and checksums from [GitHub Releases](https://github.com/Notixer-DE/Notixer/releases/latest). See [iOS and iPadOS builds](docs/apple-builds.md) for signing and installation details.
 
 Use Flutter **3.44.0** / Dart **3.12**:
 

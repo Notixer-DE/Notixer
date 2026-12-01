@@ -17,6 +17,7 @@ class _DocumentPreferences extends PdfEditingPreferences {
 
   final suspendedTouchInk = <Object>{};
   bool fingerChoiceChanged = false;
+  bool _pageRulers = false;
 
   // The PDF editor uses pen and eraser previews without page-wide crosshairs,
   // including when an older installation has these preferences enabled.
@@ -25,6 +26,15 @@ class _DocumentPreferences extends PdfEditingPreferences {
 
   @override
   bool get showHorizontalCursorGuide => false;
+
+  @override
+  bool get showPageRulers => _pageRulers;
+
+  void updatePageRulers(bool show) {
+    if (_pageRulers == show) return;
+    _pageRulers = show;
+    notifyListeners();
+  }
 
   @override
   bool get fingerDrawsInk => suspendedTouchInk.isEmpty && super.fingerDrawsInk;
@@ -51,6 +61,10 @@ class DocumentSession extends ChangeNotifier {
     inputPreferencesReady = _restoreInputPreferences(preferencesStore);
     editing = InkPdfController(bytes, preferences: preferences)
       ..tool = PdfEditTool.ink;
+    final display = repository.catalog.displayPreferences;
+    display.addListener(_refreshPageRulers);
+    _refreshPageRulers();
+    unawaited(display.load());
     editing
       ..notebookUndo = undo
       ..notebookRedo = redo
@@ -98,6 +112,10 @@ class DocumentSession extends ChangeNotifier {
   late final Future<void> ready;
   late final Future<void> toolReady;
   late final Future<void> inputPreferencesReady;
+
+  void _refreshPageRulers() => _preferences.updatePageRulers(
+    repository.catalog.displayPreferences.showPdfPageRulers,
+  );
 
   Future<void> _restoreInputPreferences(PdfPreferencesStore? supplied) async {
     const fingerKey = 'dart_pdf_editor.editing.fingerDrawsInk';
@@ -575,6 +593,7 @@ class DocumentSession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    repository.catalog.displayPreferences.removeListener(_refreshPageRulers);
     _drawingContacts.clear();
     _timer?.cancel();
     _checkpoint?.cancel();
