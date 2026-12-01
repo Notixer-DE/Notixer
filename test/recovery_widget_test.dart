@@ -120,7 +120,12 @@ void main() {
             .evaluate()
             .isNotEmpty,
       );
-      await tester.tap(find.text('Trash'));
+      final trash = find.text('Trash').hitTestable();
+      if (trash.evaluate().isEmpty) {
+        await tester.tap(find.byTooltip('Show folders'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(trash);
       await settleFileIo(
         tester,
         () => find.text('Lecture').evaluate().isNotEmpty,

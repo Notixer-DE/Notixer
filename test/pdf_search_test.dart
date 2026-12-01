@@ -1,13 +1,16 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/pdf_search.dart';
 import 'package:noter/ui/editor.dart';
 import 'package:noter/ui/editor_pane.dart';
-import 'package:noter/ui/pdf_search_page.dart';
+import 'package:noter/data/knowledge.dart';
+import 'package:noter/main.dart';
+import 'package:noter/ui/document_workspace.dart';
+import 'package:noter/ui/knowledge_page.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'widget_test.dart' show settleFileIo;
@@ -59,68 +62,79 @@ void main() {
     );
   });
 
-  testWidgets('searches only selected documents and opens the matching page', (
-    tester,
-  ) async {
-    final directory = (await tester.runAsync(
-      () => Directory.systemTemp.createTemp('noter-search-'),
-    ))!;
-    addTearDown(() => directory.delete(recursive: true));
-    late LocalNotebookRepository repository;
-    late Notebook first, second, excluded;
-    await tester.runAsync(() async {
-      repository = LocalNotebookRepository(directory);
-      first = await repository.create(
-        'Erstes PDF',
-        await textPdf(['Andere Page', 'Algebra']),
+  testWidgets(
+    'PDF search opens and highlights the matched page in a workspace tab',
+    (tester) async {
+      final directory = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('noter-search-'),
+      ))!;
+      addTearDown(() => directory.delete(recursive: true));
+      late LocalNotebookRepository repository;
+      final first = await tester.runAsync(() async {
+        repository = LocalNotebookRepository(directory);
+        final pdf = await repository.create(
+          'First PDF',
+          await textPdf(['Other content', 'Algebra']),
+        );
+        await repository.create('Second PDF', await textPdf(['Algebra']));
+        await KnowledgeStore(repository).capture('Markdown file', 'Algebra');
+        return pdf;
+      });
+      await tester.pumpWidget(NoterApp(repository: repository));
+      final more = find.byKey(const ValueKey('workspace-more'));
+      await settleFileIo(tester, () => more.evaluate().isNotEmpty);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Search PDFs'));
+      await settleFileIo(
+        tester,
+        () => find.byType(KnowledgePage).evaluate().isNotEmpty,
       );
-      second = await repository.create(
-        'Seconds PDF',
-        await textPdf(['Algebra']),
+      final query = find
+          .descendant(
+            of: find.byType(KnowledgePage),
+            matching: find.byType(TextField),
+          )
+          .first;
+      await settleFileIo(
+        tester,
+        () =>
+            query.evaluate().isNotEmpty &&
+            find.textContaining('First PDF').evaluate().isNotEmpty,
       );
-      excluded = await repository.create(
-        'Not selected',
-        await textPdf(['Algebra']),
+      await tester.enterText(query, 'algebra');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      final match = find.textContaining('First PDF · Page 2');
+      await settleFileIo(tester, () => match.evaluate().isNotEmpty);
+      expect(find.textContaining('Second PDF · Page 1'), findsOneWidget);
+      expect(find.textContaining('Markdown file'), findsNothing);
+      await tester.ensureVisible(match);
+      await tester.tap(match);
+      await settleFileIo(
+        tester,
+        () => find.byType(EditorPage).evaluate().isNotEmpty,
       );
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        home: PdfSearchPage(
-          notes: [first, second, excluded],
-          repository: repository,
-        ),
-      ),
-    );
-    await tester.tap(find.text('Erstes PDF'));
-    await tester.tap(find.text('Seconds PDF'));
-    await tester.enterText(find.byType(TextField), 'algebra');
-    await tester.pump();
-    await tester.tap(find.text('Search 2 documents'));
-    await settleFileIo(
-      tester,
-      () => find.text('Seconds PDF · Page 1').evaluate().isNotEmpty,
-    );
-    expect(find.text('Erstes PDF · Page 2'), findsOneWidget);
-    expect(find.text('Not selected · Page 1'), findsNothing);
-    await tester.tap(find.text('Erstes PDF · Page 2'));
-    await settleFileIo(
-      tester,
-      () => find.byType(EditorPage).evaluate().isNotEmpty,
-    );
-    final editor = tester.widget<EditorPage>(find.byType(EditorPage));
-    expect(editor.initialPage, 1);
-    expect(editor.initialQuery, 'algebra');
-    expect(find.byTooltip('Close search'), findsOneWidget);
-    final pane = tester.state<EditorPaneState>(find.byType(EditorPane));
-    expect(pane.viewer.currentPage, 1);
-    expect(pane.viewer.matchCount, 1);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpAndSettle();
-  });
+      final editor = tester.widget<EditorPage>(find.byType(EditorPage));
+      final workspace = tester.state<DocumentWorkspaceState>(
+        find.byType(DocumentWorkspace),
+      );
+      expect(workspace.activeNotebookId, first!.id);
+      expect(editor.initialPage, 1);
+      expect(editor.initialQuery, 'algebra');
+      final pane = tester.state<EditorPaneState>(find.byType(EditorPane));
+      await settleFileIo(
+        tester,
+        () => pane.viewer.matchCount == 1 && pane.viewer.currentPage == 1,
+      );
+      expect(find.byTooltip('Close search'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
 
   testWidgets(
-    'continues after an unreadable selected document on a small display',
+    'search keeps valid results when another file cannot be indexed',
     (tester) async {
       tester.view.physicalSize = const Size(750, 1334);
       tester.view.devicePixelRatio = 2;
@@ -128,40 +142,39 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       late Directory directory;
       late LocalNotebookRepository repository;
-      late Notebook broken, valid;
       await tester.runAsync(() async {
         directory = await Directory.systemTemp.createTemp(
           'noter-search-errors-',
         );
         repository = LocalNotebookRepository(directory);
-        broken = await repository.create('Fehlt', await textPdf(['Algebra']));
-        valid = await repository.create('Lesbar', await textPdf(['Algebra']));
-        await File('${directory.path}/${broken.id}.noter').delete();
+        await repository.create('Readable', await textPdf(['Algebra']));
+        await File(
+          '${directory.path}/broken.noter',
+        ).writeAsString('not an archive');
       });
       addTearDown(() => directory.delete(recursive: true));
       await tester.pumpWidget(
         MaterialApp(
-          home: PdfSearchPage(notes: [broken, valid], repository: repository),
+          home: KnowledgePage(
+            repository: repository,
+            savedView: const KnowledgeView(
+              'PDFs',
+              query: 'algebra',
+              kind: 'pdf',
+            ),
+          ),
         ),
       );
-      await tester.tap(find.text('Select all'));
-      await tester.enterText(find.byType(TextField), 'algebra');
-      await tester.pump();
-      await tester.tap(find.text('Search 2 documents'));
       await settleFileIo(
         tester,
-        () => find.text('Lesbar · Page 1').evaluate().isNotEmpty,
+        () => find.textContaining('Readable · Page 1').evaluate().isNotEmpty,
       );
-      expect(find.textContaining('Search failed'), findsOneWidget);
+      final warnings = find.text('1 indexing warnings');
+      expect(warnings, findsOneWidget);
+      await tester.tap(warnings);
+      await tester.pumpAndSettle();
+      expect(find.text('Search warnings'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('Change selection'));
-      await tester.pump();
-      expect(
-        tester
-            .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
-            .every((tile) => tile.value == true),
-        isTrue,
-      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

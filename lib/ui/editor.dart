@@ -1059,7 +1059,8 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
 
   bool _inlineModeStrip(BuildContext context) =>
       _workspaceModes &&
-      NoterTheme.desktopControls(context) &&
+      MediaQuery.sizeOf(context).width >= 760 &&
+      MediaQuery.textScalerOf(context).scale(14) <= 21 &&
       !(active.key.currentState?.learningActive ?? false);
 
   Widget _buildEditor(BuildContext context) => PopScope(
@@ -1088,6 +1089,8 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                     ),
               title: _inlineModeStrip(context)
                   ? _modeStrip()
+                  : DocumentTabsChrome.visible(context)
+                  ? null
                   : Text(session.note.title, overflow: TextOverflow.ellipsis),
               actions: [
                 IconButton(

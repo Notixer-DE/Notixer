@@ -94,10 +94,10 @@ class DocumentTabController extends ChangeNotifier {
 
 enum LibraryWorkspaceAction {
   capture,
+  addMedia,
   liveCanvas,
   recoverMedia,
   conflicts,
-  searchPdfs,
   trash,
   history,
 }

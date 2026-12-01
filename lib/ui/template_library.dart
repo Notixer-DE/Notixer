@@ -29,9 +29,14 @@ class TemplateLibrary extends StatefulWidget {
     super.key,
     required this.repository,
     this.picking = false,
+    this.embedded = false,
+    this.revision = 0,
+    this.onChanged,
   });
   final TemplateRepository repository;
-  final bool picking;
+  final bool picking, embedded;
+  final int revision;
+  final Future<void> Function()? onChanged;
   @override
   State<TemplateLibrary> createState() => _TemplateLibraryState();
 }
@@ -44,6 +49,12 @@ class _TemplateLibraryState extends State<TemplateLibrary> {
   void initState() {
     super.initState();
     _run(_refresh);
+  }
+
+  @override
+  void didUpdateWidget(TemplateLibrary oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.revision != oldWidget.revision) _run(_refresh);
   }
 
   Future<void> _refresh() async {
@@ -95,6 +106,7 @@ class _TemplateLibraryState extends State<TemplateLibrary> {
     await _run(() async {
       await widget.repository.rename(entry.id, name);
       await _refresh();
+      await widget.onChanged?.call();
     });
   }
 
@@ -127,6 +139,7 @@ class _TemplateLibraryState extends State<TemplateLibrary> {
     await _run(() async {
       await widget.repository.delete(entry.id);
       await _refresh();
+      await widget.onChanged?.call();
     });
   }
 
@@ -190,12 +203,14 @@ class _TemplateLibraryState extends State<TemplateLibrary> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_busy,
+    canPop: widget.embedded || !_busy,
     child: Scaffold(
-      appBar: AppBar(
-        title: Text(widget.picking ? 'Choose template' : 'Templates'),
-        automaticallyImplyLeading: !_busy,
-      ),
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              title: Text(widget.picking ? 'Choose template' : 'Templates'),
+              automaticallyImplyLeading: !_busy,
+            ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(

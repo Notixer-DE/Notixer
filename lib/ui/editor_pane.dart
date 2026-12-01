@@ -139,6 +139,10 @@ class EditorPaneState extends State<EditorPane> {
       return false;
     }
     if (query.isNotEmpty) {
+      setState(() {
+        _searchText.text = query;
+        _showSearch = true;
+      });
       await viewer.search(
         query,
         options: const PdfSearchOptions(searchAnnotations: false),

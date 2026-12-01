@@ -2592,14 +2592,16 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                               selectedIcon: const Icon(Icons.file_copy),
                               onPressed: () => _toggleNoteList(desktop),
                             ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _session.note.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          if (!DocumentTabsChrome.visible(context)) ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _session.note.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                       actions: [
