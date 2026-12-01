@@ -233,6 +233,7 @@ class _StudyPageState extends State<StudyPage> {
   List<String> _errors = [];
   bool _loading = false, _opening = false;
   bool _ratingCard = false;
+  (String, FlashcardReview)? _lastCardRating;
   int _total = 0;
   Timer? _timer;
   DateTime get _now => (widget.clock ?? DateTime.now)();
@@ -415,6 +416,18 @@ class _StudyPageState extends State<StudyPage> {
       rating,
       profile: deck.profile,
     );
+    await _saveCardEvent(repository, note, bytes, deck, review);
+    _lastCardRating = (note.id, review);
+    return true;
+  }
+
+  Future<void> _saveCardEvent(
+    LocalNotebookRepository repository,
+    Notebook note,
+    Uint8List bytes,
+    FlashcardDeck deck,
+    FlashcardReview review,
+  ) async {
     final updated = deck.withReviews([...deck.reviews, review]);
     final saved = await repository.saveFlashcardDeck(
       note,
@@ -422,7 +435,56 @@ class _StudyPageState extends State<StudyPage> {
       previous: bytes,
     );
     _index._decks[note.id] = await _indexStudyDeck(saved, updated);
-    return true;
+  }
+
+  Future<void> _undoCardRating() async {
+    final last = _lastCardRating;
+    final repository = widget.repository;
+    if (_opening ||
+        _loading ||
+        last == null ||
+        repository is! LocalNotebookRepository) {
+      return;
+    }
+    final (noteId, review) = last;
+    setState(() => _opening = true);
+    try {
+      final note = (await repository.list())
+          .where((note) => note.id == noteId && note.isFlashcardDeck)
+          .firstOrNull;
+      if (note == null) {
+        _lastCardRating = null;
+        throw StateError('The deck was removed.');
+      }
+      final bytes = await repository.load(noteId);
+      final (_, deck) = await decodeFlashcardDeck(bytes);
+      if (deck.reviews.any((event) => event.id == review.id) &&
+          !deck.reviews.any((event) => event.undoes == review.id)) {
+        await _saveCardEvent(
+          repository,
+          note,
+          bytes,
+          deck,
+          FlashcardReview.undo(
+            LocalNotebookRepository.newId(),
+            _now.toUtc(),
+            review,
+          ),
+        );
+      }
+      _lastCardRating = null;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not undo the card rating: $error')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _opening = false);
+        await _load();
+      }
+    }
   }
 
   @override
@@ -436,6 +498,12 @@ class _StudyPageState extends State<StudyPage> {
     appBar: AppBar(
       title: const Text('Study today'),
       actions: [
+        if (_lastCardRating != null)
+          IconButton(
+            tooltip: 'Undo last card rating',
+            onPressed: _loading || _opening ? null : _undoCardRating,
+            icon: const Icon(Icons.undo),
+          ),
         IconButton(
           tooltip: 'Reload reviews',
           onPressed: _loading || _opening ? null : _load,

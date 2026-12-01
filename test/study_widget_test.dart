@@ -303,7 +303,7 @@ void main() {
   );
 
   testWidgets(
-    'rating a card advances the shared queue to the original PDF cover',
+    'the mixed queue advances to the PDF and can undo the card rating',
     (tester) async {
       final deck = await tester.runAsync(() async {
         final note = await createFlashcardDeck(repo, 'Biology');
@@ -341,12 +341,51 @@ void main() {
       );
       final editor = tester.widget<EditorPage>(find.byType(EditorPage));
       expect(editor.initialTapeId, session.tapes.single.id);
+      final deckId = deck!.id;
       final saved = await tester.runAsync(
         () async => FlashcardDeck.fromDocument(
-          MarkdownDocument.decode(await repo.load(deck!.id)),
+          MarkdownDocument.decode(await repo.load(deckId)),
         ),
       );
-      expect(saved!.reviews.single.rating?.name, 'good');
+      final rating = saved!.reviews.single;
+      expect(rating.rating, fsrs.Rating.good);
+      await tester.runAsync(() async {
+        final latest = (await repo.list()).singleWhere(
+          (doc) => doc.id == deckId,
+        );
+        await repo.save(
+          latest,
+          FlashcardDeck([
+            FlashcardNote(
+              id: 'flashcard',
+              kind: FlashcardKind.basic,
+              prompt: 'Which pigment absorbs light?',
+              answer: 'Chlorophyll a',
+            ),
+          ], reviews: saved.reviews).toDocument().encode(),
+        );
+      });
+      await tester.tap(find.byTooltip('Back to library'));
+      final undo = find.byTooltip('Undo last card rating');
+      final undoButton = find.widgetWithIcon(IconButton, Icons.undo);
+      await waitStudyIo(
+        tester,
+        () =>
+            undo.evaluate().isNotEmpty &&
+            tester.widget<IconButton>(undoButton).onPressed != null,
+      );
+      await tester.tap(undo);
+      await waitStudyIo(tester, () => question.evaluate().isNotEmpty);
+      expect(undo, findsNothing);
+      final restored = await tester.runAsync(
+        () async => FlashcardDeck.fromDocument(
+          MarkdownDocument.decode(await repo.load(deckId)),
+        ),
+      );
+      expect(restored!.notes.single.answer, 'Chlorophyll a');
+      expect(restored.reviews, hasLength(2));
+      expect(restored.reviews.last.undoes, rating.id);
+      expect(FlashcardStudy(restored.reviews).due(rating.cardId), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
