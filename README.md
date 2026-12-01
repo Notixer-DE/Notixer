@@ -2,7 +2,7 @@
 
 Notixer is an offline-first notes and knowledge management app for Android, Linux and Windows. It combines handwriting, PDF annotations, Markdown, quick to-dos and study tools, with optional self-hosted end-to-end encrypted sync.
 
-**Platforms:** Android 8 or later (API 26), Debian 13 (amd64), and Windows (x64). iOS and iPadOS builds require Apple signing and provisioning for device installation.
+**Platforms:** Android 8 or later (API 26), Debian 13 (amd64), and Windows (x64).
 
 > [!NOTE]
 > This project was developed with AI assistance. Review the code, features and configuration before relying on it for production use. Keep external backups of important notes.
@@ -116,7 +116,7 @@ See the [workspace walkthrough and acceptance checklist](docs/workspace.md) for 
 
 ## Install and build
 
-Download Android APKs, Debian packages, Windows ZIPs, unsigned iOS builds and checksums from [GitHub Releases](https://github.com/Notixer-DE/Notixer/releases/latest). See [iOS and iPadOS builds](docs/apple-builds.md) for signing and installation details.
+Download Android APKs, Debian packages, Windows ZIPs and checksums from [GitHub Releases](https://github.com/Notixer-DE/Notixer/releases/latest).
 
 Use Flutter **3.44.0** / Dart **3.12**:
 
