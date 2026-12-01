@@ -35,11 +35,13 @@ final _clozeGroup = RegExp(
   r'\{\{c([0-9]+)::([^{}]*)\}\}',
   caseSensitive: false,
 );
+final _assetName = RegExp(r'^assets/[0-9a-f]{64}\.([a-z0-9]{2,5})$');
+final _whitespace = RegExp(r'\s');
+
+typedef _Cloze = ({int group, int start, int end, String text, String hint});
 
 MediaFormat? flashcardAssetFormat(String name) {
-  final match = RegExp(
-    r'^assets/[0-9a-f]{64}\.([a-z0-9]{2,5})$',
-  ).firstMatch(name);
+  final match = _assetName.firstMatch(name);
   final format = match == null ? null : MediaFormat.of(match[1]!);
   return format?.kind == 'video' ? null : format;
 }
@@ -76,11 +78,10 @@ class FlashcardNote {
         (externalId != null &&
             (externalId!.isEmpty ||
                 externalId!.length > 160 ||
-                RegExp(r'\s').hasMatch(externalId!))) ||
+                _whitespace.hasMatch(externalId!))) ||
         this.tags.length > 64 ||
         this.tags.any(
-          (tag) =>
-              tag.isEmpty || tag.length > 80 || RegExp(r'\s').hasMatch(tag),
+          (tag) => tag.isEmpty || tag.length > 80 || _whitespace.hasMatch(tag),
         ) ||
         (kind != FlashcardKind.cloze &&
             answer.trim().isEmpty &&
@@ -98,7 +99,16 @@ class FlashcardNote {
       throw const FormatException('Invalid or too many card attachments.');
     }
     if (kind == FlashcardKind.cloze) {
-      _readClozes(prompt);
+      _clozes = _readClozes(prompt);
+      _groups = _clozes.map((cloze) => cloze.group).toSet().toList()..sort();
+      if (_groups.length > 32) {
+        throw const FormatException(
+          'Use at most 32 distinct cloze groups per learning item.',
+        );
+      }
+    } else {
+      _clozes = const [];
+      _groups = const [];
     }
   }
 
@@ -108,9 +118,17 @@ class FlashcardNote {
   final String? externalId;
   final List<String> tags;
   final List<String> promptAssets, answerAssets;
+  late final List<_Cloze> _clozes;
+  late final List<int> _groups;
+  late final List<Flashcard> cards = List.unmodifiable(_buildCards());
 
-  static List<({int group, int start, int end, String text, String hint})>
-  _readClozes(String text) {
+  int get cardCount => switch (kind) {
+    FlashcardKind.basic => 1,
+    FlashcardKind.reverse => 2,
+    FlashcardKind.cloze => _groups.length,
+  };
+
+  static List<_Cloze> _readClozes(String text) {
     final clozes = _clozeGroup.allMatches(text).map((match) {
       final group = int.tryParse(match[1]!);
       final fields = match[2]!.split('::');
@@ -140,7 +158,7 @@ class FlashcardNote {
     return clozes;
   }
 
-  List<Flashcard> get cards {
+  List<Flashcard> _buildCards() {
     if (kind != FlashcardKind.cloze) {
       return [
         (
@@ -162,11 +180,10 @@ class FlashcardNote {
           ),
       ];
     }
-    final clozes = _readClozes(prompt);
     String render(int? hidden) {
       final output = StringBuffer();
       var previous = 0;
-      for (final cloze in clozes) {
+      for (final cloze in _clozes) {
         output.write(prompt.substring(previous, cloze.start));
         output.write(
           cloze.group != hidden
@@ -180,13 +197,16 @@ class FlashcardNote {
       return (output..write(prompt.substring(previous))).toString();
     }
 
+    final visibleAnswer = render(null);
+    final completeAnswer = answer.isEmpty
+        ? visibleAnswer
+        : '$visibleAnswer\n\n$answer';
     return [
-      for (final group
-          in clozes.map((cloze) => cloze.group).toSet().toList()..sort())
+      for (final group in _groups)
         (
           id: '$id:cloze:$group',
           prompt: render(group),
-          answer: answer.isEmpty ? render(null) : '${render(null)}\n\n$answer',
+          answer: completeAnswer,
           hint: hint,
           promptAssets: promptAssets,
           answerAssets: answerAssets,
@@ -271,6 +291,9 @@ Future<(MarkdownDocument, FlashcardDeck)> decodeFlashcardDeck(
   return (document, FlashcardDeck.fromDocument(document));
 }, debugName: 'noter:decode-flashcard-deck');
 
+Future<MarkdownDocument> buildFlashcardDocument(FlashcardDeck deck) =>
+    Isolate.run(deck.toDocument, debugName: 'noter:build-flashcard-deck');
+
 Future<Uint8List> remapFlashcardSources(
   Uint8List bytes,
   Map<String, String> noteIds,
@@ -301,15 +324,16 @@ class FlashcardDeck {
     Map<String, Uint8List> assets = const {},
     this.profile = FlashcardProfile.standard,
   }) : notes = List.unmodifiable(notes),
-       reviews = List.unmodifiable(reviews) {
-    if (this.reviews.map((review) => review.id).toSet().length !=
-        this.reviews.length) {
-      throw const FormatException('The deck contains duplicate reviews.');
-    }
+       reviews = _validatedReviews(reviews) {
     if (this.notes.length > 10000 ||
         this.notes.map((note) => note.id).toSet().length != this.notes.length) {
       throw const FormatException(
         'The deck contains too many or duplicate learning items.',
+      );
+    }
+    if (this.notes.fold(0, (total, note) => total + note.cardCount) > 50000) {
+      throw const FormatException(
+        'A deck supports up to 50,000 generated cards.',
       );
     }
     final references = {
@@ -336,6 +360,27 @@ class FlashcardDeck {
     }
     this.assets = Map.unmodifiable(included);
   }
+
+  FlashcardDeck._withReviews(
+    FlashcardDeck original,
+    Iterable<FlashcardReview> reviews,
+  ) : notes = original.notes,
+      reviews = _validatedReviews(reviews),
+      profile = original.profile,
+      assets = original.assets;
+
+  static List<FlashcardReview> _validatedReviews(
+    Iterable<FlashcardReview> reviews,
+  ) {
+    final events = List<FlashcardReview>.unmodifiable(reviews);
+    if (events.map((review) => review.id).toSet().length != events.length) {
+      throw const FormatException('The deck contains duplicate reviews.');
+    }
+    return events;
+  }
+
+  FlashcardDeck withReviews(Iterable<FlashcardReview> reviews) =>
+      FlashcardDeck._withReviews(this, reviews);
   static const _asset = 'assets/notixer-flashcard-deck.json';
   static const reviewHistoryAsset = 'assets/notixer-flashcard-reviews.json';
   final List<FlashcardNote> notes;

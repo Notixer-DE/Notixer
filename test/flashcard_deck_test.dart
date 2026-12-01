@@ -93,6 +93,18 @@ void main() {
     );
   });
 
+  test('cloze generation is bounded before rendering card faces', () {
+    expect(
+      () => FlashcardNote(
+        id: 'cloze',
+        kind: FlashcardKind.cloze,
+        prompt: List.generate(33, (i) => '{{c${i + 1}::text}}').join(' '),
+        answer: '',
+      ),
+      throwsFormatException,
+    );
+  });
+
   test(
     'FSRS review replay is time-ordered, deterministic and isolated by card',
     () {

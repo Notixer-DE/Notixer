@@ -46,6 +46,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
   FlashcardDeck? _deck;
   FlashcardDeck? _scheduledDeck;
   FlashcardStudy? _studySchedule;
+  Future<bool>? _pendingEdit;
   late Uint8List _storedBytes = widget.bytes;
   FlashcardNote? _selected;
   late String _anchor = widget.initialAnchor;
@@ -68,7 +69,7 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     final tab = widget.tabController;
     tab?.attach(
       this,
-      save: () async => await _session?.save() ?? true,
+      save: _saveBeforeClose,
       anchor: (anchor) async {
         _anchor = anchor;
         if (_deck case final deck?) {
@@ -80,11 +81,17 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     );
     tab?.commandFor = (action) => switch (action) {
       AppShortcut.save => () async {
-        await _session?.save();
+        await _saveBeforeClose();
       },
       _ => null,
     };
     tab?.refreshMetadata = _refreshDeck;
+  }
+
+  Future<bool> _saveBeforeClose() async {
+    final pending = _pendingEdit;
+    if (pending != null) return pending;
+    return await _session?.save() ?? true;
   }
 
   Future<void> _load() async {
@@ -169,21 +176,46 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
     Iterable<FlashcardReview>? reviews,
     Map<String, Uint8List>? assets,
     FlashcardProfile? profile,
-  }) async {
+  }) {
     final session = _session;
-    if (_busy || session == null) return false;
+    if (_busy || session == null) return Future.value(false);
+    return _pendingEdit = _persistEdit(
+      session,
+      notes,
+      reviews: reviews,
+      assets: assets,
+      profile: profile,
+    ).whenComplete(() => _pendingEdit = null);
+  }
+
+  Future<bool> _persistEdit(
+    MarkdownSession session,
+    Iterable<FlashcardNote> notes, {
+    Iterable<FlashcardReview>? reviews,
+    Map<String, Uint8List>? assets,
+    FlashcardProfile? profile,
+  }) async {
     setState(() {
       _error = null;
       _busy = true;
     });
     try {
-      final updated = FlashcardDeck(
-        notes,
-        reviews: reviews ?? _deck!.reviews,
-        assets: assets ?? _deck!.assets,
-        profile: profile ?? _deck!.profile,
-      );
-      if (!await session.saveDocument(updated.toDocument())) {
+      final current = _deck!;
+      final updated =
+          identical(notes, current.notes) &&
+              reviews != null &&
+              assets == null &&
+              profile == null
+          ? current.withReviews(reviews)
+          : FlashcardDeck(
+              notes,
+              reviews: reviews ?? current.reviews,
+              assets: assets ?? current.assets,
+              profile: profile ?? current.profile,
+            );
+      final document = await buildFlashcardDocument(updated);
+      if (!mounted) return false;
+      if (!await session.saveDocument(document)) {
         if (mounted) setState(() => _error = session.error);
         return false;
       }

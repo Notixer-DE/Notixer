@@ -88,6 +88,8 @@ After a successful save, reviewing advances to the next due cover. The global st
 
 Flashcard reviews are stored as replayable events. Parallel reviews merge during library sync, and editing card content on one device can coexist with rating it on another. Older Notixer versions can store the native deck as Markdown. Update all devices before editing or reviewing synced decks to use the flashcard conflict handling.
 
+Run `flutter test test/flashcard_benchmark_test.dart` to measure a 10,000-card archive with 1,000 ratings and deduplicated image attachments. The benchmark reports encode, decode and queue preparation times on the machine running the test.
+
 ## Templates
 
 Save a page or an entire notebook as a local template. Cornell notes, Meeting and Weekly planner are included as starter templates. Each use creates an independent copy without folder, tags or study progress. Custom templates participate in full-library sync. Built-in starter templates are supplied with the app on every device.

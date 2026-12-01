@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:isolate';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../data/flashcard_deck.dart';
 import '../data/flashcard_study.dart';
@@ -60,6 +62,21 @@ class _IndexedDeck {
   }
 }
 
+Future<_IndexedDeck> _loadStudyDeck(Notebook note, Uint8List bytes) =>
+    Isolate.run(
+      () => _IndexedDeck(
+        note,
+        FlashcardDeck.fromDocument(MarkdownDocument.decode(bytes)),
+      ),
+      debugName: 'noter:load-study-deck',
+    );
+
+Future<_IndexedDeck> _indexStudyDeck(Notebook note, FlashcardDeck deck) =>
+    Isolate.run(
+      () => _IndexedDeck(note, deck),
+      debugName: 'noter:index-study-deck',
+    );
+
 Future<(List<StudyItem>, List<String>, int)> loadStudyQueue(
   NotebookRepository repository,
   DateTime clock, {
@@ -101,9 +118,9 @@ class _StudyIndex {
               decks[note.id] = cached;
             } else {
               final bytes = await repository.load(note.id);
-              final (_, deck) = await decodeFlashcardDeck(bytes);
+              final deck = await _loadStudyDeck(note, bytes);
               if (cancelled?.call() == true) return;
-              decks[note.id] = _IndexedDeck(note, deck);
+              decks[note.id] = deck;
             }
             continue;
           }
@@ -337,8 +354,8 @@ class _StudyPageState extends State<StudyPage> {
       return false;
     }
     final bytes = await repository.load(note.id);
-    final (_, deck) = await decodeFlashcardDeck(bytes);
-    final current = _IndexedDeck(note, deck);
+    final current = await _loadStudyDeck(note, bytes);
+    final deck = current.deck;
     _index.decks[note.id] = current;
     final card = current
         .due(_now)
@@ -368,18 +385,13 @@ class _StudyPageState extends State<StudyPage> {
       rating,
       profile: deck.profile,
     );
-    final updated = FlashcardDeck(
-      deck.notes,
-      reviews: [...deck.reviews, review],
-      assets: deck.assets,
-      profile: deck.profile,
-    );
+    final updated = deck.withReviews([...deck.reviews, review]);
     final saved = await repository.saveFlashcardDeck(
       note,
-      await encodeMarkdownAsync(updated.toDocument()),
+      await encodeMarkdownAsync(await buildFlashcardDocument(updated)),
       previous: bytes,
     );
-    _index.decks[note.id] = _IndexedDeck(saved, updated);
+    _index.decks[note.id] = await _indexStudyDeck(saved, updated);
     return true;
   }
 
