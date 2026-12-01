@@ -46,6 +46,44 @@ class _SyncPageState extends State<SyncPage> {
     return note != null && widget.controller.includesNote(note) ? note : null;
   }
 
+  Future<void> _editDeviceName() async {
+    final sync = widget.controller;
+    final initial = await sync.readDeviceName();
+    if (!mounted || sync.error != null || !sync.enabled) return;
+    var name = initial ?? '';
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Device name'),
+        content: TextFormField(
+          initialValue: name,
+          autofocus: true,
+          maxLength: 80,
+          decoration: const InputDecoration(
+            labelText: 'Name',
+            helperText: 'Visible in sync administration and Live Canvas.',
+            helperMaxLines: 2,
+          ),
+          onChanged: (value) => name = value,
+          onFieldSubmitted: (_) => Navigator.pop(context, name.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, name.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (chosen != null && mounted) {
+      await sync.setDeviceName(chosen.isEmpty ? null : chosen);
+    }
+  }
+
   Future<void> _scanPairing() async {
     final sync = widget.controller;
     if (sync.busy) return;
@@ -462,6 +500,12 @@ class _SyncPageState extends State<SyncPage> {
                           ),
                         ),
                       ],
+                      ListTile(
+                        leading: const Icon(Icons.devices_outlined),
+                        title: const Text('Device name'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: sync.busy ? null : _editDeviceName,
+                      ),
                       SwitchListTile.adaptive(
                         title: const Text('Automatic sync'),
                         subtitle: const Text(

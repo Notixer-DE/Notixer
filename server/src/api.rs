@@ -135,6 +135,7 @@ pub(crate) fn valid_id(s: &str) -> bool {
 pub(crate) struct Identity {
     pub(crate) account: String,
     pub(crate) device: String,
+    pub(crate) device_name: Option<String>,
 }
 pub(crate) async fn authenticate(
     db: &DatabaseConnection,
@@ -148,12 +149,13 @@ pub(crate) async fn authenticate(
         .ok_or(ApiError(StatusCode::UNAUTHORIZED))?;
     let hash = hex::encode(Sha256::digest(token.as_bytes()));
     let row = db.query_one_raw(stmt(
-        "SELECT account_id::text AS account, id::text AS device FROM devices WHERE token_hash=$1 AND NOT revoked",
+        "SELECT account_id::text AS account, id::text AS device, display_name FROM devices WHERE token_hash=$1 AND NOT revoked",
         vec![hash.into()],
     )).await?.ok_or(ApiError(StatusCode::UNAUTHORIZED))?;
     Ok(Identity {
         account: row.try_get("", "account")?,
         device: row.try_get("", "device")?,
+        device_name: row.try_get("", "display_name")?,
     })
 }
 
@@ -188,6 +190,7 @@ pub(crate) fn routes() -> DocumentedRoutes {
     DocumentedRoutes::new()
         .add(routes!(health))
         .add(routes!(session))
+        .add(routes!(set_device_name))
         .add(routes!(key_check))
         .add(routes!(missing_blobs))
         .add(routes!(upload, download))
@@ -204,6 +207,7 @@ struct SessionInfo {
     version: u32,
     account: String,
     device: String,
+    device_name: Option<String>,
     cursor: i64,
     key_check: Option<String>,
 }
@@ -262,9 +266,47 @@ async fn session(
         version: 1,
         account: who.account,
         device: who.device,
+        device_name: who.device_name,
         cursor: row.try_get("", "cursor")?,
         key_check: row.try_get("", "key_check")?,
     }))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct DeviceName {
+    #[schema(max_length = 80)]
+    name: Option<String>,
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/device/name", tag = "Sync",
+    summary = "Set or clear the display name for this device",
+    security(("device_token" = [])),
+    request_body = DeviceName,
+    responses((status = 204, description = "Device name saved"), (status = 400, body = crate::openapi::ErrorBody), (status = 401, body = crate::openapi::ErrorBody))
+)]
+async fn set_device_name(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Json(input): Json<DeviceName>,
+) -> ApiResult<StatusCode> {
+    let who = authenticate(&ctx.db, &headers).await?;
+    let name = input
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    if name.is_some_and(|name| name.chars().count() > 80 || name.chars().any(char::is_control)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST));
+    }
+    let tx = lock_account(&ctx.db, &who).await?;
+    tx.execute_raw(stmt(
+        "UPDATE devices SET display_name=$1 WHERE id=$2::uuid",
+        vec![name.map(str::to_owned).into(), who.device.into()],
+    ))
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize, ToSchema)]

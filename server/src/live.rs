@@ -96,6 +96,7 @@ impl LiveRooms {
 
 struct Room {
     owner: String,
+    host_name: Option<String>,
     account: String,
     expires: Instant,
     publisher: watch::Sender<Option<(Uuid, bool)>>,
@@ -163,6 +164,8 @@ pub(crate) struct LiveBroadcast {
 pub(crate) struct LiveSession {
     id: String,
     host_device: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host_name: Option<String>,
 }
 
 fn private_headers() -> [(header::HeaderName, HeaderValue); 1] {
@@ -193,6 +196,7 @@ pub(crate) async fn list(
         .map(|(id, room)| LiveSession {
             id: id.clone(),
             host_device: room.owner.clone(),
+            host_name: room.host_name.clone(),
         })
         .collect::<Vec<_>>();
     Ok((private_headers(), Json(sessions)))
@@ -225,6 +229,7 @@ pub(crate) async fn create(
     let id = random_id();
     let room = Arc::new(Room {
         owner,
+        host_name: who.device_name,
         account: who.account,
         expires: Instant::now() + SESSION_AGE,
         publisher: watch::channel(None).0,

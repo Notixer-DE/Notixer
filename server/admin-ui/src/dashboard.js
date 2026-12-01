@@ -198,6 +198,57 @@ export function setupDashboard() {
     }
   }
 
+  const quotaDraft = ref(null);
+  const savingQuota = ref(false);
+  const quotaError = ref('');
+
+  function editQuota(account) {
+    quotaError.value = '';
+    quotaDraft.value = {
+      id: account.id,
+      quota_bytes: account.quota_bytes,
+      max_revisions: account.max_revisions,
+    };
+  }
+
+  async function saveQuota() {
+    const draft = quotaDraft.value;
+    if (!draft || savingQuota.value) return;
+    if (![draft.quota_bytes, draft.max_revisions].every(
+      value => Number.isSafeInteger(value) && value > 0
+    )) {
+      quotaError.value = 'Enter positive whole numbers for both limits.';
+      return;
+    }
+    savingQuota.value = true;
+    quotaError.value = '';
+    try {
+      const response = await sessionFetch(`/admin/api/accounts/${draft.id}/quota`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          quota_bytes: draft.quota_bytes,
+          max_revisions: draft.max_revisions,
+        }),
+      });
+      if (!response) {
+        quotaDraft.value = null;
+        return;
+      }
+      if (!response.ok) {
+        quotaError.value = 'Could not save this account’s limits.';
+        return;
+      }
+      quotaDraft.value = null;
+      await loadAccounts();
+      showToast('Account limits saved');
+    } catch (error) {
+      quotaError.value = 'Could not reach the server. Try again.';
+    } finally {
+      savingQuota.value = false;
+    }
+  }
+
   async function revokeDevice(deviceId) {
     if (!confirm('Revoke this device? It will no longer be able to sync.')) {
       return;
@@ -375,6 +426,11 @@ export function setupDashboard() {
     createAccount,
     deleteAccount,
     addDevice,
+    editQuota,
+    saveQuota,
+    quotaDraft,
+    savingQuota,
+    quotaError,
     pairingAccount,
     openPairing,
     closePairing,
