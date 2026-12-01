@@ -27,6 +27,11 @@ part 'knowledge_index.dart';
 
 typedef KnowledgeDestination = ({Notebook note, String anchor});
 
+String pdfSourceAnchor(int page, String quote) {
+  final search = quote.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return 'page=$page&quote=${Uri.encodeComponent(_sliceText(search, 0, search.length.clamp(0, 160)))}';
+}
+
 /// Journal identity survives renaming titles/tags and restoring linked copies.
 String? journalEntryDate(Notebook note) {
   if (!note.isMarkdown) return null;
@@ -858,9 +863,7 @@ class KnowledgeStore {
       modified: now,
       tags: const ['Inbox', 'Source'],
     );
-    final search = quote.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final fragment =
-        'page=$page&quote=${Uri.encodeComponent(_sliceText(search, 0, search.length.clamp(0, 160)))}';
+    final fragment = pdfSourceAnchor(page, quote);
     final href = '${MarkdownLibrary.linkTo(note, source)}#$fragment';
     final text =
         '${quote.trim().split('\n').map((line) => '> $line').join('\n')}\n\n[${markdownLabel(source.title)} · Page $page](<$href>)\n\n## Notes\n\n';

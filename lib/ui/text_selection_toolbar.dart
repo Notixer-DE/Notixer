@@ -14,10 +14,12 @@ class NoterTextSelectionOverlay extends StatefulWidget {
     required this.viewer,
     required this.editing,
     this.onCreateSourceNote,
+    this.onCreateFlashcard,
   });
   final PdfViewerController viewer;
   final PdfEditingController editing;
   final VoidCallback? onCreateSourceNote;
+  final VoidCallback? onCreateFlashcard;
   @override
   State<NoterTextSelectionOverlay> createState() =>
       _NoterTextSelectionOverlayState();
@@ -62,6 +64,7 @@ class _NoterTextSelectionOverlayState extends State<NoterTextSelectionOverlay> {
                   viewer: widget.viewer,
                   editing: widget.editing,
                   onCreateSourceNote: widget.onCreateSourceNote,
+                  onCreateFlashcard: widget.onCreateFlashcard,
                 ),
               ),
             ],
@@ -95,11 +98,13 @@ class NoterTextSelectionToolbar extends StatefulWidget {
     required this.viewer,
     required this.editing,
     this.onCreateSourceNote,
+    this.onCreateFlashcard,
   });
 
   final PdfViewerController viewer;
   final PdfEditingController editing;
   final VoidCallback? onCreateSourceNote;
+  final VoidCallback? onCreateFlashcard;
 
   @override
   State<NoterTextSelectionToolbar> createState() =>
@@ -217,6 +222,12 @@ class _NoterTextSelectionToolbarState extends State<NoterTextSelectionToolbar> {
                     tooltip: 'Create linked source note',
                     onPressed: widget.onCreateSourceNote,
                     icon: const Icon(Icons.add_link, size: 20),
+                  ),
+                if (widget.onCreateFlashcard != null)
+                  IconButton(
+                    tooltip: 'Create flashcard from selection',
+                    onPressed: widget.onCreateFlashcard,
+                    icon: const Icon(Icons.style_outlined, size: 20),
                   ),
                 IconButton(
                   tooltip: 'Copy text',

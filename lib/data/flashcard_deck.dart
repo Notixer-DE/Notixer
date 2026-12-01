@@ -308,6 +308,7 @@ Future<Notebook> createFlashcardDeck(
   LocalNotebookRepository repository,
   String title, {
   NotebookPlacement placement = const NotebookPlacement(),
+  Iterable<FlashcardNote> notes = const [],
 }) {
   final id = LocalNotebookRepository.newId();
   final now = DateTime.now();
@@ -322,6 +323,6 @@ Future<Notebook> createFlashcardDeck(
         linkPath: '${Notebook.flashcardDeckDirectory}/$id.md',
       ),
     ),
-    FlashcardDeck(const []).toDocument().encode(),
+    FlashcardDeck(notes).toDocument().encode(),
   );
 }

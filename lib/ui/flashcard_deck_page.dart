@@ -11,6 +11,7 @@ import '../data/markdown_document.dart';
 import '../data/markdown_session.dart';
 import '../data/notebook.dart';
 import 'document_tab.dart';
+import 'flashcard_capture_dialog.dart';
 import 'flashcard_review_dialog.dart';
 import 'workspace_chrome.dart';
 
@@ -417,6 +418,16 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
           child: ListTile(
             title: Text(card.prompt),
             subtitle: SelectableText(card.answer),
+          ),
+        ),
+      if (note.source case final source?)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () =>
+                openFlashcardSource(context, widget.repository, source),
+            icon: const Icon(Icons.link),
+            label: const Text('Open original source'),
           ),
         ),
       Align(
