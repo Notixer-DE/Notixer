@@ -1,9 +1,13 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fsrs/fsrs.dart' as fsrs;
 import 'package:noter/data/document_session.dart';
 import 'package:noter/data/flashcard_deck.dart';
+import 'package:noter/data/flashcard_profile.dart';
+import 'package:noter/data/flashcard_study.dart';
 import 'package:noter/data/learning.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
@@ -12,6 +16,7 @@ import 'package:noter/editor/operations.dart';
 import 'package:noter/ui/editor.dart';
 import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/study_page.dart';
+import 'package:noter/ui/workspace_today.dart';
 import 'package:pdf_document/pdf_document.dart'
     show PdfAnnotationEditing, PdfRect;
 
@@ -27,6 +32,18 @@ Future<void> waitStudyIo(WidgetTester tester, bool Function() done) async {
     }
   }
   fail('Study operation did not complete.');
+}
+
+class _CountingRepository extends LocalNotebookRepository {
+  _CountingRepository(super.directory);
+
+  int loads = 0;
+
+  @override
+  Future<Uint8List> load(String id) {
+    loads++;
+    return super.load(id);
+  }
 }
 
 void main() {
@@ -422,6 +439,84 @@ void main() {
         1,
       );
       await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Today shows items as they become due without reopening their files',
+    (tester) async {
+      final todayRepository = _CountingRepository(root);
+      await tester.runAsync(() async {
+        await session.rateTape(session.tapes.single.id, ReviewRating.again);
+        final note = await createFlashcardDeck(repo, 'Vocabulary');
+        await repo.save(
+          note,
+          FlashcardDeck(
+            [
+              FlashcardNote(
+                id: 'item',
+                kind: FlashcardKind.basic,
+                prompt: 'Question',
+                answer: 'Answer',
+              ),
+              FlashcardNote(
+                id: 'later',
+                kind: FlashcardKind.basic,
+                prompt: 'Question for the next study day',
+                answer: 'Other answer',
+              ),
+            ],
+            reviews: [
+              FlashcardReview('first', 'item:forward', now, fsrs.Rating.again),
+            ],
+            profile: FlashcardProfile.fromJson({
+              ...FlashcardProfile.standard.toJson(),
+              'newPerDay': 1,
+            }),
+          ).toDocument().encode(),
+        );
+      });
+      var clock = now;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WorkspaceToday(
+            repository: todayRepository,
+            current: true,
+            revision: 0,
+            recentIds: const [],
+            onOpen: (_) {},
+            onCreateFile: () {},
+            onImportFile: () {},
+            onTasks: () {},
+            onStudy: () async {},
+            onJournal: ({required addEntry}) {},
+            onChangeTask: (_) async {},
+            changeDocumentTask: (_) async => null,
+            reviewClock: () => clock,
+          ),
+        ),
+      );
+      await waitStudyIo(
+        tester,
+        () => find.text('0 reviews due').evaluate().isNotEmpty,
+      );
+      final loads = todayRepository.loads;
+      expect(loads, greaterThanOrEqualTo(2));
+      clock = now.add(const Duration(minutes: 1));
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('1 review due'), findsOneWidget);
+      clock = now.add(const Duration(minutes: 10));
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('2 reviews due'), findsOneWidget);
+      final local = clock.toLocal();
+      clock = DateTime(local.year, local.month, local.day + 1);
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('3 reviews due'), findsOneWidget);
+      expect(todayRepository.loads, loads);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

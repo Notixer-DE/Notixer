@@ -190,12 +190,18 @@ class FlashcardStudy {
   DateTime preview(String cardId, fsrs.Rating rating, DateTime at) =>
       _next(cardId, rating, at, profile).due;
 
-  List<String> dueCards(Iterable<String> cardIds, DateTime now) {
+  (DateTime start, DateTime end) studyDay(DateTime now) {
     final today = now.toLocal();
     final hour = profile.dayStartHour;
     final day = today.hour < hour ? today.day - 1 : today.day;
-    final start = DateTime(today.year, today.month, day, hour);
-    final tomorrow = DateTime(today.year, today.month, day + 1, hour);
+    return (
+      DateTime(today.year, today.month, day, hour),
+      DateTime(today.year, today.month, day + 1, hour),
+    );
+  }
+
+  List<String> dueCards(Iterable<String> cardIds, DateTime now) {
+    final (start, tomorrow) = studyDay(now);
     bool todayOnly(DateTime value) =>
         !value.isBefore(start) && value.isBefore(tomorrow);
     final valid = cardIds.toSet();

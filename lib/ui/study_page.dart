@@ -55,10 +55,37 @@ class _IndexedDeck {
   final FlashcardDeck deck;
   final FlashcardStudy schedule;
   final List<Flashcard> cards;
+  ({
+    DateTime checkedAt,
+    (DateTime, DateTime) studyDay,
+    DateTime? nextReview,
+    List<Flashcard> due,
+  })?
+  _ready;
 
   Iterable<Flashcard> due(DateTime now) {
+    final day = schedule.studyDay(now);
+    final cached = _ready;
+    if (cached != null &&
+        !now.isBefore(cached.checkedAt) &&
+        cached.studyDay == day &&
+        (cached.nextReview?.isAfter(now) ?? true)) {
+      return cached.due;
+    }
     final queued = schedule.dueCards(cards.map((card) => card.id), now).toSet();
-    return cards.where((card) => queued.contains(card.id));
+    final due = <Flashcard>[];
+    DateTime? next;
+    for (final card in cards) {
+      if (queued.contains(card.id)) due.add(card);
+      final time = schedule.due(card.id);
+      if (time != null &&
+          time.isAfter(now) &&
+          (next == null || time.isBefore(next))) {
+        next = time;
+      }
+    }
+    _ready = (checkedAt: now, studyDay: day, nextReview: next, due: due);
+    return due;
   }
 }
 
@@ -77,35 +104,37 @@ Future<_IndexedDeck> _indexStudyDeck(Notebook note, FlashcardDeck deck) =>
       debugName: 'noter:index-study-deck',
     );
 
-Future<(List<StudyItem>, List<String>, int)> loadStudyQueue(
-  NotebookRepository repository,
-  DateTime clock, {
+Future<StudyQueueIndex> indexStudyQueue(
+  NotebookRepository repository, {
   Future<List<Notebook>>? listing,
   bool Function()? cancelled,
 }) async {
-  final index = _StudyIndex();
-  await index.refresh(repository, listing: listing, cancelled: cancelled);
-  return (index.due(clock), index.errors, index.total);
+  final index = StudyQueueIndex();
+  await index._refresh(repository, listing: listing, cancelled: cancelled);
+  return index;
 }
 
-class _StudyIndex {
-  final documents = <String, (Notebook, List<TapeTarget>)>{};
-  final decks = <String, _IndexedDeck>{};
-  final errors = <String>[];
-  int get total =>
-      documents.values.fold(0, (sum, entry) => sum + entry.$2.length) +
-      decks.values.fold(0, (sum, entry) => sum + entry.cards.length);
+class StudyQueueIndex {
+  final _documents = <String, (Notebook, List<TapeTarget>)>{};
+  final _decks = <String, _IndexedDeck>{};
+  final _errors = <String>[];
+  int get _total =>
+      _documents.values.fold(0, (sum, entry) => sum + entry.$2.length) +
+      _decks.values.fold(0, (sum, entry) => sum + entry.cards.length);
 
-  Future<void> refresh(
+  ({int due, bool incomplete}) summary(DateTime now) =>
+      (due: _pending(now).length, incomplete: _errors.isNotEmpty);
+
+  Future<void> _refresh(
     NotebookRepository repository, {
     Future<List<Notebook>>? listing,
     bool Function()? cancelled,
   }) async {
-    final previous = Map.of(documents);
-    final previousDecks = Map.of(decks);
-    documents.clear();
-    decks.clear();
-    errors.clear();
+    final previous = Map.of(_documents);
+    final previousDecks = Map.of(_decks);
+    _documents.clear();
+    _decks.clear();
+    _errors.clear();
     try {
       final notes = await (listing ?? repository.list());
       for (final note in notes) {
@@ -115,18 +144,18 @@ class _StudyIndex {
           if (note.isFlashcardDeck) {
             final cached = previousDecks[note.id];
             if (cached != null && cached.note.modified == note.modified) {
-              decks[note.id] = cached;
+              _decks[note.id] = cached;
             } else {
               final bytes = await repository.load(note.id);
               final deck = await _loadStudyDeck(note, bytes);
               if (cancelled?.call() == true) return;
-              decks[note.id] = deck;
+              _decks[note.id] = deck;
             }
             continue;
           }
           final cached = previous[note.id];
           if (cached != null && cached.$1.modified == note.modified) {
-            documents[note.id] = (note, cached.$2);
+            _documents[note.id] = (note, cached.$2);
             continue;
           }
           // Keep only targets after scanning each PDF off the UI thread.
@@ -134,32 +163,34 @@ class _StudyIndex {
           if (cancelled?.call() == true) return;
           final targets = await scanTapes(bytes);
           if (cancelled?.call() == true) return;
-          documents[note.id] = (note, targets);
+          _documents[note.id] = (note, targets);
         } catch (e) {
-          errors.add('“${note.title}” could not be checked: $e');
+          _errors.add('“${note.title}” could not be checked: $e');
         }
       }
     } catch (e) {
-      errors.add('Could not load tasks: $e');
+      _errors.add('Could not load tasks: $e');
     }
   }
 
-  List<StudyItem> due(DateTime now) {
-    final tasks = <StudyItem>[];
-    for (final (note, targets) in documents.values) {
+  Iterable<StudyItem> _pending(DateTime now) sync* {
+    for (final (note, targets) in _documents.values) {
       for (final target in targets) {
         final schedule = note.learning.schedule(target.id);
         if (schedule == null || schedule.isDue(now)) {
-          tasks.add(StudyTask(note, target, schedule));
+          yield StudyTask(note, target, schedule);
         }
       }
     }
-    for (final entry in decks.values) {
+    for (final entry in _decks.values) {
       for (final card in entry.due(now)) {
-        tasks.add(_CardStudyItem(entry.note, card, entry.schedule));
+        yield _CardStudyItem(entry.note, card, entry.schedule);
       }
     }
-    return tasks..sort((a, b) {
+  }
+
+  List<StudyItem> _due(DateTime now) => _pending(now).toList()
+    ..sort((a, b) {
       if (a.isRetry != b.isRetry) return a.isRetry ? -1 : 1;
       final first = a.dueAt, second = b.dueAt;
       if (first == null && second != null) return 1;
@@ -176,7 +207,6 @@ class _StudyIndex {
       }
       return a.itemId.compareTo(b.itemId);
     });
-  }
 }
 
 class StudyPage extends StatefulWidget {
@@ -198,7 +228,7 @@ class StudyPage extends StatefulWidget {
 }
 
 class _StudyPageState extends State<StudyPage> {
-  final _index = _StudyIndex();
+  final _index = StudyQueueIndex();
   List<StudyItem> _tasks = [];
   List<String> _errors = [];
   bool _loading = false, _opening = false;
@@ -234,12 +264,12 @@ class _StudyPageState extends State<StudyPage> {
     } else {
       setState(() => _loading = true);
     }
-    await _index.refresh(widget.repository, cancelled: () => !mounted);
+    await _index._refresh(widget.repository, cancelled: () => !mounted);
     if (!mounted) return;
     setState(() {
-      _tasks = _index.due(_now);
-      _errors = List.of(_index.errors);
-      _total = _index.total;
+      _tasks = _index._due(_now);
+      _errors = List.of(_index._errors);
+      _total = _index._total;
       _loading = false;
     });
   }
@@ -258,7 +288,7 @@ class _StudyPageState extends State<StudyPage> {
           final reviewedCard = await _openCard(current, reviewed);
           if (!mounted || reviewedCard == null) break;
           if (reviewedCard) reviewed++;
-          setState(() => _tasks = _index.due(_now));
+          setState(() => _tasks = _index._due(_now));
           next = _tasks.firstOrNull;
           continue;
         }
@@ -271,11 +301,11 @@ class _StudyPageState extends State<StudyPage> {
         }
         final bytes = await widget.repository.load(note.id);
         if (!mounted) return;
-        final cached = _index.documents[note.id];
+        final cached = _index._documents[note.id];
         final targets = cached != null && cached.$1.modified == note.modified
             ? cached.$2
             : await scanTapes(bytes);
-        _index.documents[note.id] = (note, targets);
+        _index._documents[note.id] = (note, targets);
         final target = targets
             .where((t) => t.id == cover.target.id)
             .firstOrNull;
@@ -285,7 +315,7 @@ class _StudyPageState extends State<StudyPage> {
         final schedule = note.learning.schedule(target.id);
         if (schedule != null && !schedule.isDue(_now)) {
           if (!mounted) return;
-          setState(() => _tasks = _index.due(_now));
+          setState(() => _tasks = _index._due(_now));
           next = _tasks.firstOrNull;
           continue;
         }
@@ -307,10 +337,10 @@ class _StudyPageState extends State<StudyPage> {
                 if (!mounted) return null;
                 reviewed++;
                 final saved = session.note;
-                _index.documents[saved.id] = (saved, session.tapes);
+                _index._documents[saved.id] = (saved, session.tapes);
                 setState(() {
-                  _tasks = _index.due(_now);
-                  _total = _index.total;
+                  _tasks = _index._due(_now);
+                  _total = _index._total;
                 });
                 final upcoming = _tasks.firstOrNull;
                 if (upcoming is StudyTask && upcoming.note.id == saved.id) {
@@ -350,13 +380,13 @@ class _StudyPageState extends State<StudyPage> {
         .where((note) => note.id == entry.note.id && note.isFlashcardDeck)
         .firstOrNull;
     if (note == null) {
-      _index.decks.remove(entry.note.id);
+      _index._decks.remove(entry.note.id);
       return false;
     }
     final bytes = await repository.load(note.id);
     final current = await _loadStudyDeck(note, bytes);
     final deck = current.deck;
-    _index.decks[note.id] = current;
+    _index._decks[note.id] = current;
     final card = current
         .due(_now)
         .where((card) => card.id == entry.itemId)
@@ -391,7 +421,7 @@ class _StudyPageState extends State<StudyPage> {
       await encodeMarkdownAsync(await buildFlashcardDocument(updated)),
       previous: bytes,
     );
-    _index.decks[note.id] = await _indexStudyDeck(saved, updated);
+    _index._decks[note.id] = await _indexStudyDeck(saved, updated);
     return true;
   }
 
