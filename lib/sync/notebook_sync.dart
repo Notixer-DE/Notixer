@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import '../data/notebook.dart';
 import '../data/learning.dart';
 import '../data/ink.dart';
+import '../data/flashcard_deck.dart';
+import '../data/markdown_document.dart';
 import 'sync_revision.dart';
 import 'sync_storage.dart';
 
@@ -70,12 +72,75 @@ String _documentDigestOf(Uint8List bytes) {
         utf8.encode(
           jsonEncode({
             'note': json,
-            'pdf': sha256.convert(pdf).toString(),
+            'pdf': note.isFlashcardDeck
+                ? _flashcardContentDigest(MarkdownDocument.decode(pdf))
+                : sha256.convert(pdf).toString(),
             if (ink != null) 'ink': sha256.convert(ink.encode()).toString(),
           }),
         ),
       )
       .toString();
+}
+
+String _flashcardContentDigest(MarkdownDocument document) {
+  final names = document.assets.keys.toList()..sort();
+  return sha256
+      .convert(
+        utf8.encode(
+          jsonEncode({
+            'source': document.source,
+            'assets': {
+              for (final name in names)
+                if (name != FlashcardDeck.reviewHistoryAsset)
+                  name: sha256.convert(document.assets[name]!).toString(),
+            },
+          }),
+        ),
+      )
+      .toString();
+}
+
+/// A unique newest shared ancestor identifies review-only branches even
+/// when each device has synced multiple independent revisions since it.
+SyncRevision? _sharedBase(
+  List<SyncRevision> heads,
+  Map<String, SyncRevision> revisions,
+) {
+  Set<String> ancestors(SyncRevision head) {
+    final seen = <String>{};
+    final pending = head.parents.toList();
+    while (pending.isNotEmpty) {
+      final parent = pending.removeLast();
+      if (seen.add(parent)) pending.addAll(revisions[parent]!.parents);
+    }
+    return seen;
+  }
+
+  final common = ancestors(heads.first);
+  for (final head in heads.skip(1)) {
+    common.retainAll(ancestors(head));
+    if (common.isEmpty) return null;
+  }
+  final superseded = {
+    for (final revision in common) ...revisions[revision]!.parents,
+  };
+  final newest = common.difference(superseded);
+  if (newest.length != 1) return null;
+  final base = revisions[newest.single]!;
+  return base.deleted ? null : base;
+}
+
+Future<Uint8List> _mergeFlashcardReviews(
+  Uint8List chosen,
+  List<Uint8List> others,
+) {
+  Uint8List merge() => FlashcardDeck.mergeReviewHistory(
+    MarkdownDocument.decode(chosen),
+    others.map(MarkdownDocument.decode),
+  ).encode();
+  return kIsWeb
+      ? Future.sync(merge)
+      : Isolate.run(merge, debugName: 'noter:merge-flashcard-reviews');
 }
 
 Future<LearningProgress> _mergeLearning(
@@ -358,22 +423,57 @@ class NotebookSync {
       var resolvedDigest = winner.digest;
       var learning = const LearningProgress.empty();
       Uint8List? archivedConflictContent;
-      final winnerContent = winnerBytes == null || live.length < 2
+      var winnerContent = winnerBytes == null || live.length < 2
           ? null
           : await _documentDigest(winnerBytes);
+      String? unchangedFlashcardContent;
+      final contentDigests = <String, String>{};
       if (winnerBytes != null && live.length > 1) {
-        final (note, pdf, ink) = await _decodeInkValidated(winnerBytes);
+        var (note, pdf, ink) = await _decodeInkValidated(winnerBytes);
         if (note.isArchivedSettingsConflict) archivedConflictContent = pdf;
         learning = note.learning;
         var modified = note.modified;
+        final flashcardHeads = <String, (Notebook, Uint8List, InkDocument?)>{};
+        if (note.isFlashcardDeck) {
+          flashcardHeads[winner.revision] = (note, pdf, ink);
+          contentDigests[winner.revision] = winnerContent!;
+        }
         for (final other in live.where((r) => r.revision != winner.revision)) {
-          final (otherNote, _) = await _decodeValidated(await read(other));
+          final bytes = await read(other);
+          final decoded = await _decodeInkValidated(bytes);
+          final otherNote = decoded.$1;
+          if (note.isFlashcardDeck && otherNote.isFlashcardDeck) {
+            flashcardHeads[other.revision] = decoded;
+            contentDigests[other.revision] = await _documentDigest(bytes);
+          }
           // Set union is idempotent and commutative. Conflicting IDs abort
           // instead of picking a rating and silently discarding the other.
           learning = await _mergeLearning(learning, otherNote.learning);
           if (otherNote.modified.isAfter(modified)) {
             modified = otherNote.modified;
           }
+        }
+        if (flashcardHeads.length == live.length) {
+          final distinct = contentDigests.values.toSet();
+          final base = distinct.length == 2
+              ? _sharedBase(live, revisions)
+              : null;
+          if (base != null) {
+            final before = await _documentDigest(await read(base));
+            if (distinct.contains(before)) {
+              // Keep the only content edit and fold in all offline ratings.
+              unchangedFlashcardContent = before;
+              winner = live.firstWhere(
+                (head) => contentDigests[head.revision] != before,
+              );
+              winnerContent = contentDigests[winner.revision];
+              (note, pdf, ink) = flashcardHeads[winner.revision]!;
+            }
+          }
+          pdf = await _mergeFlashcardReviews(pdf, [
+            for (final candidate in flashcardHeads.entries)
+              if (candidate.key != winner.revision) candidate.value.$2,
+          ]);
         }
         winnerBytes = await _encodeSyncArchive(
           note.copy(learning: learning, modified: modified),
@@ -389,7 +489,11 @@ class NotebookSync {
       )) {
         if (!handled.add(losing.digest)) continue;
         final bytes = await read(losing);
-        if (await _documentDigest(bytes) == winnerContent) continue;
+        final content =
+            contentDigests[losing.revision] ?? await _documentDigest(bytes);
+        if (content == winnerContent || content == unchangedFlashcardContent) {
+          continue;
+        }
         final conflictIdentity = extras ? losing.revision : losing.digest;
         final conflictId =
             '${extras ? 'extra_conflict_' : 'conflict_'}${sha256.convert(utf8.encode('$id:$conflictIdentity')).toString().substring(0, 40)}';

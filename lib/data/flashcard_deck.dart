@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'markdown_document.dart';
 import 'flashcard_study.dart';
@@ -184,7 +185,7 @@ class FlashcardDeck {
     }
   }
   static const _asset = 'assets/notixer-flashcard-deck.json';
-  static const _reviewsAsset = 'assets/notixer-flashcard-reviews.json';
+  static const reviewHistoryAsset = 'assets/notixer-flashcard-reviews.json';
   final List<FlashcardNote> notes;
   final List<FlashcardReview> reviews;
 
@@ -198,6 +199,17 @@ class FlashcardDeck {
     if (data.length > MarkdownDocument.maxAssetBytes) {
       throw const FormatException('The flashcard deck is too large.');
     }
+    final log = _encodeReviews(reviews);
+    // Older versions can preserve and sync this archive as Markdown.
+    return MarkdownDocument(
+      '# Flashcard deck\n\n[Deck data]($_asset)\n\n'
+      '[Review history]($reviewHistoryAsset)\n\n'
+      'Open this file in a Notixer version with flashcard support.\n',
+      {_asset: data, reviewHistoryAsset: log},
+    );
+  }
+
+  static Uint8List _encodeReviews(Iterable<FlashcardReview> reviews) {
     final log = utf8.encode(
       jsonEncode({
         'version': 2,
@@ -208,17 +220,36 @@ class FlashcardDeck {
     if (log.length > MarkdownDocument.maxAssetBytes) {
       throw const FormatException('The flashcard review history is too large.');
     }
-    // Older versions can preserve and sync this archive as Markdown.
-    return MarkdownDocument(
-      '# Flashcard deck\n\n[Deck data]($_asset)\n\n'
-      '[Review history]($_reviewsAsset)\n\n'
-      'Open this file in a Notixer version with flashcard support.\n',
-      {_asset: data, _reviewsAsset: log},
+    return log;
+  }
+
+  /// Union review events independently of card content and retain the chosen
+  /// version's source and other assets. A repeated event must agree exactly.
+  static MarkdownDocument mergeReviewHistory(
+    MarkdownDocument chosen,
+    Iterable<MarkdownDocument> versions,
+  ) {
+    final events = <String, FlashcardReview>{};
+    for (final document in [chosen, ...versions]) {
+      for (final event in _readReviews(document)) {
+        final previous = events.putIfAbsent(event.id, () => event);
+        if (!identical(previous, event) &&
+            jsonEncode(previous.toJson()) != jsonEncode(event.toJson())) {
+          throw const FormatException('Conflicting flashcard review IDs.');
+        }
+      }
+    }
+    final sorted = events.keys.toList()..sort();
+    return chosen.copy(
+      assets: {
+        ...chosen.assets,
+        reviewHistoryAsset: _encodeReviews(sorted.map((id) => events[id]!)),
+      },
     );
   }
 
   static Iterable<FlashcardReview> _readReviews(MarkdownDocument document) {
-    final bytes = document.assets[_reviewsAsset];
+    final bytes = document.assets[reviewHistoryAsset];
     if (bytes == null) return const [];
     final value = jsonDecode(utf8.decode(bytes));
     if (value case {
