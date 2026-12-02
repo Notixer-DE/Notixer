@@ -33,6 +33,7 @@ import 'organize_dialog.dart';
 import '../data/knowledge.dart';
 import '../data/document_task.dart';
 import '../data/linked_tasks.dart';
+import '../data/quick_todos.dart';
 import 'knowledge_page.dart';
 import 'wiki_link_suggestions.dart';
 import 'busy_progress.dart';
@@ -304,15 +305,21 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
   void _enqueueLinkedSync(String linkId, bool done) {
     _linkedSyncQueue = _linkedSyncQueue
         .then((_) async {
-          await _session.save();
-          if (!mounted) return;
+          if (!await _session.save() || !mounted) return;
+          final stage = done ? TodoStage.done : TodoStage.planned;
           if (FileGateway.syncLinkedTask case final sync?) {
-            await sync(linkId, done, excludeNoteId: _session.note.id);
+            await sync(
+              linkId,
+              done,
+              stage: stage,
+              excludeNoteId: _session.note.id,
+            );
           } else {
             await syncLinkedTaskStatus(
               widget.repository,
               linkId,
               done: done,
+              stage: stage,
               excludeNoteId: _session.note.id,
             );
           }
@@ -346,6 +353,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
         _text.text,
         entry.key,
         done: entry.value,
+        stage: entry.value ? TodoStage.done : TodoStage.planned,
         previousModified: _session.note.modified,
       );
       if (synced != _text.text) {
@@ -362,12 +370,19 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     }
   }
 
-  Future<bool> _syncLinkedTaskFromPeer(String linkId, bool done) async {
+  Future<bool> _syncLinkedTaskFromPeer(
+    String linkId,
+    bool done, {
+    TodoStage? stage,
+    bool reopenCompleted = true,
+  }) async {
     if (!mounted) return false;
     final updated = syncDocumentTasksByLinkId(
       _text.text,
       linkId,
       done: done,
+      stage: stage,
+      reopenCompleted: reopenCompleted,
       previousModified: _session.note.modified,
     );
     if (updated == _text.text) return true;
@@ -387,9 +402,13 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       _session.update(_session.document.copy(source: updated));
       _lastLinkedTaskStates = _linkedTaskStates(updated);
       _updating = false;
-      final saved = await _session.save();
+      if (!await _session.save()) {
+        throw FormatException(
+          _session.error ?? 'Could not save the linked task.',
+        );
+      }
       if (mounted) await _reload();
-      return saved;
+      return true;
     } finally {
       _applyingPeerLinkedSync = false;
     }
@@ -1384,37 +1403,19 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     if (task.note.id != _session.note.id) {
       throw const FormatException('The task changed. Reload the list first.');
     }
-    final tracking = task.timerAction != null || task.workTime != null;
-    final linkId = !task.deleting && !tracking
-        ? documentTaskLinkId(_text.text, task.offset)
+    final edit = task.documentEdit(_text.text);
+    await _saveTaskSource(edit.source);
+    if (edit.linkId case final link?) {
+      await task.syncDocumentPeers(widget.repository, link);
+    }
+    if (!task.changesTimer && mounted) await _reload();
+    return task.returnsUpdatedTask
+        ? task.afterDocumentTimerEdit(
+            edit.source,
+            _session.note.modified,
+            updatedOffset: edit.offset,
+          )
         : null;
-    var updated = task.editDocument(_text.text);
-    if (linkId != null) {
-      updated = syncDocumentTasksByLinkId(
-        updated,
-        linkId,
-        done: !task.done,
-        previousModified: _session.note.modified,
-      );
-    }
-    await _saveTaskSource(updated);
-    if (tracking) {
-      return task.afterDocumentTimerEdit(updated, _session.note.modified);
-    }
-    if (linkId != null) {
-      if (FileGateway.syncLinkedTask case final sync?) {
-        await sync(linkId, !task.done, excludeNoteId: _session.note.id);
-      } else {
-        await syncLinkedTaskStatus(
-          widget.repository,
-          linkId,
-          done: !task.done,
-          excludeNoteId: _session.note.id,
-        );
-      }
-    }
-    if (mounted) await _reload();
-    return null;
   }
 
   Future<void> _saveTaskSource(String source) async {
@@ -2702,6 +2703,9 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                                     updated,
                                     linkId,
                                     done: checked,
+                                    stage: checked
+                                        ? TodoStage.done
+                                        : TodoStage.planned,
                                   );
                                 }
                                 _text.text = updated;

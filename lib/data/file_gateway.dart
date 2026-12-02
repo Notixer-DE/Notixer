@@ -6,6 +6,7 @@ import 'knowledge.dart';
 import 'notebook.dart';
 import 'media.dart';
 import 'media_gateway.dart';
+import 'quick_todos.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:file_selector/file_selector.dart';
@@ -24,6 +25,8 @@ class FileGateway {
     String linkId,
     bool done, {
     String? excludeNoteId,
+    TodoStage? stage,
+    bool reopenCompleted,
   })?
   syncLinkedTask;
   static final sharedText = ValueNotifier<String?>(null);

@@ -66,6 +66,7 @@ class TodoTimer extends StatefulWidget {
     required this.onChanged,
     this.directStart = false,
     this.headerIndicator = false,
+    this.boardControl = false,
     this.onTimerClosed,
     this.onComplete,
   });
@@ -74,6 +75,7 @@ class TodoTimer extends StatefulWidget {
   final ChangeTodoTimer? onChanged;
   final bool directStart;
   final bool headerIndicator;
+  final bool boardControl;
   final VoidCallback? onTimerClosed;
   final Future<bool> Function()? onComplete;
 
@@ -181,6 +183,47 @@ class _TodoTimerState extends State<TodoTimer> {
     final todo = widget.todo;
     final running = todo.timerStartedAt != null;
     final duration = todo.workTimeAt(DateTime.now());
+    if (widget.boardControl) {
+      return Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (todo.done ||
+              duration != Duration.zero ||
+              running ||
+              todo.timerPaused)
+            Text(
+              [
+                _elapsedLabel(duration),
+                if (running) 'Running' else if (todo.timerPaused) 'Paused',
+              ].join(' · '),
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+          if (!todo.done)
+            FilledButton.icon(
+              onPressed: widget.onChanged == null
+                  ? null
+                  : running
+                  ? () => _apply(timer: TodoTimerAction.pause)
+                  : () => _focus(start: true),
+              icon: Icon(running ? Icons.pause : Icons.play_arrow, size: 18),
+              label: Text(
+                running
+                    ? 'Pause'
+                    : todo.timerPaused
+                    ? 'Resume'
+                    : 'Start',
+              ),
+            ),
+          if (running)
+            IconButton(
+              onPressed: widget.onChanged == null ? null : _focus,
+              tooltip: 'Open focus timer',
+              icon: const Icon(Icons.open_in_full, size: 18),
+            ),
+        ],
+      );
+    }
     if (widget.headerIndicator) {
       final countdown = todo.countdownRemainingAt(DateTime.now());
       final time = _elapsedLabel(

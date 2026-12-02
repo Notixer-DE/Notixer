@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 
 enum TodoTimerAction { start, pause, stop, reset }
 
+enum TodoStage { planned, doing, done }
+
 class QuickTodo {
   static const _maxWorkMilliseconds = 9007199254740991;
   static const _maxCountdownMilliseconds = 3599999999000;
@@ -27,6 +29,9 @@ class QuickTodo {
     this.timerPaused = false,
     this.countdownMilliseconds,
     this.countdownEndAtWorkMilliseconds,
+    this.openStage,
+    this.reopenedCompletion,
+    this.stoppedTimerSession,
   });
 
   final String id, text;
@@ -40,6 +45,16 @@ class QuickTodo {
   final int workMilliseconds;
   final int? countdownMilliseconds, countdownEndAtWorkMilliseconds;
   final bool timerPaused;
+  final TodoStage? openStage;
+  final DateTime? reopenedCompletion;
+  final DateTime? stoppedTimerSession;
+
+  TodoStage get stage => done
+      ? TodoStage.done
+      : openStage ??
+            (timerStartedAt != null || timerPaused
+                ? TodoStage.doing
+                : TodoStage.planned);
 
   DateTime? get completionTime => done ? completedAt ?? modified : null;
 
@@ -77,6 +92,9 @@ class QuickTodo {
     timerPaused: timerPaused,
     countdownMilliseconds: countdownMilliseconds,
     countdownEndAtWorkMilliseconds: countdownEndAtWorkMilliseconds,
+    openStage: openStage,
+    reopenedCompletion: reopenedCompletion,
+    stoppedTimerSession: stoppedTimerSession,
   );
 
   QuickTodo delete(DateTime now) => QuickTodo(
@@ -100,8 +118,12 @@ class QuickTodo {
     TodoTimerAction? timer,
     Duration? workTime,
     Duration? countdown,
+    TodoStage? stage,
   }) {
-    final checked = done ?? this.done;
+    final checked = stage != null ? stage == TodoStage.done : done ?? this.done;
+    if (stage == TodoStage.planned && timerStartedAt != null) {
+      timer = TodoTimerAction.pause;
+    }
     if (workTime != null &&
         (workTime.isNegative ||
             workTime.inMilliseconds > _maxWorkMilliseconds)) {
@@ -129,6 +151,14 @@ class QuickTodo {
     } else if (workTime != null && end != null) {
       end += workTime.inMilliseconds - elapsed;
     }
+    final nextStage = switch ((checked, timer, stage)) {
+      (true, _, _) => null,
+      (false, TodoTimerAction.start, _) => TodoStage.doing,
+      (false, _, final TodoStage explicit) => explicit,
+      _ when this.done => TodoStage.planned,
+      _ when this.stage == TodoStage.doing => TodoStage.doing,
+      _ => openStage,
+    };
     return QuickTodo(
       id: id,
       text: text ?? this.text,
@@ -150,6 +180,13 @@ class QuickTodo {
           : workTime?.inMilliseconds ?? (settle ? elapsed : workMilliseconds),
       countdownMilliseconds: target,
       countdownEndAtWorkMilliseconds: end,
+      openStage: nextStage,
+      reopenedCompletion: !checked && this.done
+          ? completionTime
+          : reopenedCompletion,
+      stoppedTimerSession: settle
+          ? timerStartedAt ?? stoppedTimerSession
+          : stoppedTimerSession,
       timerPaused:
           !stop &&
           (timer == TodoTimerAction.pause || (timer == null && timerPaused)),
@@ -173,6 +210,9 @@ class QuickTodo {
     if (timerPaused) 'timerPaused': true,
     'countdownMilliseconds': ?countdownMilliseconds,
     'countdownEndAtWorkMilliseconds': ?countdownEndAtWorkMilliseconds,
+    'workStage': ?openStage?.name,
+    'reopenedCompletion': ?reopenedCompletion?.toUtc().toIso8601String(),
+    'stoppedTimerSession': ?stoppedTimerSession?.toUtc().toIso8601String(),
   };
 
   factory QuickTodo.fromJson(String id, Object? value) {
@@ -247,6 +287,17 @@ class QuickTodo {
       timerPaused: paused,
       countdownMilliseconds: countdown as int?,
       countdownEndAtWorkMilliseconds: countdownEnd as int?,
+      openStage: switch (value['workStage']) {
+        'planned' => TodoStage.planned,
+        'doing' => TodoStage.doing,
+        _ => null,
+      },
+      reopenedCompletion: DateTime.tryParse(
+        value['reopenedCompletion']?.toString() ?? '',
+      ),
+      stoppedTimerSession: DateTime.tryParse(
+        value['stoppedTimerSession']?.toString() ?? '',
+      ),
     );
   }
 
@@ -263,6 +314,31 @@ class QuickTodo {
   bool supersedes(QuickTodo other) {
     // A stale device must not bring back a task with the same ID.
     if (deleted != other.deleted) return deleted;
+    if (openStage != null ||
+        other.openStage != null ||
+        reopenedCompletion != null ||
+        other.reopenedCompletion != null) {
+      // Only a task explicitly reopened from a completion can supersede it.
+      final completion = completionTime ?? reopenedCompletion;
+      final otherCompletion = other.completionTime ?? other.reopenedCompletion;
+      if (completion != otherCompletion) {
+        return completion != null &&
+            (otherCompletion == null || completion.isAfter(otherCompletion));
+      }
+    }
+    if (!done && !other.done) {
+      // A concurrent edit can carry an old running timer with a new modified date.
+      if (timerStartedAt != null &&
+          other.timerStartedAt == null &&
+          timerStartedAt == other.stoppedTimerSession) {
+        return false;
+      }
+      if (other.timerStartedAt != null &&
+          timerStartedAt == null &&
+          other.timerStartedAt == stoppedTimerSession) {
+        return true;
+      }
+    }
     final order = modified.compareTo(other.modified);
     if (order != 0) return order > 0;
     if (done != other.done) return done;

@@ -14,6 +14,7 @@ import '../data/notebook.dart';
 import '../data/knowledge.dart';
 import '../data/keyboard_shortcuts.dart';
 import '../data/markdown_document.dart';
+import '../data/quick_todos.dart';
 import '../input/stylus_eraser.dart';
 import '../live/desktop_live_broadcasts.dart';
 import '../sync/sync_controller.dart';
@@ -88,6 +89,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     WorkspaceArea.today,
     WorkspaceArea.files,
     WorkspaceArea.tasks,
+    WorkspaceArea.board,
     WorkspaceArea.study,
     WorkspaceArea.journal,
     WorkspaceArea.views,
@@ -221,6 +223,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
           if (updated == null) return null;
           current = updated;
           _timerChanged(previous, current);
+          if (mounted) setState(() => _homeRevision++);
           _syncHeaderTask(current);
           return current.todo;
         } catch (_) {
@@ -295,25 +298,42 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     String linkId,
     bool done, {
     String? excludeNoteId,
+    TodoStage? stage,
+    bool reopenCompleted = true,
   }) async {
+    var failures = const <String>[];
     final updated = await syncLinkedTaskStatus(
       widget.repository,
       linkId,
       done: done,
+      stage: stage,
+      reopenCompleted: reopenCompleted,
       excludeNoteId: excludeNoteId,
-      onFailures: (failures) => _message(
-        'Could not update ${failures.length} files with linked tasks. ${failures.first}',
-      ),
+      onFailures: (errors) => failures = errors,
       updateOpenNote: (noteId, id, checked) async {
         final tab = _tabs.where((t) => t.note.id == noteId).firstOrNull;
         final handler = tab?.controller.syncLinkedTask;
         if (handler == null) return false;
-        return handler(id, checked);
+        return handler(
+          id,
+          checked,
+          stage: stage,
+          reopenCompleted: reopenCompleted,
+        );
       },
     );
     if (mounted) setState(() => _homeRevision++);
     if (updated.isNotEmpty) {
       unawaited(_library.syncFiles?.call(updated.map((note) => note.id)));
+    }
+    if (mounted && stage != TodoStage.doing) {
+      unawaited(_discoverRunningTimers());
+    }
+    if (failures.isNotEmpty) {
+      final message =
+          'Could not update ${failures.length} files with linked tasks. ${failures.first}';
+      _message(message);
+      throw FormatException(message);
     }
   }
 
@@ -691,7 +711,13 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     includeNote: _settingsSync ? null : _sync.includesNote,
     key: area == WorkspaceArea.search ? _search : ValueKey(area),
     repository: widget.repository,
-    initialSection: area.label,
+    initialSection: area == WorkspaceArea.board ? 'Tasks' : area.label,
+    initialBoard: area == WorkspaceArea.board,
+    onBoardSelected: area == WorkspaceArea.board || area == WorkspaceArea.tasks
+        ? (selected) => unawaited(
+            _openArea(selected ? WorkspaceArea.board : WorkspaceArea.tasks),
+          )
+        : null,
     embedded: true,
     active: _selected < 0 && _area == area,
     autofocusSearch: area == WorkspaceArea.search,
@@ -708,6 +734,10 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
         await _library.syncJournal?.call(
           task.quickTodo == null ? task.note : null,
         );
+      }
+      if (task.stageChange != null ||
+          task.timerAction == TodoTimerAction.start) {
+        unawaited(_library.syncFiles?.call([task.note.id]));
       }
       return updated;
     },
