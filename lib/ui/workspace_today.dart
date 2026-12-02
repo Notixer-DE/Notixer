@@ -23,6 +23,7 @@ class WorkspaceToday extends StatefulWidget {
     required this.onImportFile,
     required this.onTasks,
     required this.onStudy,
+    this.onFreeStudy,
     required this.onJournal,
     required this.onChangeTask,
     required this.changeDocumentTask,
@@ -37,6 +38,7 @@ class WorkspaceToday extends StatefulWidget {
   final VoidCallback onTasks, onCreateFile, onImportFile;
   final void Function({required bool addEntry}) onJournal;
   final Future<void> Function() onStudy;
+  final Future<void> Function()? onFreeStudy;
   final Future<void> Function(Notebook? note) onChangeTask;
   final Future<KnowledgeTask?> Function(KnowledgeTask) changeDocumentTask;
   final DateTime Function()? reviewClock;
@@ -49,7 +51,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
   late final _store = KnowledgeStore(widget.repository);
   late Future<(List<KnowledgeTask>, List<Notebook>)> _data;
   late Future<StudyQueueIndex> _studyIndex;
-  late Future<({int due, bool incomplete})> _study;
+  late Future<({int due, bool incomplete, bool canPractice})> _study;
   Future<StudyQueueIndex>? _cachedReviewIndex;
   List<(String, DateTime)>? _reviewVersions;
   Timer? _reviewTimer;
@@ -398,19 +400,39 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                                                 )
                                               : null,
                                         ),
-                                        if ((queue?.due ?? 0) > 0)
+                                        if ((queue?.due ?? 0) > 0 ||
+                                            (queue?.canPractice == true &&
+                                                widget.onFreeStudy != null))
                                           Padding(
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 8,
                                             ),
-                                            child: TextButton.icon(
-                                              onPressed: widget.onStudy,
-                                              icon: const Icon(
-                                                Icons.play_arrow,
-                                              ),
-                                              label: const Text(
-                                                'Start studying',
-                                              ),
+                                            child: Wrap(
+                                              children: [
+                                                if ((queue?.due ?? 0) > 0)
+                                                  TextButton.icon(
+                                                    onPressed: widget.onStudy,
+                                                    icon: const Icon(
+                                                      Icons.play_arrow,
+                                                    ),
+                                                    label: const Text(
+                                                      'Start studying',
+                                                    ),
+                                                  ),
+                                                if (queue?.canPractice ==
+                                                        true &&
+                                                    widget.onFreeStudy != null)
+                                                  TextButton.icon(
+                                                    onPressed:
+                                                        widget.onFreeStudy,
+                                                    icon: const Icon(
+                                                      Icons.shuffle,
+                                                    ),
+                                                    label: const Text(
+                                                      'Free study',
+                                                    ),
+                                                  ),
+                                              ],
                                             ),
                                           ),
                                       ],

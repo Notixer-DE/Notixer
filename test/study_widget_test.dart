@@ -15,10 +15,14 @@ import 'package:noter/data/paper.dart';
 import 'package:noter/editor/operations.dart';
 import 'package:noter/ui/editor.dart';
 import 'package:noter/ui/editor_pane.dart';
+import 'package:noter/ui/document_workspace.dart';
+import 'package:noter/ui/flashcard_deck_page.dart';
 import 'package:noter/ui/study_page.dart';
 import 'package:noter/ui/workspace_today.dart';
 import 'package:pdf_document/pdf_document.dart'
     show PdfAnnotationEditing, PdfRect;
+
+import 'widget_test.dart' show settleFileIo;
 
 Future<void> waitStudyIo(WidgetTester tester, bool Function() done) async {
   for (var i = 0; i < 200; i++) {
@@ -79,6 +83,152 @@ void main() {
     // created in the widget's fake-clock zone from this real-clock teardown.
     await root.delete(recursive: true);
   });
+
+  testWidgets('Study navigation offers shuffled practice without saving', (
+    tester,
+  ) async {
+    final seed = await tester.runAsync(() async {
+      final note = await createFlashcardDeck(repo, 'Practice deck');
+      final bytes = FlashcardDeck(
+        [
+          for (final id in ['alpha', 'beta', 'paused'])
+            FlashcardNote(
+              id: id,
+              kind: FlashcardKind.basic,
+              prompt: 'Question $id',
+              answer: 'Answer $id',
+            ),
+        ],
+        reviews: [
+          for (final id in ['alpha', 'beta'])
+            FlashcardReview(
+              'rating-$id',
+              '$id:forward',
+              DateTime.now().toUtc(),
+              fsrs.Rating.easy,
+            ),
+          FlashcardReview.control(
+            'pause',
+            'paused:forward',
+            now,
+            FlashcardCardAction.pause,
+          ),
+        ],
+      ).toDocument().encode();
+      return (await repo.save(note, bytes), bytes);
+    });
+    final (note, originalBytes) = seed!;
+    await tester.pumpWidget(
+      MaterialApp(home: DocumentWorkspace(repository: repo)),
+    );
+    final study = find.byKey(const ValueKey('workspace-study'));
+    await settleFileIo(
+      tester,
+      () => find.text('Due to-dos').evaluate().isNotEmpty,
+    );
+    await tester.tap(study);
+    final freeStudy = find.widgetWithText(OutlinedButton, 'Free study');
+    await settleFileIo(tester, () => freeStudy.evaluate().isNotEmpty);
+    await tester.tap(freeStudy);
+    final dialog = find.byType(AlertDialog);
+    final seen = <String>{};
+    for (final advance in ['Next card', 'Done']) {
+      await tester.pumpAndSettle();
+      final prompts = tester
+          .widgetList<SelectableText>(
+            find.descendant(of: dialog, matching: find.byType(SelectableText)),
+          )
+          .map((text) => text.data)
+          .toList();
+      expect(prompts, hasLength(1));
+      expect(seen.add(prompts.single!), isTrue);
+      await tester.tap(find.text('Reveal answer'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Hard ·'), findsNothing);
+      await tester.tap(find.text(advance));
+    }
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(seen, {'Question alpha', 'Question beta'});
+    expect(await tester.runAsync(() => repo.load(note.id)), originalBytes);
+    await tester.pumpWidget(const SizedBox.shrink());
+    var flushed = false;
+    repo.flush().then((_) => flushed = true);
+    await settleFileIo(tester, () => flushed);
+  });
+
+  for (final fromDeck in [false, true]) {
+    testWidgets(
+      '${fromDeck ? 'deck' : 'workspace'} repeats a hard card after the other due cards',
+      (tester) async {
+        final seed = await tester.runAsync(() async {
+          await session.rateTape(session.tapes.single.id, ReviewRating.known);
+          final note = await createFlashcardDeck(repo, 'Short deck');
+          final bytes = FlashcardDeck([
+            for (final id in ['first', 'second'])
+              FlashcardNote(
+                id: id,
+                kind: FlashcardKind.basic,
+                prompt: '$id question',
+                answer: '$id answer',
+              ),
+          ]).toDocument().encode();
+          return (await repo.save(note, bytes), bytes);
+        });
+        final (note, bytes) = seed!;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: fromDeck
+                ? FlashcardDeckPage(note: note, bytes: bytes, repository: repo)
+                : StudyPage(repository: repo, clock: () => now),
+          ),
+        );
+        final start = find.text(
+          fromDeck ? 'Study due cards' : 'first question',
+        );
+        await waitStudyIo(tester, () => start.evaluate().isNotEmpty);
+        await tester.tap(start);
+        Finder question(String id) => find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('$id question'),
+        );
+        Future<void> rate(String id, String label) async {
+          await waitStudyIo(tester, () => question(id).evaluate().isNotEmpty);
+          await tester.tap(find.text('Reveal answer'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining('$label ·'));
+        }
+
+        await rate('first', 'Hard');
+        await rate('second', 'Easy');
+        await waitStudyIo(
+          tester,
+          () => question('first').evaluate().isNotEmpty,
+        );
+        expect(find.text('Repeat card'), findsOneWidget);
+        await tester.tap(find.text('Finish'));
+        await waitStudyIo(
+          tester,
+          () => find.byType(AlertDialog).evaluate().isEmpty,
+        );
+        final stored = await tester.runAsync(
+          () async => FlashcardDeck.fromDocument(
+            MarkdownDocument.decode(await repo.load(note.id)),
+          ),
+        );
+        expect(stored!.reviews.map((event) => event.rating), [
+          fsrs.Rating.hard,
+          fsrs.Rating.easy,
+        ]);
+        final first = stored.reviews.first;
+        expect(
+          FlashcardStudy(stored.reviews).due(first.cardId)!.isAfter(first.at),
+          isTrue,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets('a saved rating advances to the next due cover in the note', (
     tester,

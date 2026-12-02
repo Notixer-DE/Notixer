@@ -165,27 +165,45 @@ class FlashcardStudy {
     _ => false,
   };
 
+  bool canRepeatInSession(FlashcardReview review) {
+    final id = review.cardId;
+    final reviewDue = due(id);
+    return (review.rating == fsrs.Rating.again ||
+            review.rating == fsrs.Rating.hard) &&
+        !isPaused(id) &&
+        reviewDue != null &&
+        reviewDue.difference(review.at) < const Duration(hours: 1) &&
+        _active[id]?.lastOrNull?.id == review.id;
+  }
+
   fsrs.Card _next(
     String cardId,
     fsrs.Rating rating,
     DateTime now,
     FlashcardProfile profile,
-  ) => _schedulers
-      .putIfAbsent(
-        jsonEncode([
-          profile.retention,
-          profile.maximumDays,
-          profile.learningMinutes,
-          profile.relearningMinutes,
-        ]),
-        profile.scheduler,
-      )
-      .reviewCard(
-        _schedules[cardId] ?? fsrs.Card(cardId: 0, due: now.toUtc()),
-        rating,
-        reviewDateTime: now.toUtc(),
-      )
-      .card;
+  ) {
+    final at = now.toUtc();
+    final scheduled = _schedulers
+        .putIfAbsent(
+          jsonEncode([
+            profile.retention,
+            profile.maximumDays,
+            profile.learningMinutes,
+            profile.relearningMinutes,
+          ]),
+          profile.scheduler,
+        )
+        .reviewCard(
+          _schedules[cardId] ?? fsrs.Card(cardId: 0, due: at),
+          rating,
+          reviewDateTime: at,
+        )
+        .card;
+    final minutes = profile.ratingMinutes[rating];
+    return minutes == null
+        ? scheduled
+        : scheduled.copyWith(due: at.add(Duration(minutes: minutes)));
+  }
 
   DateTime preview(String cardId, fsrs.Rating rating, DateTime at) =>
       _next(cardId, rating, at, profile).due;

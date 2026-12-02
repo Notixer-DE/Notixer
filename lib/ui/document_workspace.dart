@@ -88,6 +88,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     WorkspaceArea.today,
     WorkspaceArea.files,
     WorkspaceArea.tasks,
+    WorkspaceArea.study,
     WorkspaceArea.journal,
     WorkspaceArea.more,
   ];
@@ -463,14 +464,15 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     }
   }
 
-  Future<void> _startStudying() async {
+  Future<void> _startStudying({bool freeStudy = false}) async {
     if (!await saveAll() || !mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => StudyPage(
           repository: widget.repository,
           shortcuts: _shortcuts,
-          startImmediately: true,
+          startImmediately: !freeStudy,
+          startFreeStudy: freeStudy,
           workspaceSessions: _pdfSessions,
         ),
       ),
@@ -536,7 +538,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 entry(
                   'Study',
                   Icons.school_outlined,
-                  () => _action(_library.commands[AppShortcut.study]),
+                  () => _openArea(WorkspaceArea.study),
                 ),
                 entry(
                   'Live Canvas',
@@ -872,6 +874,15 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
               excluding: _area != area || _selected >= 0,
               child: switch (area) {
                 WorkspaceArea.files => files,
+                WorkspaceArea.study => StudyPage(
+                  repository: widget.repository,
+                  shortcuts: _shortcuts,
+                  workspaceSessions: _pdfSessions,
+                  embedded: true,
+                  current: _selected < 0 && area == _area,
+                  revision: _homeRevision,
+                  onReviewsChanged: () => setState(() => _homeRevision++),
+                ),
                 WorkspaceArea.today => WorkspaceToday(
                   repository: widget.repository,
                   current: _selected < 0 && area == _area,
@@ -888,6 +899,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   onTasks: () =>
                       _openArea(WorkspaceArea.tasks, taskView: 'today'),
                   onStudy: _startStudying,
+                  onFreeStudy: () => _startStudying(freeStudy: true),
                   onJournal: ({required addEntry}) => _openArea(
                     WorkspaceArea.journal,
                     showToday: true,
@@ -1257,6 +1269,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       AppShortcut.settings => _openSettings,
       AppShortcut.syncSettings => _openSync,
       AppShortcut.templates => () => _openArea(WorkspaceArea.templates),
+      AppShortcut.study => () => _openArea(WorkspaceArea.study),
       AppShortcut.showLibrary => () => _openArea(WorkspaceArea.files),
       AppShortcut.quickSwitcher => _openQuickSwitcher,
       AppShortcut.knowledgeSearch => () => _openArea(WorkspaceArea.search),
