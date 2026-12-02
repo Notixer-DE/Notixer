@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -193,10 +194,12 @@ void main() {
       matching: find.byType(DragTarget<TaskBoardCard>),
     );
     expect(inProgress, findsOneWidget);
-    await tester.drag(
-      find.text('Outline the research'),
-      tester.getCenter(inProgress) -
-          tester.getCenter(find.text('Outline the research')),
+    final cardBody = find.descendant(of: card, matching: find.byType(Divider));
+    final start = tester.getCenter(cardBody);
+    await tester.dragFrom(
+      start,
+      tester.getCenter(inProgress) - start,
+      kind: PointerDeviceKind.mouse,
     );
     await settleFileIo(
       tester,
@@ -212,6 +215,14 @@ void main() {
 
     expect(await tester.runAsync(() => stage(notes.$1)), TodoStage.doing);
     expect(await tester.runAsync(() => stage(notes.$2)), TodoStage.doing);
+    await tester.tap(
+      find.descendant(of: card, matching: find.byTooltip('Task actions')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Move to planned'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(of: card, matching: find.text('Research notes')),
     );

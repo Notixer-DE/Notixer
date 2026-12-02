@@ -203,7 +203,7 @@ class TaskBoard extends StatelessWidget {
         completed == null &&
         due != null &&
         due.isBefore(DateUtils.dateOnly(DateTime.now()));
-    return Card(
+    final tile = Card(
       key: ValueKey(card.id),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -216,29 +216,7 @@ class TaskBoard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Expanded(
-                  child: draggable && enabled
-                      ? Draggable<TaskBoardCard>(
-                          data: card,
-                          feedback: Material(
-                            color: colors.surface,
-                            elevation: 3,
-                            borderRadius: BorderRadius.circular(8),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 250),
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: title,
-                              ),
-                            ),
-                          ),
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.grab,
-                            child: title,
-                          ),
-                        )
-                      : title,
-                ),
+                Expanded(child: title),
                 PopupMenuButton<
                   ({TodoStage? stage, KnowledgeTask? source, bool plan})
                 >(
@@ -322,6 +300,24 @@ class TaskBoard extends StatelessWidget {
           ],
         ),
       ),
+    );
+    if (!draggable || !enabled) return tile;
+    return Draggable<TaskBoardCard>(
+      data: card,
+      // Let vertical gestures continue to scroll the lane.
+      affinity: Axis.horizontal,
+      hitTestBehavior: HitTestBehavior.opaque,
+      maxSimultaneousDrags: 1,
+      feedback: Material(
+        color: colors.surface,
+        elevation: 3,
+        borderRadius: BorderRadius.circular(8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 250),
+          child: Padding(padding: const EdgeInsets.all(12), child: title),
+        ),
+      ),
+      child: MouseRegion(cursor: SystemMouseCursors.grab, child: tile),
     );
   }
 }

@@ -116,6 +116,8 @@ class _LibraryPageState extends State<LibraryPage> {
   final _scaffold = GlobalKey<ScaffoldState>();
   final _searchFocus = FocusNode();
   final _filesScroll = ScrollController();
+  final _gridPreviewsReady = ValueNotifier(true);
+  Timer? _gridPreviewSettle;
   final _searchText = TextEditingController();
   final _selectedNotes = <String>{};
   bool _selecting = false;
@@ -328,6 +330,8 @@ class _LibraryPageState extends State<LibraryPage> {
     FileGateway.sharedText.removeListener(_sharedCapture);
     if (widget.syncController == null) _sync.dispose();
     _previews.dispose();
+    _gridPreviewSettle?.cancel();
+    _gridPreviewsReady.dispose();
     _filesScroll.dispose();
     _searchText.dispose();
     _searchFocus.dispose();
@@ -1527,8 +1531,11 @@ class _LibraryPageState extends State<LibraryPage> {
                                         tooltip: _grid
                                             ? 'List view'
                                             : 'Grid view',
-                                        onPressed: () =>
-                                            setState(() => _grid = !_grid),
+                                        onPressed: () {
+                                          _gridPreviewSettle?.cancel();
+                                          _gridPreviewsReady.value = true;
+                                          setState(() => _grid = !_grid);
+                                        },
                                         icon: Icon(
                                           _grid
                                               ? Icons.view_list_outlined
@@ -2142,7 +2149,28 @@ class _LibraryPageState extends State<LibraryPage> {
         controller: _filesScroll,
         child: ScrollConfiguration(
           behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: CustomScrollView(controller: _filesScroll, slivers: slivers),
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (!_grid || notification.depth != 0) return false;
+              if (notification is ScrollStartNotification ||
+                  notification is ScrollUpdateNotification ||
+                  notification is OverscrollNotification) {
+                _gridPreviewSettle?.cancel();
+                _gridPreviewsReady.value = false;
+              } else if (notification is ScrollEndNotification) {
+                _gridPreviewSettle?.cancel();
+                // Wheel events can each report an immediate scroll end.
+                _gridPreviewSettle = Timer(
+                  const Duration(milliseconds: 120),
+                  () {
+                    _gridPreviewsReady.value = true;
+                  },
+                );
+              }
+              return false;
+            },
+            child: CustomScrollView(controller: _filesScroll, slivers: slivers),
+          ),
         ),
       );
 
@@ -2311,12 +2339,22 @@ class _LibraryPageState extends State<LibraryPage> {
           children: [
             Stack(
               children: [
-                NotebookPreview(
-                  key: ValueKey(note.id),
-                  note: note,
-                  cache: _previews,
-                  height: compact ? 116 : 176,
-                ),
+                if (note.isPdf)
+                  NotebookGridPdfPreview(
+                    key: ValueKey(note.id),
+                    note: note,
+                    cache: _previews,
+                    height: compact ? 116 : 176,
+                    active: widget.active,
+                    ready: _gridPreviewsReady,
+                  )
+                else
+                  NotebookPreview(
+                    key: ValueKey(note.id),
+                    note: note,
+                    cache: _previews,
+                    height: compact ? 116 : 176,
+                  ),
                 Positioned(
                   top: 4,
                   right: 4,

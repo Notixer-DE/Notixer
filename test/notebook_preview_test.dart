@@ -1,12 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
 import 'package:noter/ui/notebook_preview.dart';
+import 'package:noter/ui/library.dart';
+import 'package:noter/ui/noter_theme.dart';
 import 'package:pdf_document/pdf_document.dart';
+
+import 'widget_test.dart' show settleFileIo;
 
 class _Repository extends LocalNotebookRepository {
   _Repository(super.directory);
@@ -68,6 +73,80 @@ void main() {
     );
     expect(repository.loads, 2);
   });
+
+  testWidgets(
+    'Files grid loads only after scrolling and reuses rendered PDFs',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.runAsync(() async {
+        final bytes = await createPaper('lined');
+        for (var i = 0; i < 24; i++) {
+          await repository.create('Document $i', bytes);
+        }
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NoterTheme.light,
+          home: LibraryPage(repository: repository),
+        ),
+      );
+      await settleFileIo(
+        tester,
+        () => find.text('Document 23').evaluate().isNotEmpty,
+      );
+      expect(repository.loads, 0);
+      await tester.tap(find.byTooltip('Grid view'));
+      final tiles = find.byType(NotebookGridPdfPreview);
+      final rasters = find.descendant(
+        of: tiles,
+        matching: find.byType(RawImage),
+      );
+      await settleFileIo(tester, () => rasters.evaluate().length >= 2);
+      final first = tester.widget<RawImage>(rasters.first).image!.clone();
+      addTearDown(first.dispose);
+      expect(first.width, lessThanOrEqualTo(448));
+      expect(first.height, lessThanOrEqualTo(448));
+
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final gesture = await tester.startGesture(const Offset(170, 660));
+      await gesture.moveBy(const Offset(0, -40));
+      await tester.pump();
+      final duringScroll = repository.loads;
+      for (var i = 0; i < 4; i++) {
+        await gesture.moveBy(const Offset(0, -420));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(position.pixels, greaterThan(1100));
+      expect(repository.loads, duringScroll);
+      expect(rasters, findsNothing);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await settleFileIo(tester, () => rasters.evaluate().isNotEmpty);
+      expect(repository.loads, greaterThan(duringScroll));
+
+      position.jumpTo(0);
+      await settleFileIo(tester, () => rasters.evaluate().isNotEmpty);
+      expect(
+        tester.widget<RawImage>(rasters.first).image!.isCloneOf(first),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      var flushed = false;
+      repository.flush().then((_) => flushed = true);
+      await settleFileIo(tester, () => flushed);
+    },
+  );
 
   test('serializes work and evicts older cached documents', () async {
     final requests = [

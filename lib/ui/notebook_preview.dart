@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:pdf_document/pdf_document.dart' as pdf;
 import '../data/notebook.dart';
@@ -35,18 +38,124 @@ class NotebookPreviewCache {
   final NotebookRepository repository;
   final _pdf = _PreviewQueue<PdfDocument>(24);
   final _markdown = _PreviewQueue<(String, int, int)>(64);
+  final _gridImages = <String, ui.Image>{};
+  final _gridRequests = <String, _PreviewRequest<ui.Image>>{};
+  Future<void> _gridTail = Future.value();
+  static const _gridImageBudget = 12 * 1024 * 1024;
+  static const _gridImageLimit = 64;
+  int _gridImageBytes = 0;
   bool _disposed = false;
+
+  String _key(Notebook note) =>
+      '${note.id}:${note.modified.microsecondsSinceEpoch}';
+
+  Future<Uint8List?> _firstPage(Notebook note, bool Function() wanted) async {
+    final bytes = repository is LocalNotebookRepository
+        ? await (repository as LocalNotebookRepository).loadPdf(note.id)
+        : await repository.load(note.id);
+    if (!wanted() || bytes.length > 32 * 1024 * 1024) return null;
+    return _extractFirstPage(bytes);
+  }
 
   Future<PdfDocument?> load(Notebook note, bool Function() wanted) {
     if (!note.isPdf) return Future.value(null);
     return _load(note, wanted, _pdf, (wanted) async {
-      final bytes = repository is LocalNotebookRepository
-          ? await (repository as LocalNotebookRepository).loadPdf(note.id)
-          : await repository.load(note.id);
-      if (!wanted() || bytes.length > 32 * 1024 * 1024) return null;
-      final page = await _extractFirstPage(bytes);
+      final page = await _firstPage(note, wanted);
       return page == null || !wanted() ? null : PdfDocument.open(page);
     });
+  }
+
+  /// The cache and each displayed card hold separate image handles.
+  ui.Image? cachedGridImage(Notebook note) {
+    final key = _key(note);
+    final image = _gridImages.remove(key);
+    if (image == null) return null;
+    _gridImages[key] = image;
+    return image.clone();
+  }
+
+  Future<ui.Image?> loadGridImage(Notebook note, bool Function() wanted) {
+    if (_disposed || !note.isPdf || !wanted()) return Future.value(null);
+    final key = _key(note);
+    final cached = cachedGridImage(note);
+    if (cached != null) return Future.value(cached);
+    final existing = _gridRequests[key];
+    final request = existing ?? _PreviewRequest<ui.Image>(wanted);
+    if (existing != null) {
+      request.waiters.add(wanted);
+    } else {
+      bool stillWanted() => !_disposed && request.wanted;
+      request.future = _gridTail.then((_) async {
+        try {
+          if (!stillWanted()) return null;
+          final bytes = await _firstPage(note, stillWanted);
+          if (bytes == null || !stillWanted()) return null;
+          final image = await _renderGridImage(bytes, stillWanted);
+          if (image == null) return null;
+          if (_disposed) {
+            image.dispose();
+            return null;
+          }
+          _gridImages[key] = image;
+          _gridImageBytes += _imageBytes(image);
+          while (_gridImages.length > _gridImageLimit ||
+              _gridImageBytes > _gridImageBudget) {
+            final oldest = _gridImages.remove(_gridImages.keys.first)!;
+            _gridImageBytes -= _imageBytes(oldest);
+            oldest.dispose();
+          }
+          return image;
+        } catch (_) {
+          // Unreadable PDFs keep their ordinary cover.
+          return null;
+        } finally {
+          _gridRequests.remove(key);
+          request.waiters.clear();
+        }
+      });
+      _gridRequests[key] = request;
+      _gridTail = request.future.then<void>((_) {});
+    }
+    return request.future.then(
+      (image) => image != null && wanted() ? cachedGridImage(note) : null,
+    );
+  }
+
+  static int _imageBytes(ui.Image image) => 4 * image.width * image.height;
+
+  static Future<ui.Image?> _renderGridImage(
+    Uint8List bytes,
+    bool Function() wanted,
+  ) async {
+    final page = PdfDocument.open(bytes).page(0);
+    final size = PdfPageRenderer.pageSize(page);
+    if (!size.isFinite || size.isEmpty) return null;
+    // At thumbnail scale, avoid the editor's progressive and detail renders.
+    final ratio = 448 / size.longestSide;
+    final worker = PdfRenderWorker.start(bytes);
+    try {
+      final commands = await worker.record(0, imagePixelRatio: ratio);
+      if (!wanted()) return null;
+      final picture = commands == null
+          ? await PdfPageRenderer.renderPictureRecordedWithPlan(
+              page,
+              const PdfPageRenderPlan(),
+              maxImagePixelRatio: ratio,
+            )
+          : await PdfPageRenderer.pictureFromCommands(
+              page,
+              commands,
+              maxImagePixelRatio: ratio,
+            );
+      try {
+        if (!wanted()) return null;
+        return await PdfPageRenderer.rasterizeViaLayer(picture, size, ratio);
+      } finally {
+        picture.dispose();
+      }
+    } finally {
+      worker.dispose();
+    }
   }
 
   Future<(String, int, int)?> loadMarkdown(
@@ -66,7 +175,7 @@ class NotebookPreviewCache {
   ) {
     if (_disposed) return Future.value(null);
     final entries = queue.entries;
-    final key = '${note.id}:${note.modified.microsecondsSinceEpoch}';
+    final key = _key(note);
     final existing = entries.remove(key);
     if (existing != null) {
       entries[key] = existing;
@@ -108,6 +217,11 @@ class NotebookPreviewCache {
     _disposed = true;
     _pdf.entries.clear();
     _markdown.entries.clear();
+    for (final image in _gridImages.values) {
+      image.dispose();
+    }
+    _gridImages.clear();
+    _gridImageBytes = 0;
   }
 }
 
@@ -169,49 +283,216 @@ class _NotebookPreviewState extends State<NotebookPreview> {
                 height: widget.height,
               );
             }
-            return Semantics(
-              label: 'First-page preview',
-              child: ExcludeSemantics(
-                child: Container(
-                  height: widget.height,
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  padding: const EdgeInsets.fromLTRB(28, 12, 28, 0),
-                  child: Stack(
-                    children: [
-                      Center(
-                        child: AspectRatio(
-                          aspectRatio: page.rotation % 180 == 0
-                              ? page.cropBox.width / page.cropBox.height
-                              : page.cropBox.height / page.cropBox.width,
-                          child: IgnorePointer(child: PdfThumbnail(page: page)),
-                        ),
-                      ),
-                      Align(
-                        alignment: Alignment.topLeft,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.surface,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            child: Text(
-                              NotebookCover(paper: widget.note.paper).label,
-                              style: Theme.of(context).textTheme.labelSmall,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+            return _PdfPreviewFrame(
+              paper: widget.note.paper,
+              height: widget.height,
+              child: AspectRatio(
+                aspectRatio: page.rotation % 180 == 0
+                    ? box.width / box.height
+                    : box.height / box.width,
+                child: IgnorePointer(child: PdfThumbnail(page: page)),
               ),
             );
           },
         );
+}
+
+/// A library tile only needs a static first page. Uncached tiles keep their
+/// cover during scrolling and request a bitmap once visible at rest.
+class NotebookGridPdfPreview extends StatefulWidget {
+  const NotebookGridPdfPreview({
+    super.key,
+    required this.note,
+    required this.cache,
+    required this.height,
+    required this.active,
+    required this.ready,
+  });
+
+  final Notebook note;
+  final NotebookPreviewCache cache;
+  final double height;
+  final bool active;
+  final ValueListenable<bool> ready;
+
+  @override
+  State<NotebookGridPdfPreview> createState() => _NotebookGridPdfPreviewState();
+}
+
+class _NotebookGridPdfPreviewState extends State<NotebookGridPdfPreview> {
+  ScrollableState? _scrollable;
+  late ui.Image? _image = widget.cache.cachedGridImage(widget.note);
+  bool _scheduled = false, _loading = false, _checkAgain = false;
+  bool _attached = true, _routeCurrent = true;
+  int _revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.ready.addListener(_schedule);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scrollable = Scrollable.maybeOf(context);
+    _routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    MediaQuery.sizeOf(context);
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(NotebookGridPdfPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ready != widget.ready) {
+      oldWidget.ready.removeListener(_schedule);
+      widget.ready.addListener(_schedule);
+    }
+    if (oldWidget.note.id != widget.note.id ||
+        oldWidget.note.modified != widget.note.modified ||
+        oldWidget.cache != widget.cache) {
+      _revision++;
+      _image?.dispose();
+      _image = widget.cache.cachedGridImage(widget.note);
+      _loading = false;
+      _checkAgain = false;
+    }
+    _schedule();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _attached = true;
+    _schedule();
+  }
+
+  @override
+  void deactivate() {
+    _attached = false;
+    super.deactivate();
+  }
+
+  bool get _idle =>
+      mounted &&
+      _attached &&
+      widget.active &&
+      _routeCurrent &&
+      widget.ready.value &&
+      !(_scrollable?.position.isScrollingNotifier.value ?? false);
+
+  void _schedule() {
+    if (!_idle || _image != null || _scheduled) return;
+    if (_loading) {
+      _checkAgain = true;
+      return;
+    }
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (_idle &&
+          _image == null &&
+          pdfThumbnailOnScreen(context, _scrollable)) {
+        unawaited(_load());
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _load() async {
+    final revision = _revision;
+    _loading = true;
+    final image = await widget.cache.loadGridImage(
+      widget.note,
+      () =>
+          _idle &&
+          revision == _revision &&
+          pdfThumbnailOnScreen(context, _scrollable),
+    );
+    if (!mounted || revision != _revision) {
+      image?.dispose();
+      return;
+    }
+    _loading = false;
+    if (image != null) {
+      setState(() => _image = image);
+    }
+    if (_checkAgain) {
+      _checkAgain = false;
+      _schedule();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.ready.removeListener(_schedule);
+    _image?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _image == null
+      ? NotebookCover(paper: widget.note.paper, height: widget.height)
+      : _PdfPreviewFrame(
+          paper: widget.note.paper,
+          height: widget.height,
+          child: RawImage(
+            image: _image,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.low,
+          ),
+        );
+}
+
+class _PdfPreviewFrame extends StatelessWidget {
+  const _PdfPreviewFrame({
+    required this.paper,
+    required this.height,
+    required this.child,
+  });
+
+  final String paper;
+  final double height;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      label: 'First-page preview',
+      child: ExcludeSemantics(
+        child: Container(
+          height: height,
+          color: theme.colorScheme.surfaceContainerHighest,
+          padding: const EdgeInsets.fromLTRB(28, 12, 28, 0),
+          child: Stack(
+            children: [
+              Center(child: child),
+              Align(
+                alignment: Alignment.topLeft,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      NotebookCover(paper: paper).label,
+                      style: theme.textTheme.labelSmall,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Future<(String, int, int)> _summarizeMarkdown(Uint8List bytes) =>
