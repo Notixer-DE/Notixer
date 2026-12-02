@@ -296,14 +296,24 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
       return;
     }
     FlashcardReview? lastRating;
-    for (final (index, card) in ready.indexed) {
+    final repeats = <Flashcard, FlashcardReview>{};
+    var index = 0;
+    while (index < ready.length || repeats.isNotEmpty) {
       if (!mounted) return;
+      final deck = _deck!;
+      final schedule = _scheduleFor(deck);
+      final repeating = index == ready.length;
+      final card = repeating ? repeats.keys.first : ready[index++];
+      final earlierRating = repeats.remove(card);
+      if (repeating && !schedule.canRepeatInSession(earlierRating!)) {
+        continue;
+      }
       final rating = await showFlashcardReview(
         context,
         card: card,
         schedule: schedule,
         at: DateTime.now().toUtc(),
-        progress: 'Card ${index + 1} of ${ready.length}',
+        progress: repeating ? 'Repeat card' : 'Card $index of ${ready.length}',
         assets: deck.assets,
       );
       if (!mounted) return;
@@ -320,6 +330,9 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
         return;
       }
       lastRating = review;
+      if (_scheduleFor(_deck!).canRepeatInSession(review)) {
+        repeats[card] = review;
+      }
     }
     if (!mounted) return;
     if (lastRating case final review?) {
@@ -341,6 +354,17 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
         ),
       );
     }
+  }
+
+  Future<void> _freeStudy() async {
+    final deck = _deck;
+    if (_busy || deck == null) return;
+    final schedule = _scheduleFor(deck);
+    await practiceFlashcards(context, [
+      for (final note in deck.notes)
+        for (final card in note.cards)
+          if (!schedule.isPaused(card.id)) (card: card, assets: deck.assets),
+    ]);
   }
 
   Future<void> _learningProfile() async {
@@ -709,7 +733,14 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
 
   @override
   Widget build(BuildContext context) {
-    final notes = _deck?.notes;
+    final deck = _deck;
+    final notes = deck?.notes;
+    final canPractice =
+        deck != null &&
+        deck.notes.any(
+          (note) =>
+              note.cards.any((card) => !_scheduleFor(deck).isPaused(card.id)),
+        );
     final query = _query.toLowerCase();
     final visible =
         notes
@@ -813,6 +844,11 @@ class _FlashcardDeckPageState extends State<FlashcardDeckPage> {
                     onPressed: _busy || notes.isEmpty ? null : _study,
                     icon: const Icon(Icons.school_outlined),
                     label: const Text('Study due cards'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy || !canPractice ? null : _freeStudy,
+                    icon: const Icon(Icons.shuffle),
+                    label: const Text('Free study'),
                   ),
                   if (_selected != null)
                     TextButton(

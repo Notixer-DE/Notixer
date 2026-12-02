@@ -13,7 +13,10 @@ class FlashcardProfile {
     required this.reviewsPerDay,
     required this.burySiblings,
     required this.dayStartHour,
+    required this.ratingMinutes,
   });
+
+  static const maxRatingMinutes = 36500 * 24 * 60;
 
   static const standard = FlashcardProfile._(
     name: 'Standard',
@@ -25,6 +28,7 @@ class FlashcardProfile {
     reviewsPerDay: 200,
     burySiblings: false,
     dayStartHour: 0,
+    ratingMinutes: {},
   );
 
   factory FlashcardProfile({
@@ -37,6 +41,7 @@ class FlashcardProfile {
     required int reviewsPerDay,
     required bool burySiblings,
     int dayStartHour = 0,
+    Map<fsrs.Rating, int> ratingMinutes = const {},
   }) {
     bool validSteps(List<int> steps) =>
         steps.length <= 8 &&
@@ -60,6 +65,13 @@ class FlashcardProfile {
         'Check the profile name, retention, intervals and daily limits.',
       );
     }
+    if (ratingMinutes.values.any(
+      (minutes) => minutes < 1 || minutes > maxRatingMinutes,
+    )) {
+      throw const FormatException(
+        'Use rating intervals between one minute and 36500 days.',
+      );
+    }
     return FlashcardProfile._(
       name: name.trim(),
       retention: retention,
@@ -70,6 +82,7 @@ class FlashcardProfile {
       reviewsPerDay: reviewsPerDay,
       burySiblings: burySiblings,
       dayStartHour: dayStartHour,
+      ratingMinutes: Map.unmodifiable(ratingMinutes),
     );
   }
 
@@ -79,6 +92,7 @@ class FlashcardProfile {
   final int dayStartHour;
   final List<int> learningMinutes, relearningMinutes;
   final bool burySiblings;
+  final Map<fsrs.Rating, int> ratingMinutes;
 
   Map<String, Object> toJson() => {
     'name': name,
@@ -90,6 +104,11 @@ class FlashcardProfile {
     'reviewsPerDay': reviewsPerDay,
     'burySiblings': burySiblings,
     'dayStartHour': dayStartHour,
+    if (ratingMinutes.isNotEmpty)
+      'ratingMinutes': {
+        for (final rating in fsrs.Rating.values)
+          rating.name: ?ratingMinutes[rating],
+      },
   };
 
   factory FlashcardProfile.fromJson(Object? value) {
@@ -110,6 +129,15 @@ class FlashcardProfile {
       if (start is! int) {
         throw const FormatException('Invalid study day start hour.');
       }
+      final intervals = value['ratingMinutes'] ?? const {};
+      if (intervals is! Map ||
+          intervals.entries.any(
+            (entry) =>
+                !fsrs.Rating.values.any((rating) => rating.name == entry.key) ||
+                entry.value is! int,
+          )) {
+        throw const FormatException('Invalid rating intervals.');
+      }
       return FlashcardProfile(
         name: name,
         retention: retention.toDouble(),
@@ -120,6 +148,10 @@ class FlashcardProfile {
         reviewsPerDay: reviewsPerDay,
         burySiblings: burySiblings,
         dayStartHour: start,
+        ratingMinutes: {
+          for (final rating in fsrs.Rating.values)
+            if (intervals[rating.name] case final int minutes) rating: minutes,
+        },
       );
     }
     throw const FormatException('Invalid flashcard learning profile.');

@@ -122,8 +122,21 @@ class StudyQueueIndex {
       _documents.values.fold(0, (sum, entry) => sum + entry.$2.length) +
       _decks.values.fold(0, (sum, entry) => sum + entry.cards.length);
 
-  ({int due, bool incomplete}) summary(DateTime now) =>
-      (due: _pending(now).length, incomplete: _errors.isNotEmpty);
+  Iterable<FlashcardPracticeItem> get _practiceCards sync* {
+    for (final deck in _decks.values) {
+      for (final card in deck.cards) {
+        if (!deck.schedule.isPaused(card.id)) {
+          yield (card: card, assets: deck.deck.assets);
+        }
+      }
+    }
+  }
+
+  ({int due, bool incomplete, bool canPractice}) summary(DateTime now) => (
+    due: _pending(now).length,
+    incomplete: _errors.isNotEmpty,
+    canPractice: _practiceCards.isNotEmpty,
+  );
 
   Future<void> _refresh(
     NotebookRepository repository, {
@@ -216,13 +229,22 @@ class StudyPage extends StatefulWidget {
     this.clock,
     this.shortcuts,
     this.startImmediately = false,
+    this.startFreeStudy = false,
     this.workspaceSessions,
+    this.embedded = false,
+    this.current = true,
+    this.revision = 0,
+    this.onReviewsChanged,
   });
   final NotebookRepository repository;
   final DateTime Function()? clock;
   final KeyboardShortcuts? shortcuts;
   final bool startImmediately;
+  final bool startFreeStudy;
   final WorkspacePdfSessions? workspaceSessions;
+  final bool embedded, current;
+  final int revision;
+  final VoidCallback? onReviewsChanged;
   @override
   State<StudyPage> createState() => _StudyPageState();
 }
@@ -243,19 +265,33 @@ class _StudyPageState extends State<StudyPage> {
     super.initState();
     unawaited(
       _load().then((_) async {
-        if (mounted && widget.startImmediately && _tasks.isNotEmpty) {
+        if (!mounted) return;
+        if (widget.startFreeStudy && _index._practiceCards.isNotEmpty) {
+          await _freeStudy();
+        } else if (widget.startImmediately && _tasks.isNotEmpty) {
           await _open(_tasks.first);
         }
       }),
     );
     _timer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted &&
+          widget.current &&
           !_opening &&
           !_loading &&
           ModalRoute.of(context)?.isCurrent == true) {
         unawaited(_load(quiet: true));
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(StudyPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.current &&
+        !_opening &&
+        (!oldWidget.current || widget.revision != oldWidget.revision)) {
+      unawaited(_load(quiet: true));
+    }
   }
 
   Future<void> _load({bool quiet = false}) async {
@@ -278,19 +314,31 @@ class _StudyPageState extends State<StudyPage> {
   Future<void> _open(StudyItem task) async {
     if (_opening || _loading) return;
     setState(() => _opening = true);
+    var reviewed = 0;
     try {
+      final repeats = <(String, String), (_CardStudyItem, FlashcardReview)>{};
+      StudyItem? nextItem() =>
+          _tasks.firstOrNull ?? repeats.values.firstOrNull?.$1;
       StudyItem? next = task;
-      var reviewed = 0;
       while (mounted) {
         final current = next;
         if (current == null) break;
         next = null;
         if (current is _CardStudyItem) {
-          final reviewedCard = await _openCard(current, reviewed);
-          if (!mounted || reviewedCard == null) break;
-          if (reviewedCard) reviewed++;
+          final key = (current.note.id, current.itemId);
+          final repeat = repeats.remove(key)?.$2;
+          final result = await _openCard(current, reviewed, repeat: repeat);
+          if (!mounted || result == null) break;
+          if (result.event case final event?) {
+            reviewed++;
+            if (_index._decks[current.note.id]!.schedule.canRepeatInSession(
+              event,
+            )) {
+              repeats[key] = (current, event);
+            }
+          }
           setState(() => _tasks = _index._due(_now));
-          next = _tasks.firstOrNull;
+          next = nextItem();
           continue;
         }
         final cover = current as StudyTask;
@@ -317,7 +365,7 @@ class _StudyPageState extends State<StudyPage> {
         if (schedule != null && !schedule.isDue(_now)) {
           if (!mounted) return;
           setState(() => _tasks = _index._due(_now));
-          next = _tasks.firstOrNull;
+          next = nextItem();
           continue;
         }
         if (!mounted) return;
@@ -343,7 +391,7 @@ class _StudyPageState extends State<StudyPage> {
                   _tasks = _index._due(_now);
                   _total = _index._total;
                 });
-                final upcoming = _tasks.firstOrNull;
+                final upcoming = nextItem();
                 if (upcoming is StudyTask && upcoming.note.id == saved.id) {
                   return (
                     tapeId: upcoming.target.id,
@@ -368,11 +416,17 @@ class _StudyPageState extends State<StudyPage> {
       if (mounted) {
         setState(() => _opening = false);
         await _load();
+        if (mounted && reviewed > 0) widget.onReviewsChanged?.call();
       }
     }
   }
 
-  Future<bool?> _openCard(_CardStudyItem entry, int reviewed) async {
+  // A null result ends the session. A result without an event skips a stale card.
+  Future<({FlashcardReview? event})?> _openCard(
+    _CardStudyItem entry,
+    int reviewed, {
+    FlashcardReview? repeat,
+  }) async {
     final repository = widget.repository;
     if (repository is! LocalNotebookRepository) {
       throw StateError('Flashcard review needs a local library.');
@@ -382,19 +436,22 @@ class _StudyPageState extends State<StudyPage> {
         .firstOrNull;
     if (note == null) {
       _index._decks.remove(entry.note.id);
-      return false;
+      return (event: null);
     }
     final bytes = await repository.load(note.id);
     final current = await _loadStudyDeck(note, bytes);
     final deck = current.deck;
     _index._decks[note.id] = current;
-    final card = current
+    final due = current
         .due(_now)
         .where((card) => card.id == entry.itemId)
         .firstOrNull;
-    if (card == null) {
-      return false;
-    }
+    final card =
+        due ??
+        (repeat != null && current.schedule.canRepeatInSession(repeat)
+            ? current.cards.where((card) => card.id == entry.itemId).firstOrNull
+            : null);
+    if (card == null) return (event: null);
     if (!mounted) return null;
     setState(() => _ratingCard = true);
     final rating =
@@ -403,7 +460,9 @@ class _StudyPageState extends State<StudyPage> {
           card: card,
           schedule: current.schedule,
           at: _now.toUtc(),
-          progress: 'Review ${reviewed + 1} of ${reviewed + _tasks.length}',
+          progress: due == null
+              ? 'Repeat card'
+              : 'Review ${reviewed + 1} of ${reviewed + _tasks.length}',
           assets: deck.assets,
         ).whenComplete(() {
           if (mounted) setState(() => _ratingCard = false);
@@ -418,7 +477,25 @@ class _StudyPageState extends State<StudyPage> {
     );
     await _saveCardEvent(repository, note, bytes, deck, review);
     _lastCardRating = (note.id, review);
-    return true;
+    return (event: review);
+  }
+
+  Future<void> _freeStudy() async {
+    if (_opening || _loading) return;
+    setState(() {
+      _opening = true;
+      _ratingCard = true;
+    });
+    try {
+      await practiceFlashcards(context, _index._practiceCards);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _opening = false;
+          _ratingCard = false;
+        });
+      }
+    }
   }
 
   Future<void> _saveCardEvent(
@@ -471,6 +548,7 @@ class _StudyPageState extends State<StudyPage> {
             review,
           ),
         );
+        if (mounted) widget.onReviewsChanged?.call();
       }
       _lastCardRating = null;
     } catch (error) {
@@ -493,24 +571,25 @@ class _StudyPageState extends State<StudyPage> {
     super.dispose();
   }
 
+  List<Widget> get _reviewActions => [
+    if (_lastCardRating != null)
+      IconButton(
+        tooltip: 'Undo last card rating',
+        onPressed: _loading || _opening ? null : _undoCardRating,
+        icon: const Icon(Icons.undo),
+      ),
+    IconButton(
+      tooltip: 'Reload reviews',
+      onPressed: _loading || _opening ? null : _load,
+      icon: const Icon(Icons.refresh),
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Study today'),
-      actions: [
-        if (_lastCardRating != null)
-          IconButton(
-            tooltip: 'Undo last card rating',
-            onPressed: _loading || _opening ? null : _undoCardRating,
-            icon: const Icon(Icons.undo),
-          ),
-        IconButton(
-          tooltip: 'Reload reviews',
-          onPressed: _loading || _opening ? null : _load,
-          icon: const Icon(Icons.refresh),
-        ),
-      ],
-    ),
+    appBar: widget.embedded
+        ? null
+        : AppBar(title: const Text('Study today'), actions: _reviewActions),
     body: SafeArea(
       child: Column(
         children: [
@@ -521,6 +600,28 @@ class _StudyPageState extends State<StudyPage> {
               '${_tasks.length} ${_tasks.length == 1 ? 'review' : 'reviews'} due · $_total ${_total == 1 ? 'item' : 'items'}\n'
               'Reveal and rate answers from cards and PDF study covers.',
             ),
+          ),
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              if (widget.embedded && _tasks.isNotEmpty)
+                FilledButton.icon(
+                  onPressed: _loading || _opening
+                      ? null
+                      : () => _open(_tasks.first),
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('Start studying'),
+                ),
+              if (_index._practiceCards.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: _loading || _opening ? null : _freeStudy,
+                  icon: const Icon(Icons.shuffle),
+                  label: const Text('Free study'),
+                ),
+              if (widget.embedded) ..._reviewActions,
+            ],
           ),
           Expanded(
             child: ListView.builder(

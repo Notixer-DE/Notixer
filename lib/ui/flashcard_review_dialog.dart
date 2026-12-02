@@ -4,8 +4,37 @@ import 'package:flutter/material.dart';
 import 'package:fsrs/fsrs.dart' as fsrs;
 
 import '../data/flashcard_deck.dart';
+import '../data/flashcard_profile.dart';
 import '../data/flashcard_study.dart';
 import 'media_page.dart';
+
+typedef FlashcardPracticeItem = ({
+  Flashcard card,
+  Map<String, Uint8List> assets,
+});
+
+Future<void> practiceFlashcards(
+  BuildContext context,
+  Iterable<FlashcardPracticeItem> items,
+) async {
+  final shuffled = items.toList()..shuffle();
+  for (final (index, item) in shuffled.indexed) {
+    if (!context.mounted) return;
+    final advance = await _showFlashcard<bool>(
+      context,
+      card: item.card,
+      progress: 'Free study · ${index + 1} of ${shuffled.length}',
+      assets: item.assets,
+      answerActions: (context) => [
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(index + 1 == shuffled.length ? 'Done' : 'Next card'),
+        ),
+      ],
+    );
+    if (advance != true) return;
+  }
+}
 
 Future<fsrs.Rating?> showFlashcardReview(
   BuildContext context, {
@@ -14,9 +43,36 @@ Future<fsrs.Rating?> showFlashcardReview(
   required DateTime at,
   required String progress,
   required Map<String, Uint8List> assets,
+}) => _showFlashcard<fsrs.Rating>(
+  context,
+  card: card,
+  progress: progress,
+  assets: assets,
+  answerActions: (context) => [
+    for (final (score, label) in const [
+      (fsrs.Rating.again, 'Again'),
+      (fsrs.Rating.hard, 'Hard'),
+      (fsrs.Rating.good, 'Good'),
+      (fsrs.Rating.easy, 'Easy'),
+    ])
+      OutlinedButton(
+        onPressed: () => Navigator.pop(context, score),
+        child: Text(
+          '$label · ${_interval(schedule.preview(card.id, score, at).difference(at))}',
+        ),
+      ),
+  ],
+);
+
+Future<T?> _showFlashcard<T>(
+  BuildContext context, {
+  required Flashcard card,
+  required String progress,
+  required Map<String, Uint8List> assets,
+  required List<Widget> Function(BuildContext) answerActions,
 }) {
   var revealed = false;
-  return showDialog<fsrs.Rating>(
+  return showDialog<T>(
     context: context,
     builder: (_) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
@@ -47,18 +103,7 @@ Future<fsrs.Rating?> showFlashcardReview(
               child: const Text('Reveal answer'),
             )
           else
-            for (final (score, label) in const [
-              (fsrs.Rating.again, 'Again'),
-              (fsrs.Rating.hard, 'Hard'),
-              (fsrs.Rating.good, 'Good'),
-              (fsrs.Rating.easy, 'Easy'),
-            ])
-              OutlinedButton(
-                onPressed: () => Navigator.pop(context, score),
-                child: Text(
-                  '$label · ${_interval(schedule.preview(card.id, score, at).difference(at))}',
-                ),
-              ),
+            ...answerActions(context),
         ],
       ),
     ),
@@ -115,7 +160,11 @@ class FlashcardAttachments extends StatelessWidget {
 }
 
 String _interval(Duration duration) {
-  if (duration.inDays >= 1) return '${duration.inDays} d';
-  if (duration.inHours >= 1) return '${duration.inHours} h';
-  return '${duration.inMinutes.clamp(1, 60)} min';
+  final minutes = duration.inMinutes.clamp(
+    1,
+    FlashcardProfile.maxRatingMinutes,
+  );
+  if (minutes % 1440 == 0) return '${minutes ~/ 1440} d';
+  if (minutes % 60 == 0) return '${minutes ~/ 60} h';
+  return '$minutes min';
 }

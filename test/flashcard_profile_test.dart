@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fsrs/fsrs.dart' as fsrs;
 import 'package:noter/data/flashcard_deck.dart';
@@ -7,12 +8,14 @@ import 'package:noter/data/flashcard_profile.dart';
 import 'package:noter/data/flashcard_profile_library.dart';
 import 'package:noter/data/flashcard_study.dart';
 import 'package:noter/data/notebook.dart';
+import 'package:noter/ui/flashcard_profile_dialog.dart';
 
 FlashcardProfile profile({
   int step = 1,
   int newLimit = 20,
   bool bury = false,
   int studyDayHour = 0,
+  Map<fsrs.Rating, int> ratingMinutes = const {},
 }) => FlashcardProfile(
   name: 'Test profile',
   retention: .9,
@@ -23,9 +26,86 @@ FlashcardProfile profile({
   reviewsPerDay: 0,
   burySiblings: bury,
   dayStartHour: studyDayHour,
+  ratingMinutes: ratingMinutes,
 );
 
 void main() {
+  test('rating intervals roundtrip and stay with each saved rating', () {
+    final at = DateTime.utc(2026, 12, 1, 10);
+    final configured = profile(
+      ratingMinutes: {
+        fsrs.Rating.again: 7,
+        fsrs.Rating.hard: 120,
+        fsrs.Rating.good: 1440,
+        fsrs.Rating.easy: 7 * 1440,
+      },
+    );
+    final active = FlashcardStudy([], profile: configured);
+    final reviews = [
+      for (final rating in configured.ratingMinutes.keys)
+        FlashcardReview(
+          rating.name,
+          rating.name,
+          at,
+          rating,
+          profile: configured,
+        ),
+    ];
+    final reloaded = FlashcardDeck.fromDocument(
+      FlashcardDeck([], reviews: reviews, profile: configured).toDocument(),
+    );
+    final standard = FlashcardStudy(reloaded.reviews);
+    for (final entry in configured.ratingMinutes.entries) {
+      final expected = at.add(Duration(minutes: entry.value));
+      expect(active.preview(entry.key.name, entry.key, at), expected);
+      expect(standard.due(entry.key.name), expected);
+    }
+    expect(standard.canRepeatInSession(reviews.first), isTrue);
+    expect(standard.canRepeatInSession(reviews[1]), isFalse);
+    expect(
+      FlashcardProfile.fromJson(
+        FlashcardProfile.standard.toJson(),
+      ).ratingMinutes,
+      isEmpty,
+    );
+    expect(
+      () => profile(ratingMinutes: {fsrs.Rating.hard: 0}),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets('profile settings save a rating interval in the chosen unit', (
+    tester,
+  ) async {
+    FlashcardProfile? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                saved = await showFlashcardProfile(context, profile());
+              },
+              child: const Text('Open profile'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open profile'));
+    await tester.pumpAndSettle();
+    final hard = find.widgetWithText(TextField, 'Hard');
+    await tester.ensureVisible(hard);
+    await tester.enterText(hard, '2');
+    final row = find.ancestor(of: hard, matching: find.byType(Row)).first;
+    await tester.tap(find.descendant(of: row, matching: find.text('Minutes')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hours').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save profile'));
+    await tester.pumpAndSettle();
+    expect(saved?.ratingMinutes, {fsrs.Rating.hard: 120});
+  });
   test(
     'saved defaults survive restart and new decks use their own profile snapshot',
     () async {
