@@ -798,8 +798,21 @@ void main() {
       tester.view.physicalSize = size;
       await tester.pump();
       expect(find.byType(NavigationRail), rail ? findsOneWidget : findsNothing);
-      for (final name in ['today', 'files', 'tasks', 'journal', 'more']) {
-        expect(_destination(name), findsOneWidget);
+      for (final name in [
+        'today',
+        'files',
+        'tasks',
+        'study',
+        'journal',
+        'views',
+        'more',
+      ]) {
+        final destination = _destination(name);
+        expect(destination, findsOneWidget);
+        if (!rail) {
+          expect(tester.getSize(destination).width, greaterThanOrEqualTo(48));
+          expect(tester.getSize(destination).height, greaterThanOrEqualTo(48));
+        }
       }
       expect(find.byTooltip('Create'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -808,7 +821,12 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pump();
-    expect(_destination('journal'), findsOneWidget);
+    final journal = _destination('journal');
+    expect(tester.getSize(journal).width, greaterThanOrEqualTo(48));
+    expect(
+      tester.getCenter(journal).dy,
+      greaterThan(tester.getCenter(_destination('today')).dy),
+    );
     await tester.tap(_destination('journal'));
     final date = find.byKey(
       ValueKey('journal-day-${journalDate(DateTime.now())}'),

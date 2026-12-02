@@ -296,13 +296,17 @@ void main() {
             reason: 'Compact rows are the default',
           );
           if (find.byTooltip('Hide folders').evaluate().isNotEmpty) {
-            expect(find.byType(WorkspaceSidebar), findsOneWidget);
+            final folders = find.descendant(
+              of: find.byKey(const ValueKey('workspace-content')),
+              matching: find.byType(WorkspaceSidebar),
+            );
+            expect(folders, findsOneWidget);
             await tester.tap(find.byTooltip('Hide folders'));
             await tester.pumpAndSettle();
-            expect(find.byType(WorkspaceSidebar), findsNothing);
+            expect(folders, findsNothing);
             await tester.tap(find.byTooltip('Show folders'));
             await tester.pumpAndSettle();
-            expect(find.byType(WorkspaceSidebar), findsOneWidget);
+            expect(folders, findsOneWidget);
           }
           final row = find.byKey(ValueKey('library-row-${markdownNote!.id}'));
           await tester.ensureVisible(row);
