@@ -26,6 +26,7 @@ import 'plan_todo_dialog.dart';
 import 'quick_todo_dialog.dart';
 import 'workspace_chrome.dart';
 import 'todo_timer.dart';
+import 'task_board.dart';
 import 'task_row_actions.dart';
 import 'inbox_capture_dialog.dart';
 import 'organize_dialog.dart';
@@ -40,6 +41,8 @@ class KnowledgePage extends StatefulWidget {
     this.initialSection = 'Search',
     this.sharedText,
     this.onChangeTask,
+    this.initialBoard = false,
+    this.onBoardSelected,
     this.includeNote,
     this.autofocusSearch = false,
     this.shortcuts,
@@ -72,6 +75,8 @@ class KnowledgePage extends StatefulWidget {
   final String initialSection;
   final String? sharedText;
   final Future<KnowledgeTask?> Function(KnowledgeTask)? onChangeTask;
+  final bool initialBoard;
+  final ValueChanged<bool>? onBoardSelected;
   final bool Function(Notebook)? includeNote;
   final bool autofocusSearch;
   final KeyboardShortcuts? shortcuts;
@@ -124,6 +129,10 @@ class KnowledgePageState extends State<KnowledgePage> {
   (String, DateTime)? _journalPreviewKey;
   final _journalPreviewScroll = ScrollController();
   String _projectFilter = '';
+  String _boardProject = '';
+  late bool _showBoard = widget.initialBoard;
+  TodoStage _boardStage = TodoStage.planned;
+  (String, TodoStage)? _boardRetry;
   final _query = TextEditingController();
   final _inlineTask = TextEditingController();
   final _searchFocus = FocusNode();
@@ -150,6 +159,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   Timer? _midnight;
   late DateTime _journalMonth = DateTime(_date.year, _date.month);
   bool get _taskSection => _section == 'Tasks';
+  bool get _taskBoard => _taskSection && _showBoard;
   bool get _inViewsArea => widget.embedded && widget.initialSection == 'Views';
   bool get _showCompletedTasks =>
       _taskView == _TaskView.completed ||
@@ -358,7 +368,8 @@ class KnowledgePageState extends State<KnowledgePage> {
       await _operation!.future;
     }
     if (!mounted || generation != _generation || !_resultsSection) return;
-    final view = _view;
+    final board = _taskBoard;
+    final view = board ? const KnowledgeView('Board', openTasks: true) : _view;
     _operation = Completer<void>();
     setState(() {
       _busy = true;
@@ -374,7 +385,8 @@ class KnowledgePageState extends State<KnowledgePage> {
         view,
         includeNote: widget.includeNote,
         includeCompletedTasks:
-            widget.embedded && _section == 'Search' && !view.tasksOnly,
+            board ||
+            (widget.embedded && _section == 'Search' && !view.tasksOnly),
         cancelled: () =>
             !mounted || generation != _generation || _cancelRequested,
         onProgress: (done, total) {
@@ -626,22 +638,45 @@ class KnowledgePageState extends State<KnowledgePage> {
     });
   }
 
+  Widget _inlineTaskField() => TextField(
+    controller: _inlineTask,
+    enabled: !_busy,
+    textInputAction: TextInputAction.done,
+    onSubmitted: (_) => _addInlineTask(),
+    decoration: InputDecoration(
+      labelText: 'Quick add task',
+      suffixIcon: ValueListenableBuilder(
+        valueListenable: _inlineTask,
+        builder: (context, value, _) => IconButton(
+          tooltip: 'Add task',
+          onPressed: _busy || value.text.trim().isEmpty ? null : _addInlineTask,
+          icon: const Icon(Icons.add),
+        ),
+      ),
+    ),
+  );
+
   Future<void> _addInlineTask() async {
     final text = _inlineTask.text.trim();
     if (_busy || text.isEmpty) return;
     await _work(() async {
-      final project =
-          _taskView == _TaskView.projects && _projectFilter.isNotEmpty
+      final project = _taskBoard
+          ? widget.repository.catalog.projectFolder(_boardProject, null)?.id
+          : _taskView == _TaskView.projects && _projectFilter.isNotEmpty
           ? _projectFilter
           : null;
       await _store.addQuickTodo(
         text,
         projectId: project,
-        due: _taskView == _TaskView.today ? DateTime.now() : null,
+        due: !_taskBoard && _taskView == _TaskView.today
+            ? DateTime.now()
+            : null,
       );
       if (!mounted) return;
       _inlineTask.clear();
-      if (_taskView == _TaskView.completed) {
+      if (_taskBoard) {
+        setState(() => _boardStage = TodoStage.planned);
+      } else if (_taskView == _TaskView.completed) {
         setState(() => _taskView = _TaskView.all);
       }
     });
@@ -776,7 +811,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     }
   }
 
-  TodoTimer _timerFor(KnowledgeTask task) {
+  TodoTimer _timerFor(KnowledgeTask task, {bool board = false}) {
     final location = '${task.note.id}:${task.anchor}';
     var current = task;
     Future<QuickTodo?> update({
@@ -815,13 +850,26 @@ class KnowledgePageState extends State<KnowledgePage> {
         updated = current.todo;
       }
       FileGateway.taskTimerChanged?.call(previous, current);
-      if (mounted) setState(() => _scan?.tasksByLocation[location] = current);
+      if (mounted) {
+        setState(() {
+          _scan?.tasksByLocation[location] = current;
+          if (board && timer == TodoTimerAction.start) {
+            _boardStage = TodoStage.doing;
+          }
+        });
+        if (board &&
+            current.linkId != null &&
+            previous.todo?.stage != current.todo?.stage) {
+          unawaited(_search(keepResults: true));
+        }
+      }
       return updated;
     }
 
     return TodoTimer(
       todo: task.todo!,
       directStart: widget.embedded,
+      boardControl: board,
       onChanged: _busy ? null : update,
       onComplete: () => _changeTask(current),
       onTimerClosed: task.quickTodo == null
@@ -877,6 +925,189 @@ class KnowledgePageState extends State<KnowledgePage> {
 
   String? _taskProject(KnowledgeTask task) =>
       task.projectFolder(widget.repository.catalog)?.name;
+
+  List<TaskBoardCard> _boardCards() {
+    final groups = <String, List<KnowledgeTask>>{};
+    for (final task
+        in _scan?.tasksByLocation.values ?? const <KnowledgeTask>[]) {
+      if (task.todo == null || widget.includeNote?.call(task.note) == false) {
+        continue;
+      }
+      final link = task.linkId;
+      final id = link != null
+          ? 'linked:$link'
+          : '${task.note.id}:${task.anchor}';
+      groups.putIfAbsent(id, () => []).add(task);
+    }
+    final catalog = widget.repository.catalog;
+    final selectedProject = catalog.projectFolder(_boardProject, null)?.id;
+    final cards = <TaskBoardCard>[];
+    for (final entry in groups.entries) {
+      final tasks = entry.value;
+      bool matches(KnowledgeTask task) {
+        final project = task.projectFolder(catalog)?.id;
+        return _boardProject == KnowledgeView.unfiled
+            ? project == null
+            : selectedProject == null || project == selectedProject;
+      }
+
+      if (!tasks.any(matches)) continue;
+      tasks.sort((a, b) {
+        // Prefer a completed occurrence if versions diverged, then the
+        // occurrence whose timer is already running.
+        final stage = b.todo!.stage.index.compareTo(a.todo!.stage.index);
+        if (stage != 0) return stage;
+        final active = (b.todo!.timerStartedAt != null ? 1 : 0).compareTo(
+          a.todo!.timerStartedAt != null ? 1 : 0,
+        );
+        if (active != 0) return active;
+        final matching = (matches(b) ? 1 : 0).compareTo(matches(a) ? 1 : 0);
+        if (matching != 0) return matching;
+        final note = a.note.id.compareTo(b.note.id);
+        return note == 0 ? a.line.compareTo(b.line) : note;
+      });
+      cards.add(
+        TaskBoardCard(
+          entry.key,
+          tasks.first,
+          tasks.where((task) => task.quickTodo == null).toList(),
+        ),
+      );
+    }
+    cards.sort((a, b) {
+      final column = a.stage.index.compareTo(b.stage.index);
+      if (column != 0) return column;
+      final order = a.stage == TodoStage.done
+          ? b.task.todo!.completionTime!.compareTo(a.task.todo!.completionTime!)
+          : (a.task.due ?? '~').compareTo(b.task.due ?? '~');
+      return order == 0 ? a.id.compareTo(b.id) : order;
+    });
+    return cards;
+  }
+
+  Future<void> _moveBoardTask(TaskBoardCard card, TodoStage stage) async {
+    if (_busy) return;
+    final task = card.task;
+    await _work(() async {
+      final change = task.withTimer(stage: stage);
+      final KnowledgeTask? updated;
+      if (task.quickTodo != null) {
+        updated = await _store.changeTask(change);
+        if (mounted) unawaited(_syncQuickTaskChanges());
+      } else {
+        if (!await FileGateway.prepareClose()) {
+          throw const FormatException(
+            'Save open documents before moving a task.',
+          );
+        }
+        updated = await (widget.onChangeTask ?? _store.changeTask)(change);
+      }
+      FileGateway.taskTimerChanged?.call(task, updated);
+    });
+    if (!mounted) return;
+    final failure = _error;
+    setState(() {
+      _boardRetry = failure == null ? null : (card.id, stage);
+      if (failure == null) _boardStage = stage;
+    });
+    await _search(keepResults: true);
+    if (mounted && failure != null) setState(() => _error = failure);
+  }
+
+  Widget _board() {
+    final catalog = widget.repository.catalog;
+    final project =
+        _boardProject == KnowledgeView.unfiled ||
+            catalog.folderName(_boardProject) != null
+        ? _boardProject
+        : '';
+    final cards = _boardCards();
+    final retry = _boardRetry;
+    final retryCard = cards.where((card) => card.id == retry?.$1).firstOrNull;
+    final projectPicker = DropdownButtonFormField<String>(
+      key: ValueKey(project),
+      initialValue: project,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'Project'),
+      items: [
+        const DropdownMenuItem(value: '', child: Text('All projects')),
+        const DropdownMenuItem(
+          value: KnowledgeView.unfiled,
+          child: Text('No project'),
+        ),
+        for (final folder in catalog.folders)
+          DropdownMenuItem(
+            value: folder.id,
+            child: Text(folder.name, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: _busy
+          ? null
+          : (value) => setState(() => _boardProject = value!),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final switcher = _taskModeSwitch();
+                  final quickAdd = _inlineTaskField();
+                  if (constraints.maxWidth >= 770 &&
+                      MediaQuery.textScalerOf(context).scale(14) <= 21) {
+                    return Row(
+                      spacing: 12,
+                      children: [
+                        switcher,
+                        Expanded(child: quickAdd),
+                        SizedBox(width: 220, child: projectPicker),
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 8,
+                    children: [
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: switcher,
+                      ),
+                      quickAdd,
+                      projectPicker,
+                    ],
+                  );
+                },
+              ),
+              if (retry != null && retryCard != null && _error != null)
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _moveBoardTask(retryCard, retry.$2),
+                  child: const Text('Retry move'),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: TaskBoard(
+            cards: cards,
+            selected: _boardStage,
+            onSelect: (stage) => setState(() => _boardStage = stage),
+            onMove: _moveBoardTask,
+            onOpen: (task) => _open(task.note, task.anchor),
+            onPlan: _planTodo,
+            timerFor: (task) => _timerFor(task, board: true),
+            projectFor: _taskProject,
+            enabled: !_busy,
+          ),
+        ),
+      ],
+    );
+  }
 
   List<KnowledgeHit> _taskHits(KnowledgeScan scan, String today) {
     final include = widget.includeNote;
@@ -1010,24 +1241,27 @@ class KnowledgePageState extends State<KnowledgePage> {
                 child: Column(
                   children: [
                     if (_taskSection) ...[
-                      TextField(
-                        controller: _inlineTask,
-                        enabled: !_busy,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _addInlineTask(),
-                        decoration: InputDecoration(
-                          labelText: 'Quick add task',
-                          suffixIcon: ValueListenableBuilder(
-                            valueListenable: _inlineTask,
-                            builder: (context, value, _) => IconButton(
-                              tooltip: 'Add task',
-                              onPressed: _busy || value.text.trim().isEmpty
-                                  ? null
-                                  : _addInlineTask,
-                              icon: const Icon(Icons.add),
-                            ),
-                          ),
-                        ),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final switcher = _taskModeSwitch();
+                          final quickAdd = _inlineTaskField();
+                          if (constraints.maxWidth >= 620 &&
+                              MediaQuery.textScalerOf(context).scale(14) <=
+                                  21) {
+                            return Row(
+                              spacing: 12,
+                              children: [
+                                Expanded(child: quickAdd),
+                                switcher,
+                              ],
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 8,
+                            children: [switcher, quickAdd],
+                          );
+                        },
                       ),
                       const SizedBox(height: 8),
                       Align(
@@ -2369,6 +2603,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     setState(() {
       _section = section == unsortedTodos ? 'Tasks' : section;
       _taskView = section == unsortedTodos ? _TaskView.unsorted : _TaskView.all;
+      _showBoard = false;
       _projectFilter = '';
       _selectedViewName = null;
       _scan = null;
@@ -2623,6 +2858,35 @@ class KnowledgePageState extends State<KnowledgePage> {
     );
   }
 
+  Widget _taskModeSwitch() => SegmentedButton<bool>(
+    segments: const [
+      ButtonSegment(
+        value: false,
+        label: Text('List'),
+        icon: Icon(Icons.view_list_outlined),
+      ),
+      ButtonSegment(
+        value: true,
+        label: Text('Board'),
+        icon: Icon(Icons.view_kanban_outlined),
+      ),
+    ],
+    selected: {_taskBoard},
+    showSelectedIcon: false,
+    onSelectionChanged: _busy && !_searching
+        ? null
+        : (values) {
+            final board = values.single;
+            if (board == _taskBoard) return;
+            if (widget.onBoardSelected case final select?) {
+              select(board);
+            } else {
+              setState(() => _showBoard = board);
+              unawaited(_search());
+            }
+          },
+  );
+
   Widget _sectionBody() => Column(
     children: [
       BusyProgress(busy: _busy),
@@ -2655,6 +2919,7 @@ class KnowledgePageState extends State<KnowledgePage> {
             'Templates' => _templates(),
             'Views' => _views(),
             'Backups' => _backupPage(),
+            'Tasks' when _taskBoard => _board(),
             _ => _results(),
           },
         ),

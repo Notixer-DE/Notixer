@@ -377,27 +377,41 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     );
   }
 
-  Future<bool> _syncLinkedTaskFromPeer(String linkId, bool done) async {
+  Future<bool> _syncLinkedTaskFromPeer(
+    String linkId,
+    bool done, {
+    TodoStage? stage,
+    bool reopenCompleted = true,
+  }) async {
     if (!mounted) return false;
     final updated = syncDocumentTasksByLinkId(
       _source,
       linkId,
       done: done,
+      stage: stage,
+      reopenCompleted: reopenCompleted,
       previousModified: _session.note.modified,
     );
     if (updated == _source) return true;
-    return _saveSource(updated);
+    if (!await _saveSource(updated)) {
+      throw FormatException(
+        _session.error ?? 'Could not save the linked task.',
+      );
+    }
+    return true;
   }
 
   Future<void> _propagateLinkedTask(String linkId, bool done) async {
     if (!await _session.save() || !mounted) return;
+    final stage = done ? TodoStage.done : TodoStage.planned;
     if (FileGateway.syncLinkedTask case final sync?) {
-      await sync(linkId, done, excludeNoteId: _session.note.id);
+      await sync(linkId, done, stage: stage, excludeNoteId: _session.note.id);
     } else {
       await syncLinkedTaskStatus(
         _page.repository,
         linkId,
         done: done,
+        stage: stage,
         excludeNoteId: _session.note.id,
       );
     }
@@ -447,11 +461,20 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     final linkId = documentTaskLinkId(_source, item.offset);
     var updated = item.check(_source, done);
     if (linkId != null) {
-      updated = syncDocumentTasksByLinkId(updated, linkId, done: done);
+      updated = syncDocumentTasksByLinkId(
+        updated,
+        linkId,
+        done: done,
+        stage: done ? TodoStage.done : TodoStage.planned,
+      );
     }
     _replace(updated);
     if (linkId != null) {
-      unawaited(_propagateLinkedTask(linkId, done));
+      unawaited(
+        _propagateLinkedTask(linkId, done).catchError(
+          (Object error) => _message('Could not update linked to-dos: $error'),
+        ),
+      );
     }
   }
 
@@ -459,34 +482,17 @@ class _TodoListEditorState extends State<_TodoListEditor> {
     if (task.note.id != _session.note.id) {
       throw const FormatException('The task changed. Reload the task list.');
     }
-    final linkId =
-        !task.deleting && task.timerAction == null && task.workTime == null
-        ? documentTaskLinkId(_source, task.offset)
-        : null;
-    var updated = task.editDocument(_source);
-    if (linkId != null) {
-      updated = syncDocumentTasksByLinkId(
-        updated,
-        linkId,
-        done: !task.done,
-        previousModified: _session.note.modified,
-      );
+    final edit = task.documentEdit(_source);
+    if (!await _saveSource(edit.source)) throw StateError(_session.error!);
+    if (edit.linkId case final link?) {
+      await task.syncDocumentPeers(_page.repository, link);
     }
-    if (!await _saveSource(updated)) throw StateError(_session.error!);
-    if (linkId != null) {
-      if (FileGateway.syncLinkedTask case final sync?) {
-        await sync(linkId, !task.done, excludeNoteId: _session.note.id);
-      } else {
-        await syncLinkedTaskStatus(
-          _page.repository,
-          linkId,
-          done: !task.done,
-          excludeNoteId: _session.note.id,
-        );
-      }
-    }
-    final current = task.timerAction != null || task.workTime != null
-        ? task.afterDocumentTimerEdit(updated, _session.note.modified)
+    final current = task.returnsUpdatedTask
+        ? task.afterDocumentTimerEdit(
+            edit.source,
+            _session.note.modified,
+            updatedOffset: edit.offset,
+          )
         : null;
     FileGateway.taskTimerChanged?.call(task, current);
     return current;

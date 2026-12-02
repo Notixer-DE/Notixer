@@ -15,6 +15,7 @@ import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/ui/journal_calendar.dart';
 import 'package:noter/ui/markdown_editor.dart';
 import 'package:noter/ui/noter_theme.dart';
+import 'package:noter/ui/task_board.dart';
 
 import 'widget_test.dart' show settleFileIo;
 
@@ -56,6 +57,187 @@ void main() {
       () => find.text('Due to-dos').evaluate().isNotEmpty,
     );
   }
+
+  testWidgets('Board navigation moves and tracks tasks on a phone', (
+    tester,
+  ) async {
+    final store = KnowledgeStore(repository);
+    final task = (await tester.runAsync(() async {
+      final project = await repository.catalog.ensureFolder('Editorial');
+      return store.addQuickTodo(
+        'Review the Kanban draft',
+        projectId: project.id,
+        due: DateTime.now(),
+      );
+    }))!;
+    await launch(tester, const Size(390, 844));
+    await tester.tap(_destination('board'));
+    final title = find.text(task.text);
+    await settleFileIo(tester, () => title.evaluate().isNotEmpty);
+    final card = find.byKey(ValueKey('quick:${task.id}:task'));
+    final action = find.descendant(
+      of: card,
+      matching: find.byTooltip('Task actions'),
+    );
+    Future<void> select(String label) async {
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await settleFileIo(tester, () => title.evaluate().isNotEmpty);
+    }
+
+    await select('Move to in progress');
+    final moved = (await tester.runAsync(
+      () => store.quickTodos.read(),
+    ))![task.id]!;
+    expect(moved.stage, TodoStage.doing);
+    expect(moved.timerStartedAt, isNull);
+    expect(moved.project, task.project);
+    expect(moved.due, task.due);
+
+    await tester.tap(find.descendant(of: card, matching: find.text('Start')));
+    await settleFileIo(
+      tester,
+      () => find.text('Time tracked · Running').evaluate().isNotEmpty,
+    );
+    expect(find.text('Focus timer'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await settleFileIo(tester, () => title.evaluate().isNotEmpty);
+    await tester.tap(find.byTooltip('Active timer options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pause timer'));
+    await settleFileIo(
+      tester,
+      () => find
+          .descendant(of: card, matching: find.text('Resume'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    await select('Mark done');
+    final completed = (await tester.runAsync(
+      () => store.quickTodos.read(),
+    ))![task.id]!;
+    expect(completed.stage, TodoStage.done);
+    expect(completed.timerStartedAt, isNull);
+    expect(completed.completionTime, isNotNull);
+    await select('Reopen');
+
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No project').last);
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Editorial').last);
+    await tester.pumpAndSettle();
+    expect(title, findsOneWidget);
+    await tester.tap(find.text('List'));
+    await settleFileIo(
+      tester,
+      () =>
+          find.byType(TaskBoard).evaluate().isEmpty &&
+          title.evaluate().isNotEmpty,
+    );
+    tester.view.physicalSize = const Size(320, 720);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pump();
+    await tester.tap(_destination('board'));
+    await settleFileIo(tester, () => title.evaluate().isNotEmpty);
+    expect(
+      tester.getSize(_destination('board')).width,
+      greaterThanOrEqualTo(48),
+    );
+    expect(find.text('Planned · 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _disposeWorkspace(tester, repository);
+  });
+
+  testWidgets('Board updates linked Markdown tasks with an open source tab', (
+    tester,
+  ) async {
+    final notes = (await tester.runAsync(() async {
+      final store = KnowledgeStore(repository);
+      const source = '- [ ] Outline the research\n';
+      final copy = copyLinkedDocumentTask(
+        source,
+        3,
+        generateId: () => 'research',
+      );
+      return (
+        await store.capture('Research notes', copy.source),
+        await store.capture('Workshop notes', copy.clipboard),
+      );
+    }))!;
+    await launch(tester, const Size(1440, 900));
+    final workspace = tester.state<DocumentWorkspaceState>(
+      find.byType(DocumentWorkspace),
+    );
+    await tester.runAsync(() => workspace.openNotebook(notes.$1));
+    await settleFileIo(
+      tester,
+      () => find.byType(MarkdownEditorPage).evaluate().isNotEmpty,
+    );
+    await tester.tap(find.byTooltip('Open library and another note'));
+    await settleFileIo(
+      tester,
+      () => _destination('board').evaluate().isNotEmpty,
+    );
+    await tester.tap(_destination('board'));
+    final card = find.byKey(const ValueKey('linked:research'));
+    await settleFileIo(tester, () => card.evaluate().isNotEmpty);
+    expect(find.text('Outline the research'), findsOneWidget);
+    final inProgress = find.ancestor(
+      of: find.text('In progress'),
+      matching: find.byType(DragTarget<TaskBoardCard>),
+    );
+    expect(inProgress, findsOneWidget);
+    await tester.drag(
+      find.text('Outline the research'),
+      tester.getCenter(inProgress) -
+          tester.getCenter(find.text('Outline the research')),
+    );
+    await settleFileIo(
+      tester,
+      () =>
+          find.descendant(of: inProgress, matching: card).evaluate().isNotEmpty,
+    );
+    Future<TodoStage> stage(Notebook note) async {
+      final source = MarkdownDocument.decode(
+        await repository.load(note.id),
+      ).source;
+      return documentTask(source, 3, '', fallback: note.modified).stage;
+    }
+
+    expect(await tester.runAsync(() => stage(notes.$1)), TodoStage.doing);
+    expect(await tester.runAsync(() => stage(notes.$2)), TodoStage.doing);
+    await tester.tap(
+      find.descendant(of: card, matching: find.text('Research notes')),
+    );
+    await settleFileIo(
+      tester,
+      () => find.byType(MarkdownEditorPage).evaluate().isNotEmpty,
+    );
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.tap(find.byTooltip('Open library and another note'));
+    await settleFileIo(
+      tester,
+      () => _destination('board').evaluate().isNotEmpty,
+    );
+    await tester.tap(_destination('board'));
+    final done = find.ancestor(
+      of: find.text('Done'),
+      matching: find.byType(DragTarget<TaskBoardCard>),
+    );
+    await settleFileIo(
+      tester,
+      () => find.descendant(of: done, matching: card).evaluate().isNotEmpty,
+    );
+    expect(await tester.runAsync(() => stage(notes.$1)), TodoStage.done);
+    expect(await tester.runAsync(() => stage(notes.$2)), TodoStage.done);
+    await _disposeWorkspace(tester, repository);
+  });
 
   testWidgets(
     'filter files by date and switch between saved views in the navigation',
@@ -802,6 +984,7 @@ void main() {
         'today',
         'files',
         'tasks',
+        'board',
         'study',
         'journal',
         'views',

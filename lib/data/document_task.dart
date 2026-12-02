@@ -60,11 +60,14 @@ String _encodeTaskComment(Map<String, Object?> metadata) => metadata.isEmpty
     ? ''
     : ' <!-- notixer-task ${base64Encode(utf8.encode(jsonEncode(metadata)))} -->';
 
-String _linkOnlyComment(String linkId) {
+String _linkOnlyComment(String linkId, {TodoStage? stage}) {
   if (!validTaskLinkId(linkId)) {
     throw const FormatException('Invalid task link ID.');
   }
-  return _encodeTaskComment({'linkId': linkId});
+  return _encodeTaskComment({
+    'linkId': linkId,
+    if (stage == TodoStage.doing) 'workStage': TodoStage.doing.name,
+  });
 }
 
 typedef LinkedDocumentTask = ({
@@ -121,6 +124,8 @@ QuickTodo documentTask(
         'done': done,
         // Checked state remains editable directly in Markdown source.
         if (!done) 'completedAt': null,
+        if (!done && metadata['completedAt'] != null)
+          'workStage': TodoStage.planned.name,
         if (done) ...{'timerStartedAt': null, 'timerPaused': false},
       });
     } catch (_) {
@@ -230,6 +235,7 @@ String updateDocumentTask(
   String? linkId,
   DateTime? previousModified,
   DateTime? now,
+  TodoStage? stage,
 }) {
   if (linkId != null && !validTaskLinkId(linkId)) {
     throw const FormatException('Invalid task link ID.');
@@ -252,6 +258,7 @@ String updateDocumentTask(
     timer: timer,
     workTime: workTime,
     countdown: countdown,
+    stage: stage,
   );
   final metadata = updated.toJson()
     ..removeWhere(
@@ -267,6 +274,7 @@ String updateDocumentTask(
             'workMilliseconds',
             'countdownMilliseconds',
             'countdownEndAtWorkMilliseconds',
+            'workStage',
           }.contains(key),
     );
   if (effectiveLinkId != null) {
@@ -286,15 +294,24 @@ String syncDocumentTasksByLinkId(
   required bool done,
   DateTime? previousModified,
   DateTime? now,
+  TodoStage? stage,
+  int? excludeOffset,
+  bool reopenCompleted = true,
 }) {
   if (!validTaskLinkId(linkId)) {
     throw const FormatException('Invalid task link ID.');
   }
   if (!source.contains('<!-- notixer-task ')) return source;
+  final fallback = previousModified ?? now ?? DateTime.now();
   final targets = [
     for (final offset in markdownTaskOffsets(source))
-      if (documentTaskLinkId(source, offset) == linkId &&
-          (source[offset] != ' ') != done)
+      if (offset != excludeOffset &&
+          documentTaskLinkId(source, offset) == linkId &&
+          (reopenCompleted || done || source[offset] == ' ') &&
+          ((source[offset] != ' ') != done ||
+              (stage != null &&
+                  documentTask(source, offset, '', fallback: fallback).stage !=
+                      stage)))
         offset,
   ];
   if (targets.isEmpty) return source;
@@ -304,12 +321,16 @@ String syncDocumentTasksByLinkId(
       updated,
       offset,
       done: done,
+      stage: stage,
       previousModified: previousModified,
       now: now,
     );
   }
   return updated;
 }
+
+TodoStage _stageForCopy(String source, int offset) =>
+    documentTask(source, offset, '', fallback: DateTime.now()).stage;
 
 ({String source, String clipboard, String linkId}) copyLinkedDocumentTask(
   String source,
@@ -326,9 +347,13 @@ String syncDocumentTasksByLinkId(
   final updated = documentTaskLinkId(source, offset) == linkId
       ? source
       : setDocumentTaskLinkId(source, offset, linkId);
+  final comment = _linkOnlyComment(
+    linkId,
+    stage: _stageForCopy(source, offset),
+  );
   final clipboard = text.isEmpty
-      ? '- [${done ? 'x' : ' '}]${_linkOnlyComment(linkId)}'
-      : '- [${done ? 'x' : ' '}] $text${_linkOnlyComment(linkId)}';
+      ? '- [${done ? 'x' : ' '}]$comment'
+      : '- [${done ? 'x' : ' '}] $text$comment';
   return (source: updated, clipboard: clipboard, linkId: linkId);
 }
 
@@ -415,7 +440,12 @@ copyLinkedMarkdownSelection(
         }
       }
       clipboard.write(segment);
-      clipboard.write(_linkOnlyComment(entry.linkId));
+      clipboard.write(
+        _linkOnlyComment(
+          entry.linkId,
+          stage: _stageForCopy(source, entry.offset),
+        ),
+      );
     } else {
       clipboard.write(segment);
     }

@@ -6,6 +6,7 @@ enum WorkspaceArea {
   today('Today', Icons.wb_sunny_outlined),
   files('Files', Icons.folder_outlined),
   tasks('Tasks', Icons.checklist),
+  board('Board', Icons.view_kanban_outlined),
   study('Study', Icons.school_outlined),
   journal('Journal', Icons.event_note_outlined),
   more('More', Icons.more_horiz),

@@ -201,6 +201,7 @@ void _searchIndexedMarkdown(
       text,
       document.revision,
       canPlan: true,
+      linkId: documentTaskLinkId(source, task.offset),
       documentTodo: documentTask(
         source,
         task.offset,

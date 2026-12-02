@@ -6,9 +6,11 @@ import 'package:flutter/widgets.dart' show SingleActivator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/catalog.dart';
 import 'package:noter/data/drawing_preferences.dart';
+import 'package:noter/data/document_task.dart';
 import 'package:noter/data/file_date_filter.dart';
 import 'package:noter/data/keyboard_shortcuts.dart';
 import 'package:noter/data/knowledge.dart';
+import 'package:noter/data/library_backup.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
 import 'package:noter/data/paper.dart';
@@ -67,6 +69,57 @@ void main() {
     ).run();
     return LibraryExtrasSync(repo, session, syncSettings: syncSettings).run();
   }
+
+  test('board status survives sync conflicts and backup restore', () async {
+    final left = KnowledgeStore(a);
+    final right = KnowledgeStore(b);
+    final task = await left.addQuickTodo('Prepare agenda');
+    final running = await left.changeQuickTodoTimer(
+      task.id,
+      timer: TodoTimerAction.start,
+    );
+    final note = await left.capture(
+      'Agenda notes',
+      updateDocumentTask('- [ ] Gather notes', 3, stage: TodoStage.doing),
+    );
+    await sync(a);
+    await sync(b);
+    final offline = (await right.quickTodos.read())[task.id]!;
+    expect(offline.stage, TodoStage.doing);
+    await left.changeTaskStatus(running, true);
+    await right.changeTask(
+      KnowledgeTask.fromQuickTodo(offline).withTimer(stage: TodoStage.doing),
+    );
+    await sync(a);
+    await sync(b);
+    await sync(a);
+    for (final store in [left, right]) {
+      final merged = (await store.quickTodos.read())[task.id]!;
+      expect(merged.stage, TodoStage.done);
+      expect(merged.timerStartedAt, isNull);
+    }
+
+    final destination = LocalNotebookRepository(
+      Directory('${root.path}/restored'),
+    );
+    final snapshot = await LibraryBackup(b).snapshot();
+    final notes = await LibraryBackup(destination).restore(snapshot);
+    final restored = notes.singleWhere(
+      (restored) => restored.title == note.title,
+    );
+    final source = MarkdownDocument.decode(
+      await destination.load(restored.id),
+    ).source;
+    expect(
+      documentTask(source, 3, '', fallback: restored.modified).stage,
+      TodoStage.doing,
+    );
+    expect(
+      (await KnowledgeStore(destination).quickTodos.read())[task.id]!.stage,
+      TodoStage.done,
+    );
+    await destination.flush();
+  });
 
   test('paused settings stay local while library items still sync', () async {
     await a.catalog.displayPreferences.set('readingZoom', 1.4);

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../data/notebook.dart';
 import '../data/knowledge.dart';
 import '../data/keyboard_shortcuts.dart';
+import '../data/quick_todos.dart';
 import '../input/stylus_eraser.dart';
 
 typedef OpenNotebookTab =
@@ -28,7 +29,13 @@ class DocumentTabController extends ChangeNotifier {
   Future<KnowledgeTask?> Function(KnowledgeTask)? changeTask;
   Future<void> Function()? refreshMetadata;
   String Function()? currentSource;
-  Future<bool> Function(String linkId, bool done)? syncLinkedTask;
+  Future<bool> Function(
+    String linkId,
+    bool done, {
+    TodoStage? stage,
+    bool reopenCompleted,
+  })?
+  syncLinkedTask;
   Future<void> Function()? refreshLinks;
   ShortcutAction? Function(AppShortcut)? commandFor;
 

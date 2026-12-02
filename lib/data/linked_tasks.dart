@@ -2,6 +2,7 @@ import 'document_task.dart';
 import 'markdown_document.dart';
 import 'notebook.dart';
 import 'todo_items.dart';
+import 'quick_todos.dart';
 
 class LinkedTaskOccurrence {
   const LinkedTaskOccurrence({
@@ -105,6 +106,8 @@ Future<List<Notebook>> syncLinkedTaskStatus(
   Future<bool> Function(String noteId, String linkId, bool done)?
   updateOpenNote,
   DateTime? now,
+  TodoStage? stage,
+  bool reopenCompleted = true,
   void Function(List<String>)? onFailures,
 }) async {
   if (!validTaskLinkId(linkId)) return const [];
@@ -128,6 +131,8 @@ Future<List<Notebook>> syncLinkedTaskStatus(
         document.source,
         linkId,
         done: done,
+        stage: stage,
+        reopenCompleted: reopenCompleted,
         previousModified: current.modified,
         now: now,
       );

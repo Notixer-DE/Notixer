@@ -157,6 +157,8 @@ class KnowledgeTask {
     this.workTime,
     this.countdown,
     this.deleting = false,
+    this.stageChange,
+    this.linkId,
   });
   factory KnowledgeTask.fromQuickTodo(QuickTodo todo) {
     final note = Notebook(
@@ -189,6 +191,8 @@ class KnowledgeTask {
   final QuickTodo? quickTodo, documentTodo;
   final TodoTimerAction? timerAction;
   final Duration? workTime, countdown;
+  final TodoStage? stageChange;
+  final String? linkId;
   QuickTodo? get todo => quickTodo ?? documentTodo;
   bool get isQuickTodo => quickTodo != null || _isQuickTodo(note);
   NoteFolder? projectFolder(LibraryCatalog catalog) => catalog.projectFolder(
@@ -198,11 +202,24 @@ class KnowledgeTask {
     isQuickTodo ? null : documentTodo?.project,
   );
   bool get done => todo?.done ?? false;
+  bool get changesTimer => timerAction != null || workTime != null;
+  bool get returnsUpdatedTask => changesTimer || stageChange != null;
+  TodoStage? get linkedStage => deleting
+      ? null
+      : stageChange ??
+            (timerAction == TodoTimerAction.start && !done
+                ? TodoStage.doing
+                : changesTimer
+                ? null
+                : done
+                ? TodoStage.planned
+                : TodoStage.done);
 
   KnowledgeTask withTimer({
     TodoTimerAction? timer,
     Duration? workTime,
     Duration? countdown,
+    TodoStage? stage,
   }) => KnowledgeTask(
     note,
     offset,
@@ -215,6 +232,8 @@ class KnowledgeTask {
     timerAction: timer,
     workTime: workTime,
     countdown: countdown,
+    stageChange: stage,
+    linkId: linkId,
   );
 
   KnowledgeTask forDeletion() => KnowledgeTask(
@@ -238,33 +257,100 @@ class KnowledgeTask {
     quickTodo: updated,
   );
 
-  KnowledgeTask afterDocumentTimerEdit(String source, DateTime modified) =>
-      KnowledgeTask(
-        note,
-        offset,
-        line,
-        text,
-        markdownRevision(source),
-        canPlan: canPlan,
-        documentTodo: documentTask(source, offset, text, fallback: modified),
-      );
+  KnowledgeTask afterDocumentTimerEdit(
+    String source,
+    DateTime modified, {
+    int? updatedOffset,
+  }) => KnowledgeTask(
+    note,
+    updatedOffset ?? offset,
+    line,
+    text,
+    markdownRevision(source),
+    canPlan: canPlan,
+    documentTodo: documentTask(
+      source,
+      updatedOffset ?? offset,
+      text,
+      fallback: modified,
+    ),
+    linkId: documentTaskLinkId(source, updatedOffset ?? offset),
+  );
 
-  String editDocument(String source) {
+  String editDocument(String source) => documentEdit(source).source;
+
+  ({String source, int offset, String? linkId}) documentEdit(
+    String source, {
+    DateTime? now,
+  }) {
     if (markdownRevision(source) != revision ||
         !markdownTaskOffsets(source).contains(offset) ||
         (source[offset] != ' ') != done) {
       throw const FormatException('The task changed. Reload the task list.');
     }
-    if (deleting) return deleteDocumentTaskLine(source, offset);
-    return updateDocumentTask(
+    if (deleting) {
+      return (
+        source: deleteDocumentTaskLine(source, offset),
+        offset: offset,
+        linkId: null,
+      );
+    }
+    final stage = linkedStage;
+    final link = stage == null ? null : documentTaskLinkId(source, offset);
+    var updated = updateDocumentTask(
       source,
       offset,
-      done: timerAction == null && workTime == null ? !done : null,
+      done: changesTimer || stageChange != null ? null : !done,
       timer: timerAction,
       workTime: workTime,
       countdown: countdown,
+      stage: stageChange,
       previousModified: note.modified,
+      now: now,
     );
+    if (link == null) return (source: updated, offset: offset, linkId: null);
+    updated = syncDocumentTasksByLinkId(
+      updated,
+      link,
+      done: stage == TodoStage.done,
+      stage: stage,
+      excludeOffset: offset,
+      reopenCompleted: done,
+      previousModified: note.modified,
+      now: now,
+    );
+    // Comment updates on earlier copies can move the selected checkbox.
+    final column = offset - source.lastIndexOf('\n', offset) - 1;
+    var start = 0;
+    for (var row = 1; row < line; row++) {
+      start = updated.indexOf('\n', start) + 1;
+    }
+    return (source: updated, offset: start + column, linkId: link);
+  }
+
+  Future<void> syncDocumentPeers(
+    LocalNotebookRepository repository,
+    String link,
+  ) async {
+    final stage = linkedStage!;
+    if (FileGateway.syncLinkedTask case final sync?) {
+      await sync(
+        link,
+        stage == TodoStage.done,
+        stage: stage,
+        reopenCompleted: done,
+        excludeNoteId: note.id,
+      );
+    } else {
+      await syncLinkedTaskStatus(
+        repository,
+        link,
+        done: stage == TodoStage.done,
+        stage: stage,
+        reopenCompleted: done,
+        excludeNoteId: note.id,
+      );
+    }
   }
 
   String get anchor => quickTodo == null ? 'line=$line' : 'task';
@@ -838,6 +924,7 @@ class KnowledgeStore {
     Duration? workTime,
     Duration? countdown,
     bool delete = false,
+    TodoStage? stage,
   }) => quickTodos.change((tasks) {
     final current = tasks[expected.id];
     if (current == null ||
@@ -846,7 +933,8 @@ class KnowledgeStore {
       throw const FormatException('The to-do changed. Reload the task list.');
     }
     if (delete) return tasks[current.id] = current.delete(DateTime.now());
-    final preservePlan = complete != null || timer != null || workTime != null;
+    final preservePlan =
+        complete != null || timer != null || workTime != null || stage != null;
     return tasks[current.id] = current.update(
       DateTime.now(),
       project: preservePlan ? current.project : project,
@@ -856,6 +944,7 @@ class KnowledgeStore {
       timer: timer,
       workTime: workTime,
       countdown: countdown,
+      stage: stage,
     );
   });
 
@@ -1033,18 +1122,19 @@ class KnowledgeStore {
   Future<KnowledgeTask?> changeTask(KnowledgeTask task) async {
     final todo = task.quickTodo;
     if (todo != null) {
-      final timer = task.timerAction;
       if (task.deleting) {
         await _changeQuickTodo(todo, delete: true);
-      } else if (timer == null && task.workTime == null) {
+      } else if (!task.returnsUpdatedTask) {
         await changeTaskStatus(todo, !todo.done);
       } else {
-        await _changeQuickTodo(
+        final updated = await _changeQuickTodo(
           todo,
-          timer: timer,
+          timer: task.timerAction,
           workTime: task.workTime,
           countdown: task.countdown,
+          stage: task.stageChange,
         );
+        return KnowledgeTask.fromQuickTodo(updated);
       }
       return null;
     }
@@ -1056,41 +1146,22 @@ class KnowledgeStore {
       snapshot.archive,
     );
     final document = await decodeMarkdownAsync(bytes);
-    final linkId =
-        !task.deleting && task.timerAction == null && task.workTime == null
-        ? documentTaskLinkId(document.source, task.offset)
-        : null;
-    var source = task.editDocument(document.source);
     final modified = DateTime.now();
-    if (linkId != null) {
-      source = syncDocumentTasksByLinkId(
-        source,
-        linkId,
-        done: !task.done,
-        previousModified: note.modified,
-        now: modified,
-      );
-    }
+    final edit = task.documentEdit(document.source, now: modified);
     final archive = await LocalNotebookRepository.encodeAsync(
       note.copy(modified: modified),
-      document.copy(source: source).encode(),
+      document.copy(source: edit.source).encode(),
     );
     await repository.applySync(note.id, snapshot.raw, archive);
-    if (linkId != null) {
-      if (FileGateway.syncLinkedTask case final sync?) {
-        await sync(linkId, !task.done, excludeNoteId: note.id);
-      } else {
-        await syncLinkedTaskStatus(
-          repository,
-          linkId,
-          done: !task.done,
-          excludeNoteId: note.id,
-          now: modified,
-        );
-      }
+    if (edit.linkId case final link?) {
+      await task.syncDocumentPeers(repository, link);
     }
-    return task.timerAction != null || task.workTime != null
-        ? task.afterDocumentTimerEdit(source, modified)
+    return task.returnsUpdatedTask
+        ? task.afterDocumentTimerEdit(
+            edit.source,
+            modified,
+            updatedOffset: edit.offset,
+          )
         : null;
   }
 
