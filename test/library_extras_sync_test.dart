@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart' show SingleActivator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/catalog.dart';
 import 'package:noter/data/drawing_preferences.dart';
+import 'package:noter/data/file_date_filter.dart';
 import 'package:noter/data/keyboard_shortcuts.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
@@ -186,7 +187,14 @@ void main() {
         const MarkdownTemplate('meeting', 'Meeting', '## Agenda\n- [ ] Talk'),
       );
       store.journalTemplate = 'meeting';
-      store.views.add(KnowledgeView('Folder view', folder: folder.id));
+      final dateFilter = FileDateFilter(
+        FileDateField.modified,
+        DateTime(2026, 11, 12),
+        DateTime(2026, 11, 18),
+      );
+      store.views.add(
+        KnowledgeView('Folder view', folder: folder.id, dateFilter: dateFilter),
+      );
       await store.save();
       final pdf = await a.templates.save(
         'PDF page',
@@ -200,6 +208,7 @@ void main() {
       expect(copy.templates.map((t) => t.id), contains('meeting'));
       expect(copy.journalTemplate, 'meeting');
       expect(b.catalog.folderName(copy.views.single.folder), 'Empty folder');
+      expect(copy.views.single.dateFilter, dateFilter);
       expect(b.catalog.presets.first.name, 'Fine');
       expect(b.catalog.drawingPreferences.wholeStrokeEraser, true);
       expect(b.catalog.drawingPreferences.lastTool!.width, 3);

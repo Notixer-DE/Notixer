@@ -16,6 +16,8 @@ import 'package:path/path.dart' as p;
 import '../data/notebook.dart';
 import '../data/keyboard_shortcuts.dart';
 import '../data/file_gateway.dart';
+import '../data/file_date_filter.dart';
+import 'file_date_filter_button.dart';
 import '../data/paper.dart';
 import '../data/templates.dart';
 import 'editor.dart';
@@ -103,6 +105,7 @@ class _LibraryPageState extends State<LibraryPage> {
   List<Notebook> _notes = [];
   String _query = '';
   String? _folderFilter, _tagFilter;
+  FileDateFilter? _dateFilter;
   String _kind = 'all';
   bool _grid = false;
   _FileSort _sort = _FileSort.recent;
@@ -349,6 +352,7 @@ class _LibraryPageState extends State<LibraryPage> {
       _searchText.clear();
       _folderFilter = null;
       _tagFilter = null;
+      _dateFilter = null;
       _kind = 'conflicts';
     });
   }
@@ -1160,6 +1164,7 @@ class _LibraryPageState extends State<LibraryPage> {
       _query = '';
       _folderFilter = null;
       _tagFilter = null;
+      _dateFilter = null;
       _kind = 'all';
     });
   }
@@ -1336,6 +1341,7 @@ class _LibraryPageState extends State<LibraryPage> {
                   : n.folderId == _folderFilter),
         )
         .where((n) => _tagFilter == null || n.tags.contains(_tagFilter))
+        .where((n) => _dateFilter?.matches(n) ?? true)
         .where(
           (n) =>
               _kind == 'all' ||
@@ -1566,6 +1572,15 @@ class _LibraryPageState extends State<LibraryPage> {
                                           onDeleted: () =>
                                               setState(() => _tagFilter = null),
                                         ),
+                                      FileDateFilterButton(
+                                        value: _dateFilter,
+                                        compact: true,
+                                        onChanged: _busy
+                                            ? null
+                                            : (value) => setState(
+                                                () => _dateFilter = value,
+                                              ),
+                                      ),
                                       if (_hasFilters)
                                         ActionChip(
                                           label: const Text('Reset filters'),
@@ -1879,6 +1894,7 @@ class _LibraryPageState extends State<LibraryPage> {
       },
       folder: _folderFilter ?? '',
       tag: _tagFilter ?? '',
+      dateFilter: _dateFilter,
     );
     if (widget.onSearch case final search?) {
       search(view);
@@ -2079,6 +2095,7 @@ class _LibraryPageState extends State<LibraryPage> {
       _query.isNotEmpty ||
       _folderFilter != null ||
       _tagFilter != null ||
+      _dateFilter != null ||
       _kind != 'all';
 
   Widget _noteActions(Notebook note) => PopupMenuButton<String>(

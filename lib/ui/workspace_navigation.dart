@@ -23,7 +23,6 @@ enum WorkspaceArea {
 
   WorkspaceArea get group => switch (this) {
     inbox || tags => files,
-    views => search,
     templates || backups || settings => more,
     _ => this,
   };
