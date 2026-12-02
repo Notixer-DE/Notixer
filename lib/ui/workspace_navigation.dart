@@ -68,10 +68,12 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
       final back = widget.back;
       final index = destinations.indexOf(selected.group);
       final bottomBar = !rail && MediaQuery.viewInsetsOf(context).bottom == 0;
+      final theme = Theme.of(context);
+      final colors = theme.colorScheme;
       return Column(
         children: [
           Material(
-            color: Theme.of(context).colorScheme.surface,
+            color: colors.surface,
             child: SafeArea(
               bottom: false,
               child: SizedBox(
@@ -97,7 +99,7 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
                             : selected.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleLarge,
+                        style: theme.textTheme.titleLarge,
                       ),
                     ),
                     ...widget.actions,
@@ -113,27 +115,34 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (rail)
-                  NavigationRail(
-                    key: const ValueKey('workspace-rail'),
-                    scrollable: true,
-                    extended: extended,
-                    labelType: extended
-                        ? NavigationRailLabelType.none
-                        : NavigationRailLabelType.all,
-                    selectedIndex: index < 0 ? null : index,
-                    onDestinationSelected: (index) =>
-                        widget.onSelect(destinations[index]),
-                    minExtendedWidth: 176,
-                    destinations: [
-                      for (final destination in destinations)
-                        NavigationRailDestination(
-                          icon: Icon(
-                            destination.icon,
-                            key: ValueKey('workspace-${destination.name}'),
+                  WorkspaceSidebar(
+                    child: NavigationRail(
+                      key: const ValueKey('workspace-rail'),
+                      backgroundColor: colors.surface,
+                      useIndicator: true,
+                      indicatorColor: colors.primaryContainer,
+                      selectedLabelTextStyle: theme.textTheme.labelLarge
+                          ?.copyWith(color: colors.onPrimaryContainer),
+                      scrollable: true,
+                      extended: extended,
+                      labelType: extended
+                          ? NavigationRailLabelType.none
+                          : NavigationRailLabelType.all,
+                      selectedIndex: index < 0 ? null : index,
+                      onDestinationSelected: (index) =>
+                          widget.onSelect(destinations[index]),
+                      minExtendedWidth: 176,
+                      destinations: [
+                        for (final destination in destinations)
+                          NavigationRailDestination(
+                            icon: Icon(
+                              destination.icon,
+                              key: ValueKey('workspace-${destination.name}'),
+                            ),
+                            label: Text(destination.label),
                           ),
-                          label: Text(destination.label),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 Expanded(
                   key: const ValueKey('workspace-content'),
@@ -147,60 +156,129 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
               ],
             ),
           ),
-          if (bottomBar)
-            SafeArea(
-              top: false,
-              child: Material(
-                color: Theme.of(context).colorScheme.surface,
-                shape: Border(
-                  top: BorderSide(
-                    color: Theme.of(context).colorScheme.outlineVariant,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    for (final destination in destinations)
-                      Expanded(
-                        child: Semantics(
-                          selected: destination == selected.group,
-                          button: true,
-                          child: InkWell(
-                            key: ValueKey('workspace-${destination.name}'),
-                            onTap: () => widget.onSelect(destination),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 8,
-                                horizontal: 2,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    destination.icon,
-                                    color: destination == selected.group
-                                        ? Theme.of(context).colorScheme.primary
-                                        : null,
-                                  ),
-                                  Text(
-                                    destination.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.labelSmall,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+          if (bottomBar && destinations.isNotEmpty)
+            SizedBox(
+              width: double.infinity,
+              child: _WorkspaceBottomBar(
+                destinations: destinations,
+                selected: selected.group,
+                onSelect: widget.onSelect,
               ),
             ),
         ],
       );
     },
   );
+}
+
+class _WorkspaceBottomBar extends StatelessWidget {
+  const _WorkspaceBottomBar({
+    required this.destinations,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final List<WorkspaceArea> destinations;
+  final WorkspaceArea selected;
+  final ValueChanged<WorkspaceArea> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final label = theme.textTheme.labelSmall!;
+    return Material(
+      color: colors.surface,
+      shape: Border(top: BorderSide(color: colors.outlineVariant)),
+      child: SafeArea(
+        top: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final count = destinations.length;
+            final capacity = (constraints.maxWidth / 48).floor().clamp(
+              1,
+              count,
+            );
+            final rows = (count / capacity).ceil();
+            final columns = (count / rows).ceil();
+            final width = (constraints.maxWidth / columns).floorToDouble();
+            final text = TextPainter(
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+              maxLines: 1,
+            );
+            final showLabels = destinations.every((destination) {
+              text.text = TextSpan(text: destination.label, style: label);
+              text.layout();
+              return text.width + 8 <= width;
+            });
+            text.dispose();
+            return Wrap(
+              alignment: WrapAlignment.center,
+              children: [
+                for (final destination in destinations)
+                  SizedBox(
+                    width: width,
+                    child: Semantics(
+                      label: destination.label,
+                      selected: destination == selected,
+                      button: true,
+                      child: Tooltip(
+                        message: destination.label,
+                        excludeFromSemantics: true,
+                        child: InkWell(
+                          key: ValueKey('workspace-${destination.name}'),
+                          onTap: () => onSelect(destination),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 48),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 40,
+                                    height: 28,
+                                    decoration: ShapeDecoration(
+                                      shape: const StadiumBorder(),
+                                      color: destination == selected
+                                          ? colors.primaryContainer
+                                          : Colors.transparent,
+                                    ),
+                                    child: Icon(
+                                      destination.icon,
+                                      color: destination == selected
+                                          ? colors.onPrimaryContainer
+                                          : colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  if (showLabels)
+                                    ExcludeSemantics(
+                                      child: Text(
+                                        destination.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: label.copyWith(
+                                          color: destination == selected
+                                              ? colors.onPrimaryContainer
+                                              : colors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
