@@ -1698,7 +1698,7 @@ class _LibraryPageState extends State<LibraryPage> {
                                       const SizedBox(height: 8),
                                       if (_hasFilters)
                                         const Text(
-                                          'Change the search or the folder and tag filters.',
+                                          'Change or clear your filters.',
                                           textAlign: TextAlign.center,
                                         )
                                       else if (widget.onWorkspaceSection !=
@@ -1892,7 +1892,7 @@ class _LibraryPageState extends State<LibraryPage> {
         'todo' || 'markdown' || 'pdf' || 'media' => _kind,
         _ => 'all',
       },
-      folder: _folderFilter ?? '',
+      folder: _folderFilter == '' ? KnowledgeView.unfiled : _folderFilter ?? '',
       tag: _tagFilter ?? '',
       dateFilter: _dateFilter,
     );

@@ -381,6 +381,134 @@ void main() {
     await _disposeWorkspace(tester, repository);
   });
 
+  testWidgets('Markdown task due dates preserve the active workspace timer', (
+    tester,
+  ) async {
+    const source = '- [ ] Review the draft\n';
+    final note = (await tester.runAsync(() async {
+      final project = await repository.catalog.ensureFolder('Editorial');
+      return KnowledgeStore(repository).capture(
+        'Reading notes',
+        planDocumentTask(
+          setDocumentTaskLinkId(source, 3, 'review-draft'),
+          3,
+          project: project.name,
+          projectId: project.id,
+        ),
+      );
+    }))!;
+    await launch(tester, const Size(390, 844));
+    final workspace = tester.state<DocumentWorkspaceState>(
+      find.byType(DocumentWorkspace),
+    );
+    await tester.runAsync(() => workspace.openNotebook(note));
+    final menu = find.byTooltip('Task actions');
+    await settleFileIo(tester, () => menu.evaluate().isNotEmpty);
+
+    Future<void> choose(String action) async {
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    await choose('Track time');
+    expect(find.text('Focus timer'), findsOneWidget);
+    await tester.tap(find.text('Start'));
+    await settleFileIo(
+      tester,
+      () => find.text('Time tracked · Running').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+
+    await choose('Set due date');
+    await tester.tap(find.text('OK'));
+    await settleFileIo(
+      tester,
+      () => find.byType(DatePickerDialog).evaluate().isEmpty,
+    );
+    final header = find.byKey(const ValueKey('active-focus-timer'));
+    expect(header, findsOneWidget);
+    await tester.tap(find.byTooltip('Active timer options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pause timer'));
+    await settleFileIo(tester, () => header.evaluate().isEmpty);
+
+    Future<String> storedSource() async => (await tester.runAsync(
+      () async =>
+          MarkdownDocument.decode(await repository.load(note.id)).source,
+    ))!;
+
+    final saved = await storedSource();
+    final task = documentTask(
+      saved,
+      3,
+      'Review the draft',
+      fallback: note.modified,
+    );
+    expect(task.due, journalDate(DateTime.now()));
+    expect(task.timerPaused, isTrue);
+    expect(task.project, 'Editorial');
+    expect(documentTaskLinkId(saved, 3), 'review-draft');
+
+    await choose('Set due date');
+    await tester.tap(find.byTooltip('Clear due date'));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await settleFileIo(
+      tester,
+      () => find.byType(AlertDialog).evaluate().isEmpty,
+    );
+    final cleared = await storedSource();
+    final remaining = documentTask(
+      cleared,
+      3,
+      'Review the draft',
+      fallback: note.modified,
+    );
+    expect(remaining.due, isNull);
+    expect(remaining.timerPaused, isTrue);
+    expect(remaining.project, 'Editorial');
+    expect(documentTaskLinkId(cleared, 3), 'review-draft');
+    await _disposeWorkspace(tester, repository);
+  });
+
+  testWidgets('search file contents keeps the Unfiled filter from Files', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final store = KnowledgeStore(repository);
+      await store.capture('Loose draft', 'Unfiled orbital draft');
+      final filed = await store.capture('Filed draft', 'Filed orbital draft');
+      final folder = await repository.catalog.ensureFolder('Drafts');
+      await repository.save(
+        filed.copy(folderId: folder.id, folderName: folder.name),
+        MarkdownDocument('Filed orbital draft').encode(),
+      );
+    });
+    await launch(tester, const Size(390, 844));
+    await tester.tap(_destination('files'));
+    await settleFileIo(
+      tester,
+      () => find.text('Filed draft').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.byTooltip('Show folders'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unfiled').first);
+    await settleFileIo(
+      tester,
+      () => find.text('Filed draft').evaluate().isEmpty,
+    );
+    await tester.tap(find.byTooltip('Search file contents'));
+    await settleFileIo(
+      tester,
+      () => find.text('Unfiled orbital draft').evaluate().isNotEmpty,
+    );
+    expect(find.text('Filed orbital draft'), findsNothing);
+    await _disposeWorkspace(tester, repository);
+  });
+
   testWidgets('Today shows due document tasks and checks them off', (
     tester,
   ) async {

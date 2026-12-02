@@ -201,15 +201,17 @@ String planDocumentTask(
   String? project,
   String? projectId,
   String? due,
+  bool keepProject = false,
 }) {
   final end = _lineEnd(source, offset);
   final raw = source.substring(offset + 2, end);
-  final metadata = <String, Object?>{...?_readTaskMetadata(raw)}
-    ..remove('project')
-    ..remove('projectId')
-    ..remove('due');
-  if (project != null) metadata['project'] = project;
-  if (projectId != null) metadata['projectId'] = projectId;
+  final metadata = <String, Object?>{...?_readTaskMetadata(raw)}..remove('due');
+  if (!keepProject) {
+    metadata.remove('project');
+    metadata.remove('projectId');
+    if (project != null) metadata['project'] = project;
+    if (projectId != null) metadata['projectId'] = projectId;
+  }
   if (due != null) metadata['due'] = due;
   return source.replaceRange(
     offset + 2,

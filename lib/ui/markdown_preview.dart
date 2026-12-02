@@ -40,6 +40,11 @@ List<String> _taskLabels(md.Node node) {
   void visit(md.Node current) {
     if (current is! md.Element) return;
     final children = current.children ?? const <md.Node>[];
+    // MarkdownBuilder constructs the leading checkbox after its descendants.
+    // Keep labels in the same order as the checkbox callbacks and offsets.
+    for (final child in children) {
+      visit(child);
+    }
     if (current.tag == 'li' &&
         current.attributes['class'] == 'task-list-item') {
       final label = children
@@ -52,9 +57,6 @@ List<String> _taskLabels(md.Node node) {
           .join()
           .trim();
       labels.add(label.isEmpty ? 'To-do item' : label);
-    }
-    for (final child in children) {
-      visit(child);
     }
   }
 
@@ -133,6 +135,11 @@ List<int> _matchingBlocks((String, List<_PreviewBlock>) search) {
 Future<List<_PreviewBlock>> _parseOffThread(String source) =>
     compute(_parsePreview, source, debugLabel: 'noter:markdown-preview');
 
+enum MarkdownTaskAction { copy, trackTime, dueDate }
+
+typedef MarkdownTaskActionCallback =
+    void Function(MarkdownTaskAction action, int offset, String label);
+
 /// Parse large documents off the UI isolate; build and retain only nearby
 /// Markdown blocks. Scrolling and save-status updates never parse the source.
 class MarkdownPreview extends StatefulWidget {
@@ -143,7 +150,7 @@ class MarkdownPreview extends StatefulWidget {
     required this.scrollController,
     required this.onToggle,
     this.onFollow,
-    this.onCopyTask,
+    this.onTaskAction,
     this.showImages = true,
   });
   final MarkdownDocument document;
@@ -151,7 +158,7 @@ class MarkdownPreview extends StatefulWidget {
   final ScrollController scrollController;
   final void Function(int offset, bool checked) onToggle;
   final void Function(String href)? onFollow;
-  final void Function(int offset)? onCopyTask;
+  final MarkdownTaskActionCallback? onTaskAction;
   final bool showImages;
   @override
   State<MarkdownPreview> createState() => MarkdownPreviewState();
@@ -186,14 +193,14 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
       widget.document.assets,
     );
     final zoomChanged = oldWidget.zoom != widget.zoom;
-    final copyChanged =
-        (oldWidget.onCopyTask == null) != (widget.onCopyTask == null);
+    final taskActionsChanged =
+        (oldWidget.onTaskAction == null) != (widget.onTaskAction == null);
     final linkChanged =
         (oldWidget.onFollow == null) != (widget.onFollow == null);
     final styleChanged =
         assetsChanged ||
         zoomChanged ||
-        copyChanged ||
+        taskActionsChanged ||
         linkChanged ||
         oldWidget.showImages != widget.showImages;
     if (styleChanged) _widgets.clear();
@@ -277,11 +284,11 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
               onFollow: widget.onFollow == null
                   ? null
                   : (href) => widget.onFollow?.call(href),
-              onCopyTask: widget.onCopyTask == null
+              onTaskAction: widget.onTaskAction == null
                   ? null
-                  : (offset) {
+                  : (action, offset, label) {
                       if (_pendingSource == null) {
-                        widget.onCopyTask!(offset);
+                        widget.onTaskAction?.call(action, offset, label);
                       }
                     },
             );
@@ -465,7 +472,7 @@ class _MarkdownBlock extends StatefulWidget {
     required this.showImages,
     required this.onToggle,
     required this.onFollow,
-    this.onCopyTask,
+    this.onTaskAction,
   });
   final md.Node node;
   final double zoom;
@@ -477,7 +484,7 @@ class _MarkdownBlock extends StatefulWidget {
   final bool showImages;
   final void Function(int, bool) onToggle;
   final void Function(String)? onFollow;
-  final void Function(int)? onCopyTask;
+  final MarkdownTaskActionCallback? onTaskAction;
   @override
   State<_MarkdownBlock> createState() => _MarkdownBlockState();
 }
@@ -508,13 +515,11 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
   void _build() {
     _release();
     var checkbox = 0, heading = 0;
-    final style = noterMarkdownStyle(context, zoom: widget.zoom).copyWith(
-      listIndent: widget.taskLabels.isEmpty
-          ? null
-          : widget.offsets.length > 1 && widget.onCopyTask != null
-          ? 88
-          : 44,
-    );
+    final menus = <Widget, Widget>{};
+    final style = noterMarkdownStyle(
+      context,
+      zoom: widget.zoom,
+    ).copyWith(listIndent: widget.taskLabels.isEmpty ? null : 44);
     MarkdownBuilder makeBuilder(
       Map<String, MarkdownElementBuilder> builders,
     ) => MarkdownBuilder(
@@ -568,46 +573,28 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
             metrics.computeDistanceToActualBaseline(TextBaseline.alphabetic) -
             metrics.height / 2;
         metrics.dispose();
-        final checkboxWidget = SizedBox(
-          width: 44,
-          height: 44,
-          child: Checkbox(
-            semanticLabel: index < widget.taskLabels.length
-                ? widget.taskLabels[index]
-                : 'To-do item',
-            value: checked,
-            onChanged: index >= widget.offsets.length
-                ? null
-                : (value) => widget.onToggle(widget.offsets[index], value!),
+        final bullet = _CheckboxBaseline(
+          baseline: baseline,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Checkbox(
+              semanticLabel: index < widget.taskLabels.length
+                  ? widget.taskLabels[index]
+                  : 'To-do item',
+              value: checked,
+              onChanged: index >= widget.offsets.length
+                  ? null
+                  : (value) => widget.onToggle(widget.offsets[index], value!),
+            ),
           ),
         );
-        return _CheckboxBaseline(
-          baseline: baseline,
-          child:
-              widget.onCopyTask != null &&
-                  widget.offsets.length > 1 &&
-                  index < widget.offsets.length
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    checkboxWidget,
-                    IconButton(
-                      tooltip: 'Copy linked to-do',
-                      constraints: const BoxConstraints.tightFor(
-                        width: 44,
-                        height: 44,
-                      ),
-                      padding: EdgeInsets.zero,
-                      iconSize: 15,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      onPressed: () =>
-                          widget.onCopyTask!(widget.offsets[index]),
-                      icon: const Icon(Icons.content_copy_outlined),
-                    ),
-                  ],
-                )
-              : checkboxWidget,
-        );
+        if (widget.onTaskAction != null && index < widget.offsets.length) {
+          menus[bullet] = _CheckboxBaseline(
+            baseline: baseline,
+            child: _taskMenu(index),
+          );
+        }
+        return bullet;
       },
       bulletBuilder: null,
       builders: builders,
@@ -625,16 +612,76 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
       _children = rootHeading
           ? [_anchoredHeading(widget.headingKeys.single, children.single)]
           : children;
-      return;
+    } else {
+      final builder = makeBuilder({
+        for (var level = 1; level <= 6; level++)
+          'h$level': _HeadingBuilder(
+            () => widget.headingKeys[heading++],
+            (element) => makeBuilder(const {}).build([element]).single,
+          ),
+      });
+      _children = builder.build([node]);
     }
-    final builder = makeBuilder({
-      for (var level = 1; level <= 6; level++)
-        'h$level': _HeadingBuilder(
-          () => widget.headingKeys[heading++],
-          (element) => makeBuilder(const {}).build([element]).single,
+    if (menus.isNotEmpty) {
+      _children = [for (final child in _children) _withTaskMenus(child, menus)];
+    }
+  }
+
+  // MarkdownBuilder places the bullet in a SizedBox beside a Flexible body.
+  // Attach the menu to the body's first block so nested rows keep their width.
+  Widget _withTaskMenus(Widget child, Map<Widget, Widget> menus) =>
+      switch (child) {
+        Row(children: [final SizedBox bullet, final Flexible body]) => Row(
+          mainAxisSize: child.mainAxisSize,
+          crossAxisAlignment: child.crossAxisAlignment,
+          textBaseline: child.textBaseline,
+          children: [
+            bullet,
+            Flexible(
+              fit: body.fit,
+              child: _taskBody(
+                _withTaskMenus(body.child, menus),
+                menus[bullet.child],
+              ),
+            ),
+          ],
         ),
-    });
-    _children = builder.build([node]);
+        Column() => Column(
+          mainAxisSize: child.mainAxisSize,
+          crossAxisAlignment: child.crossAxisAlignment,
+          children: [
+            for (final block in child.children) _withTaskMenus(block, menus),
+          ],
+        ),
+        DecoratedBox(child: final body?) => DecoratedBox(
+          decoration: child.decoration,
+          position: child.position,
+          child: _withTaskMenus(body, menus),
+        ),
+        Padding(child: final body?) => Padding(
+          key: child.key,
+          padding: child.padding,
+          child: _withTaskMenus(body, menus),
+        ),
+        _ => child,
+      };
+
+  Widget _taskBody(Widget body, Widget? menu) {
+    if (menu == null) return body;
+    Widget row(Widget label) => Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Expanded(child: label),
+        menu,
+      ],
+    );
+    if (body is! Column || body.children.isEmpty) return row(body);
+    return Column(
+      mainAxisSize: body.mainAxisSize,
+      crossAxisAlignment: body.crossAxisAlignment,
+      children: [row(body.children.first), ...body.children.skip(1)],
+    );
   }
 
   @override
@@ -652,6 +699,36 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
     style: styleSheet.code,
     text: code.replaceAll(RegExp(r'\n$'), ''),
   );
+
+  Widget _taskMenu(int index) => SizedBox.square(
+    dimension: 44,
+    child: PopupMenuButton<MarkdownTaskAction>(
+      tooltip: 'Task actions',
+      icon: const Icon(Icons.more_vert, size: 20),
+      iconColor: Theme.of(context).colorScheme.onSurfaceVariant,
+      padding: EdgeInsets.zero,
+      onSelected: (action) => widget.onTaskAction?.call(
+        action,
+        widget.offsets[index],
+        widget.taskLabels[index],
+      ),
+      itemBuilder: (_) => const [
+        PopupMenuItem(
+          value: MarkdownTaskAction.copy,
+          child: Text('Copy linked to-do'),
+        ),
+        PopupMenuItem(
+          value: MarkdownTaskAction.trackTime,
+          child: Text('Track time'),
+        ),
+        PopupMenuItem(
+          value: MarkdownTaskAction.dueDate,
+          child: Text('Set due date'),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final column = Column(
@@ -664,29 +741,7 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
             ? 2
             : noterMarkdownStyle(context).blockSpacing!,
       ),
-      child: widget.onCopyTask != null && widget.offsets.length == 1
-          ? Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: column),
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: IconButton(
-                    tooltip: 'Copy linked to-do',
-                    constraints: const BoxConstraints.tightFor(
-                      width: 44,
-                      height: 44,
-                    ),
-                    padding: EdgeInsets.zero,
-                    iconSize: 16,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    onPressed: () => widget.onCopyTask!(widget.offsets.single),
-                    icon: const Icon(Icons.content_copy_outlined),
-                  ),
-                ),
-              ],
-            )
-          : column,
+      child: column,
     );
   }
 

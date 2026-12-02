@@ -38,6 +38,8 @@ import 'wiki_link_suggestions.dart';
 import 'busy_progress.dart';
 import 'action_error.dart';
 import 'template_library.dart' show askTemplateName;
+import 'plan_todo_dialog.dart';
+import 'todo_timer.dart';
 
 List<TextRange> _findInSource((String, String) search) {
   final (query, source) = search;
@@ -448,6 +450,91 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(const SnackBar(content: Text('Copied linked to-do.')));
+  }
+
+  Future<void> _previewTaskAction(
+    MarkdownTaskAction action,
+    int offset,
+    String label,
+  ) async {
+    if (_busy || _leaving) return;
+    if (action == MarkdownTaskAction.copy) {
+      _copyPreviewTask(offset);
+      return;
+    }
+    final source = _text.text;
+    final note = _session.note;
+    final task = KnowledgeTask(
+      note,
+      offset,
+      '\n'.allMatches(source.substring(0, offset)).length + 1,
+      label,
+      markdownRevision(source),
+      documentTodo: documentTask(
+        source,
+        offset,
+        label,
+        fallback: note.modified,
+      ),
+    );
+    if (action == MarkdownTaskAction.trackTime) {
+      await _trackPreviewTask(task);
+      return;
+    }
+    final plan = await showTodoDueDateDialog(
+      context,
+      task: task.text,
+      initialDate: DateTime.tryParse(task.due ?? ''),
+    );
+    if (!mounted || plan == null || _leaving) return;
+    await _run(() async {
+      if (_text.text != source || _session.note.id != note.id) {
+        throw const FormatException('The task changed. Open its menu again.');
+      }
+      final updated = planDocumentTask(
+        source,
+        offset,
+        keepProject: true,
+        due: plan.due == null ? null : journalDate(plan.due!),
+      );
+      await _saveTaskSource(updated);
+      FileGateway.taskTimerChanged?.call(
+        task,
+        task.afterDocumentTimerEdit(updated, _session.note.modified),
+      );
+    });
+  }
+
+  Future<void> _trackPreviewTask(KnowledgeTask task) async {
+    var current = task;
+    final todo = ValueNotifier(task.todo!);
+    try {
+      await showTodoFocusTimer(
+        context,
+        todo: todo,
+        onChanged: ({timer, workTime, countdown}) async {
+          if (!mounted || _leaving) return null;
+          final updated = await _applyTask(
+            current.withTimer(
+              timer: timer,
+              workTime: workTime,
+              countdown: countdown,
+            ),
+          );
+          FileGateway.taskTimerChanged?.call(current, updated);
+          if (updated != null) current = updated;
+          return updated?.todo;
+        },
+        onComplete: () async {
+          if (!mounted || _leaving) return false;
+          await _applyTask(current);
+          FileGateway.taskTimerChanged?.call(current, null);
+          return true;
+        },
+      );
+    } finally {
+      todo.dispose();
+    }
   }
 
   ShortcutAction? _commandFor(AppShortcut action) {
@@ -1297,8 +1384,8 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     if (task.note.id != _session.note.id) {
       throw const FormatException('The task changed. Reload the list first.');
     }
-    final linkId =
-        !task.deleting && task.timerAction == null && task.workTime == null
+    final tracking = task.timerAction != null || task.workTime != null;
+    final linkId = !task.deleting && !tracking
         ? documentTaskLinkId(_text.text, task.offset)
         : null;
     var updated = task.editDocument(_text.text);
@@ -1310,13 +1397,9 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
         previousModified: _session.note.modified,
       );
     }
-    _updating = true;
-    _text.text = updated;
-    _session.update(_session.document.copy(source: updated));
-    _lastLinkedTaskStates = _linkedTaskStates(updated);
-    _updating = false;
-    if (!await _session.save()) {
-      throw const FormatException('Could not save the task.');
+    await _saveTaskSource(updated);
+    if (tracking) {
+      return task.afterDocumentTimerEdit(updated, _session.note.modified);
     }
     if (linkId != null) {
       if (FileGateway.syncLinkedTask case final sync?) {
@@ -1331,9 +1414,25 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
       }
     }
     if (mounted) await _reload();
-    return task.timerAction != null || task.workTime != null
-        ? task.afterDocumentTimerEdit(_text.text, _session.note.modified)
-        : null;
+    return null;
+  }
+
+  Future<void> _saveTaskSource(String source) async {
+    _updating = true;
+    _text.text = source;
+    _lastLinkedTaskStates = _linkedTaskStates(source);
+    final saving = _session.saveDocument(
+      _session.document.copy(source: source),
+    );
+    _updating = false;
+    if (await saving) return;
+    if (mounted && _text.text != _session.document.source) {
+      _updating = true;
+      _text.text = _session.document.source;
+      _lastLinkedTaskStates = _linkedTaskStates(_text.text);
+      _updating = false;
+    }
+    throw FormatException(_session.error ?? 'Could not save the task.');
   }
 
   Future<void> _knowledge(String section) async {
@@ -2585,7 +2684,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
                               document: _session.document,
                               scrollController: _scroll,
                               onFollow: _follow,
-                              onCopyTask: _copyPreviewTask,
+                              onTaskAction: _previewTaskAction,
                               onToggle: (offset, checked) {
                                 if (_busy || _leaving) return;
                                 if (checked) _removeActiveTimer(offset);

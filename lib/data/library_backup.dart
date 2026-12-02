@@ -311,8 +311,9 @@ class LibraryBackup {
       }
       for (final row in settings['views']) {
         final view = KnowledgeView.fromJson(Map<String, dynamic>.from(row));
-        final folder = view.folder.isEmpty
-            ? ''
+        final folder =
+            view.folder.isEmpty || view.folder == KnowledgeView.unfiled
+            ? view.folder
             : folderIds[view.folder] ??
                   'missing:${sha256.convert(utf8.encode(view.folder))}';
         final restoredName = RegExp(
