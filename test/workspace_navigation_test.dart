@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/document_task.dart';
+import 'package:noter/data/file_date_filter.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/markdown_document.dart';
 import 'package:noter/data/notebook.dart';
@@ -55,6 +56,95 @@ void main() {
       () => find.text('Due to-dos').evaluate().isNotEmpty,
     );
   }
+
+  testWidgets(
+    'filter files by date and switch between saved views in the navigation',
+    (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 12);
+      final yesterday = DateTime(now.year, now.month, now.day - 1, 12);
+      final older = DateTime(now.year, now.month, now.day - 3, 12);
+      var changed = today;
+      repository = LocalNotebookRepository(root, clock: () => changed);
+      await tester.runAsync(() async {
+        for (final (id, title, created, modified) in [
+          ('one', 'Created today note', today, today),
+          ('two', 'Edited yesterday note', older, yesterday),
+          ('three', 'Older note', older, older),
+        ]) {
+          changed = modified;
+          await repository.save(
+            Notebook(
+              id: id,
+              title: title,
+              paper: 'markdown',
+              created: created,
+              modified: modified,
+            ),
+            MarkdownDocument('# $title').encode(),
+          );
+        }
+        final store = KnowledgeStore(repository);
+        await store.updateSettings((settings) {
+          settings.views = [
+            KnowledgeView(
+              'New files',
+              dateFilter: FileDateFilter(FileDateField.created, today, today),
+            ),
+            KnowledgeView(
+              'Recent changes',
+              dateFilter: FileDateFilter(
+                FileDateField.modified,
+                yesterday,
+                today,
+              ),
+            ),
+          ];
+        });
+      });
+
+      await launch(tester, const Size(390, 844));
+      final current = find.text('Created today note');
+      final edited = find.text('Edited yesterday note');
+      await tester.tap(_destination('files'));
+      await settleFileIo(tester, () => current.evaluate().isNotEmpty);
+      expect(edited, findsOneWidget);
+      await tester.tap(find.byTooltip('Filter by date'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Created on a date'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await settleFileIo(
+        tester,
+        () => find.byTooltip('Clear date filter').evaluate().isNotEmpty,
+      );
+      expect(current, findsOneWidget);
+      expect(edited, findsNothing);
+      await tester.tap(find.byTooltip('Clear date filter'));
+      await settleFileIo(tester, () => edited.evaluate().isNotEmpty);
+
+      await tester.tap(_destination('views'));
+      final newFiles = find.text('New files');
+      await settleFileIo(tester, () => newFiles.evaluate().isNotEmpty);
+      await tester.tap(newFiles);
+      final currentResult = find.text('# Created today note');
+      final editedResult = find.text('# Edited yesterday note');
+      await settleFileIo(tester, () => currentResult.evaluate().isNotEmpty);
+      expect(editedResult, findsNothing);
+
+      final recent = find.widgetWithText(ChoiceChip, 'Recent changes');
+      await tester.tap(recent);
+      await settleFileIo(tester, () => editedResult.evaluate().isNotEmpty);
+      expect(tester.widget<ChoiceChip>(recent).selected, isTrue);
+      expect(find.text('# Older note'), findsNothing);
+
+      await tester.tap(find.widgetWithText(ChoiceChip, 'New files'));
+      await settleFileIo(tester, () => currentResult.evaluate().isNotEmpty);
+      expect(editedResult, findsNothing);
+      expect(tester.takeException(), isNull);
+      await _disposeWorkspace(tester, repository);
+    },
+  );
 
   testWidgets(
     'appearance follows the system and persists an explicit override',

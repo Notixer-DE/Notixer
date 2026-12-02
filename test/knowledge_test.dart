@@ -10,6 +10,7 @@ import 'package:noter/data/catalog.dart';
 import 'package:noter/data/keyboard_shortcuts.dart';
 import 'package:noter/data/library_graph.dart';
 import 'package:noter/data/document_task.dart';
+import 'package:noter/data/file_date_filter.dart';
 import 'package:noter/data/knowledge.dart';
 import 'package:noter/data/library_backup.dart';
 import 'package:noter/data/linked_tasks.dart';
@@ -513,7 +514,14 @@ void main() {
         note.copy(folderId: folder.id),
         await repository.load(note.id),
       );
-      store.views = [KnowledgeView('Study view', folder: folder.id)];
+      final dateFilter = FileDateFilter(
+        FileDateField.created,
+        DateTime(2026, 11, 12),
+        DateTime(2026, 11, 18),
+      );
+      store.views = [
+        KnowledgeView('Study view', folder: folder.id, dateFilter: dateFilter),
+      ];
       await store.save();
       final bytes = await LibraryBackup(repository).snapshot();
       final targetDirectory = await Directory.systemTemp.createTemp(
@@ -536,6 +544,7 @@ void main() {
           (view) => view.name == 'Study view (restored)',
         );
         expect(target.catalog.folderName(restored.folder), 'Study');
+        expect(restored.dateFilter, dateFilter);
         expect((await target.list()).length, 2);
       } finally {
         await targetDirectory.delete(recursive: true);

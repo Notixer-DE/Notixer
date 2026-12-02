@@ -11,6 +11,7 @@ import '../sync/notebook_sync.dart' show archivedSettingsConflictTag;
 import 'catalog.dart';
 import 'journal_template.dart';
 import 'document_task.dart';
+import 'file_date_filter.dart';
 import 'file_gateway.dart';
 import 'flashcard_deck.dart';
 import 'linked_tasks.dart';
@@ -56,9 +57,11 @@ class KnowledgeView {
     this.kind = 'all',
     this.openTasks = false,
     this.completedTasks = false,
+    this.dateFilter,
   });
   final String name, query, tag, folder, kind;
   final bool openTasks, completedTasks;
+  final FileDateFilter? dateFilter;
   bool get tasksOnly => openTasks || completedTasks;
   Map<String, Object> toJson() => {
     'name': name,
@@ -68,6 +71,7 @@ class KnowledgeView {
     'kind': kind,
     'openTasks': openTasks,
     if (completedTasks) 'completedTasks': true,
+    if (dateFilter case final date?) 'dateFilter': date.toJson(),
   };
   factory KnowledgeView.fromJson(Map<String, dynamic> value) {
     if (value['name'] is! String ||
@@ -96,6 +100,9 @@ class KnowledgeView {
       kind: value['kind'] as String? ?? 'all',
       openTasks: value['openTasks'] as bool? ?? false,
       completedTasks: value['completedTasks'] as bool? ?? false,
+      dateFilter: value['dateFilter'] == null
+          ? null
+          : FileDateFilter.fromJson(value['dateFilter']),
     );
   }
 }
@@ -885,6 +892,7 @@ class KnowledgeStore {
     final filterByProject = view.tasksOnly && view.folder.isNotEmpty;
     if (filterByProject) await repository.catalog.load();
     bool matchesFilters(Notebook note) =>
+        (view.dateFilter?.matches(note) ?? true) &&
         (!view.tasksOnly || note.isMarkdown) &&
         (view.kind == 'all' ||
             (view.kind == 'markdown' && note.isMarkdown) ||
@@ -1123,6 +1131,7 @@ class KnowledgeStore {
               kind: view.kind,
               openTasks: view.openTasks,
               completedTasks: view.completedTasks,
+              dateFilter: view.dateFilter,
             ),
       ];
     });

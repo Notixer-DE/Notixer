@@ -328,6 +328,7 @@ class LibraryBackup {
               existing.folder == folder &&
               existing.kind == view.kind &&
               existing.openTasks == view.openTasks &&
+              existing.dateFilter == view.dateFilter &&
               existing.completedTasks == view.completedTasks,
         );
         if (duplicate) continue;
@@ -348,6 +349,7 @@ class LibraryBackup {
             kind: view.kind,
             openTasks: view.openTasks,
             completedTasks: view.completedTasks,
+            dateFilter: view.dateFilter,
           ),
         );
       }

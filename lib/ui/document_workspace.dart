@@ -90,6 +90,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     WorkspaceArea.tasks,
     WorkspaceArea.study,
     WorkspaceArea.journal,
+    WorkspaceArea.views,
     WorkspaceArea.more,
   ];
   late WorkspaceArea _area = widget.initialArea;

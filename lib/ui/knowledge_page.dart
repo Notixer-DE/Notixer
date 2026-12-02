@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../data/document_task.dart';
 import '../data/file_gateway.dart';
+import '../data/file_date_filter.dart';
 import '../data/knowledge.dart';
 import '../data/ink.dart';
 import '../data/keyboard_shortcuts.dart';
@@ -30,6 +31,7 @@ import 'inbox_capture_dialog.dart';
 import 'organize_dialog.dart';
 import 'busy_progress.dart';
 import 'action_error.dart';
+import 'file_date_filter_button.dart';
 
 class KnowledgePage extends StatefulWidget {
   const KnowledgePage({
@@ -127,6 +129,8 @@ class KnowledgePageState extends State<KnowledgePage> {
   final _searchFocus = FocusNode();
   final _hubFocus = FocusNode();
   String _tag = '', _folder = '', _kind = 'all';
+  FileDateFilter? _dateFilter;
+  String? _selectedViewName;
   String _tagSearch = '';
   bool? _filtersExpanded;
   bool _completedOnly = false;
@@ -146,6 +150,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   Timer? _midnight;
   late DateTime _journalMonth = DateTime(_date.year, _date.month);
   bool get _taskSection => _section == 'Tasks';
+  bool get _inViewsArea => widget.embedded && widget.initialSection == 'Views';
   bool get _showCompletedTasks =>
       _taskView == _TaskView.completed ||
       (_taskView == _TaskView.all && _completedAllTasksOnly);
@@ -223,7 +228,11 @@ class KnowledgePageState extends State<KnowledgePage> {
           widget.autofocusSearch) {
         _searchFocus.requestFocus();
       }
-      if (_section != 'Search' || _scan == null || revised || applyView) {
+      if (_inViewsArea ||
+          _section != 'Search' ||
+          _scan == null ||
+          revised ||
+          applyView) {
         await _reload(runSearch: applyView, clearResults: applyView);
       }
       if (mounted && widget.active && requested && widget.addJournalEntry) {
@@ -292,6 +301,13 @@ class KnowledgePageState extends State<KnowledgePage> {
     }
     if (mounted) {
       setState(() {
+        if (_inViewsArea &&
+            _selectedViewName != null &&
+            !_store.views.any((view) => view.name == _selectedViewName)) {
+          _section = 'Views';
+          _selectedViewName = null;
+          _scan = null;
+        }
         _notes = notes;
         _backups = backups;
         _backupStatus = backupStatus;
@@ -326,6 +342,7 @@ class KnowledgePageState extends State<KnowledgePage> {
     tag: _fixedTag ? _section : _tag,
     folder: _folder,
     kind: _taskSection ? 'all' : _kind,
+    dateFilter: _taskSection ? null : _dateFilter,
     openTasks: _taskSection
         ? !_showCompletedTasks
         : _section == 'Search' && _onlyTasks,
@@ -601,6 +618,7 @@ class KnowledgePageState extends State<KnowledgePage> {
             kind: view.kind,
             openTasks: view.openTasks,
             completedTasks: view.completedTasks,
+            dateFilter: view.dateFilter,
           ),
         ];
       });
@@ -952,6 +970,13 @@ class KnowledgePageState extends State<KnowledgePage> {
     unawaited(_search());
   }
 
+  Widget _dateFilterControl(bool enabled) => FileDateFilterButton(
+    value: _dateFilter,
+    onChanged: enabled
+        ? (value) => _changeSearchFilter(() => _dateFilter = value)
+        : null,
+  );
+
   Widget _results() {
     final scan = _scan;
     final canFilter = !_busy || _searching;
@@ -968,6 +993,7 @@ class KnowledgePageState extends State<KnowledgePage> {
       !_taskSection && _kind != 'all',
       !_fixedTag && _tag.isNotEmpty,
       _folder.isNotEmpty,
+      !_taskSection && _dateFilter != null,
       _section == 'Search' && (_onlyTasks || _completedOnly),
       _taskSection && _taskView == _TaskView.all && _completedAllTasksOnly,
     ].where((value) => value).length;
@@ -1083,6 +1109,11 @@ class KnowledgePageState extends State<KnowledgePage> {
                       ),
                     ),
                     if (filtersVisible) const SizedBox(height: 8),
+                    if (!filtersVisible && !_taskSection && _dateFilter != null)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: _dateFilterControl(canFilter),
+                      ),
                     if (filtersVisible)
                       Wrap(
                         spacing: 8,
@@ -1186,6 +1217,7 @@ class KnowledgePageState extends State<KnowledgePage> {
                                 ? (v) => _changeSearchFilter(() => _folder = v!)
                                 : null,
                           ),
+                          if (!_taskSection) _dateFilterControl(canFilter),
                           if (_section == 'Search' ||
                               (_taskSection && _taskView == _TaskView.all))
                             DropdownButton<String>(
@@ -1988,14 +2020,68 @@ class KnowledgePageState extends State<KnowledgePage> {
 
   void _applySavedView(KnowledgeView view) {
     _section = 'Search';
+    if (_inViewsArea) _selectedViewName = view.name;
     _query.text = view.query;
     _tag = view.tag;
     _kind = view.kind;
     _folder = view.folder;
+    _dateFilter = view.dateFilter;
     _onlyTasks = view.openTasks;
     _completedOnly = view.completedTasks;
     _scan = null;
   }
+
+  void _selectSavedView(KnowledgeView view) {
+    final use = widget.onUseSavedView;
+    if (!_inViewsArea && use != null) {
+      use(view);
+      return;
+    }
+    setState(() => _applySavedView(view));
+    unawaited(_search());
+  }
+
+  Widget _savedViewSwitcher() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final view in _store.views)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: ChoiceChip(
+                      label: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 200),
+                        child: Text(
+                          view.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      selected: view.name == _selectedViewName,
+                      onSelected: _busy && !_searching
+                          ? null
+                          : (_) => _selectSavedView(view),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Manage saved views',
+          onPressed: _busy && !_searching
+              ? null
+              : () => _selectSection('Views'),
+          icon: const Icon(Icons.bookmarks_outlined),
+        ),
+      ],
+    ),
+  );
 
   Widget _views() => ListView(
     children: [
@@ -2003,7 +2089,7 @@ class KnowledgePageState extends State<KnowledgePage> {
         const ListTile(
           title: Text('Saved search views'),
           subtitle: Text(
-            'Save combinations of text, type, folder, tag and open-task filters from Search.',
+            'Save combinations of text, type, folder, tag, date and task filters from Search.',
           ),
         ),
       for (final view in _store.views)
@@ -2024,22 +2110,15 @@ class KnowledgePageState extends State<KnowledgePage> {
               if (view.folder.isNotEmpty)
                 widget.repository.catalog.folderName(view.folder) ??
                     'Unavailable folder',
+              if (view.dateFilter case final date?)
+                describeFileDateFilter(context, date),
               if (view.completedTasks)
                 'Completed tasks'
               else if (view.openTasks)
                 'Open tasks',
             ].where((v) => v.isNotEmpty).join(' · '),
           ),
-          onTap: _busy
-              ? null
-              : () {
-                  if (widget.onUseSavedView case final use?) {
-                    use(view);
-                  } else {
-                    setState(() => _applySavedView(view));
-                    _search();
-                  }
-                },
+          onTap: _busy ? null : () => _selectSavedView(view),
           trailing: IconButton(
             tooltip: 'Delete saved view',
             icon: const Icon(Icons.delete_outline),
@@ -2284,12 +2363,14 @@ class KnowledgePageState extends State<KnowledgePage> {
       _section = section == unsortedTodos ? 'Tasks' : section;
       _taskView = section == unsortedTodos ? _TaskView.unsorted : _TaskView.all;
       _projectFilter = '';
+      _selectedViewName = null;
       _scan = null;
       if (_autoSearch) {
         _kind = 'all';
         _query.clear();
         _folder = '';
         _tag = '';
+        _dateFilter = null;
       }
     });
     if (_autoSearch) unawaited(_search());
@@ -2538,6 +2619,7 @@ class KnowledgePageState extends State<KnowledgePage> {
   Widget _sectionBody() => Column(
     children: [
       BusyProgress(busy: _busy),
+      if (_inViewsArea && _section == 'Search') _savedViewSwitcher(),
       if (_searching)
         TextButton(
           onPressed: _cancelRequested
