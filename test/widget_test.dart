@@ -215,7 +215,7 @@ void main() {
         await tester.tap(find.byTooltip('Grid view'));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
-          find.byType(NotebookPreview),
+          find.byType(NotebookGridPdfPreview),
           200,
           scrollable: find.byType(Scrollable).first,
         );
