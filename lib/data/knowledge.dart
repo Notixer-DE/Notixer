@@ -49,6 +49,8 @@ String? journalEntryDate(Notebook note) {
 }
 
 class KnowledgeView {
+  static const unfiled = ':unfiled';
+
   const KnowledgeView(
     this.name, {
     this.query = '',
@@ -890,7 +892,9 @@ class KnowledgeStore {
   }) async {
     final completed = completedTasks || view.completedTasks;
     final filterByProject = view.tasksOnly && view.folder.isNotEmpty;
-    if (filterByProject) await repository.catalog.load();
+    if (filterByProject || view.folder == KnowledgeView.unfiled) {
+      await repository.catalog.load();
+    }
     bool matchesFilters(Notebook note) =>
         (view.dateFilter?.matches(note) ?? true) &&
         (!view.tasksOnly || note.isMarkdown) &&
@@ -905,9 +909,16 @@ class KnowledgeStore {
             )) &&
         (view.folder.isEmpty ||
             filterByProject ||
-            note.folderId == view.folder);
-    bool matchesProject(KnowledgeTask task) =>
-        task.projectFolder(repository.catalog)?.id == view.folder;
+            (view.folder == KnowledgeView.unfiled
+                ? repository.catalog.folderName(note.folderId) == null
+                : note.folderId == view.folder));
+    bool matchesProject(KnowledgeTask task) {
+      final project = task.projectFolder(repository.catalog)?.id;
+      return view.folder == KnowledgeView.unfiled
+          ? project == null
+          : project == view.folder;
+    }
+
     listing ??= await repository.listForSearch();
     final notes = listing.entries
         .where(

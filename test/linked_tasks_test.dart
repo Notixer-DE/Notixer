@@ -460,7 +460,7 @@ void main() {
           () => find.text('Source note').evaluate().isNotEmpty,
         );
 
-        // Open Source note and copy the task via the Read-mode copy button.
+        // Open Source note and copy the task from the Read-mode actions.
         await tester.tap(find.text('Source note'));
         await _waitForIo(
           tester,
@@ -469,7 +469,9 @@ void main() {
               .evaluate()
               .isNotEmpty,
         );
-        await tester.tap(find.byTooltip('Copy linked to-do'));
+        await tester.tap(find.byTooltip('Task actions'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Copy linked to-do'));
         await tester.pumpAndSettle();
         expect(mockClipboard, isNotNull);
         expect(mockClipboard, contains('Shared errand'));

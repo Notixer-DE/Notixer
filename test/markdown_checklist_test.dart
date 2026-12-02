@@ -4,6 +4,74 @@ import 'package:noter/data/markdown_document.dart';
 import 'package:noter/ui/markdown_preview.dart';
 
 void main() {
+  testWidgets(
+    'task menus trail each checkbox label in nested and quoted lists',
+    (tester) async {
+      const source =
+          '- [ ] Parent task\n  - [x] Child task\n\n> - [ ] Quote task';
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      final actions = <(MarkdownTaskAction, int, String)>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              child: CustomScrollView(
+                controller: scroll,
+                slivers: [
+                  MarkdownPreview(
+                    document: MarkdownDocument(source),
+                    scrollController: scroll,
+                    onToggle: (_, _) {},
+                    onTaskAction: (action, offset, label) =>
+                        actions.add((action, offset, label)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final menus = find.byTooltip('Task actions');
+      final checkboxes = find.byType(Checkbox);
+      const labels = ['Parent task', 'Child task', 'Quote task'];
+      expect(menus, findsNWidgets(labels.length));
+      for (final (index, label) in labels.indexed) {
+        final text = find.text(label, findRichText: true);
+        final menu = menus.at(index);
+        final checkbox = checkboxes.at(index);
+        expect(tester.widget<Checkbox>(checkbox).semanticLabel, label);
+        expect(
+          tester.getRect(checkbox).right,
+          lessThanOrEqualTo(tester.getRect(text).left),
+        );
+        expect(
+          tester.getRect(menu).left,
+          greaterThanOrEqualTo(tester.getRect(text).right),
+        );
+        expect(
+          tester.getCenter(menu).dy,
+          closeTo(tester.getCenter(checkbox).dy, .5),
+        );
+        await tester.tap(menu);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Copy linked to-do'));
+        await tester.pumpAndSettle();
+        expect(actions.last, (
+          MarkdownTaskAction.copy,
+          source.indexOf(label) - 3,
+          label,
+        ));
+      }
+      expect(
+        tester.getRect(menus.at(0)).right,
+        tester.getRect(menus.at(1)).right,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final scale in [1.0, 1.6]) {
     testWidgets('checkbox centres on first line at text scale $scale', (
       tester,

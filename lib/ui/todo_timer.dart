@@ -22,6 +22,26 @@ typedef ChangeTodoTimer =
       Duration? countdown,
     });
 
+Future<void> showTodoFocusTimer(
+  BuildContext context, {
+  required ValueNotifier<QuickTodo> todo,
+  required ChangeTodoTimer onChanged,
+  bool startImmediately = false,
+  Future<bool> Function()? onComplete,
+}) async {
+  final route = MaterialPageRoute<void>(
+    fullscreenDialog: true,
+    builder: (_) => _FocusTimer(
+      todo: todo,
+      onChanged: onChanged,
+      startImmediately: startImmediately,
+      onComplete: onComplete,
+    ),
+  );
+  await Navigator.of(context).push(route);
+  await route.completed;
+}
+
 enum _TimerMenu { focus, pause, stop, edit, reset }
 
 enum _FocusMode {
@@ -121,18 +141,14 @@ class _TodoTimerState extends State<TodoTimer> {
     final todo = ValueNotifier(widget.todo);
     final complete = widget.onComplete;
     _focusedTodo = todo;
-    final route = MaterialPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => _FocusTimer(
+    try {
+      await showTodoFocusTimer(
+        context,
         todo: todo,
         onChanged: update,
         startImmediately: start,
         onComplete: complete,
-      ),
-    );
-    try {
-      await Navigator.of(context).push(route);
-      await route.completed;
+      );
     } finally {
       _focusedTodo = null;
       todo.dispose();

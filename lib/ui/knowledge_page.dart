@@ -1185,6 +1185,10 @@ class KnowledgePageState extends State<KnowledgePage> {
                                 value: '',
                                 child: Text('All folders'),
                               ),
+                              const DropdownMenuItem(
+                                value: KnowledgeView.unfiled,
+                                child: Text('Unfiled'),
+                              ),
                               for (final folder
                                   in widget.repository.catalog.folders)
                                 DropdownMenuItem(
@@ -1198,6 +1202,7 @@ class KnowledgePageState extends State<KnowledgePage> {
                                   ),
                                 ),
                               if (_folder.isNotEmpty &&
+                                  _folder != KnowledgeView.unfiled &&
                                   widget.repository.catalog.folderName(
                                         _folder,
                                       ) ==
@@ -2108,8 +2113,10 @@ class KnowledgePageState extends State<KnowledgePage> {
                   _ => view.kind,
                 },
               if (view.folder.isNotEmpty)
-                widget.repository.catalog.folderName(view.folder) ??
-                    'Unavailable folder',
+                view.folder == KnowledgeView.unfiled
+                    ? 'Unfiled'
+                    : widget.repository.catalog.folderName(view.folder) ??
+                          'Unavailable folder',
               if (view.dateFilter case final date?)
                 describeFileDateFilter(context, date),
               if (view.completedTasks)

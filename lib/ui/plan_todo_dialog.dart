@@ -10,6 +10,95 @@ typedef TodoPlan = ({
   String? text,
 });
 
+Future<({DateTime? due})?> showTodoDueDateDialog(
+  BuildContext context, {
+  required String task,
+  required DateTime? initialDate,
+}) async {
+  if (initialDate == null) {
+    final selected = await _pickDueDate(context);
+    return selected == null ? null : (due: selected);
+  }
+  DateTime? due = initialDate;
+  return showDialog<({DateTime? due})>(
+    context: context,
+    builder: (_) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        scrollable: true,
+        title: const Text('Due date'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(task, maxLines: 3, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 12),
+            _TodoDueDateField(
+              date: due,
+              onChanged: (date) => setState(() => due = date),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: due == initialDate
+                ? null
+                : () => Navigator.pop(context, (due: due)),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<DateTime?> _pickDueDate(BuildContext context, [DateTime? date]) =>
+    showDatePicker(
+      context: context,
+      initialDate: date ?? DateTime.now(),
+      firstDate: DateTime(1),
+      lastDate: DateTime(9999, 12, 31),
+      helpText: 'Due date',
+    );
+
+class _TodoDueDateField extends StatelessWidget {
+  const _TodoDueDateField({required this.date, required this.onChanged});
+
+  final DateTime? date;
+  final ValueChanged<DateTime?> onChanged;
+
+  Future<void> _chooseDate(BuildContext context) async {
+    final selected = await _pickDueDate(context, date);
+    if (context.mounted && selected != null) onChanged(selected);
+  }
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      OutlinedButton.icon(
+        onPressed: () => _chooseDate(context),
+        icon: const Icon(Icons.calendar_today_outlined),
+        label: Text(
+          date == null
+              ? 'Set due date'
+              : MaterialLocalizations.of(context).formatMediumDate(date!),
+        ),
+      ),
+      if (date != null)
+        IconButton(
+          tooltip: 'Clear due date',
+          onPressed: () => onChanged(null),
+          icon: const Icon(Icons.close),
+        ),
+    ],
+  );
+}
+
 class PlanTodoDialog extends StatefulWidget {
   const PlanTodoDialog({super.key, required this.task, required this.catalog});
 
@@ -26,17 +115,6 @@ class _PlanTodoDialogState extends State<PlanTodoDialog> {
   String _projectName = '';
   late String _text = widget.task.text;
   late DateTime? _due = DateTime.tryParse(widget.task.due ?? '');
-
-  Future<void> _chooseDate() async {
-    final date = await showDatePicker(
-      context: context,
-      initialDate: _due ?? DateTime.now(),
-      firstDate: DateTime(1),
-      lastDate: DateTime(9999, 12, 31),
-      helpText: 'Due date',
-    );
-    if (mounted && date != null) setState(() => _due = date);
-  }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -94,28 +172,9 @@ class _PlanTodoDialogState extends State<PlanTodoDialog> {
             ),
           ],
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _chooseDate,
-                icon: const Icon(Icons.calendar_today_outlined),
-                label: Text(
-                  _due == null
-                      ? 'Set due date'
-                      : MaterialLocalizations.of(
-                          context,
-                        ).formatMediumDate(_due!),
-                ),
-              ),
-              if (_due != null)
-                IconButton(
-                  tooltip: 'Clear due date',
-                  onPressed: () => setState(() => _due = null),
-                  icon: const Icon(Icons.close),
-                ),
-            ],
+          _TodoDueDateField(
+            date: _due,
+            onChanged: (date) => setState(() => _due = date),
           ),
         ],
       ),
