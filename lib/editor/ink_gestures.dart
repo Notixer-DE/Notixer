@@ -47,6 +47,44 @@ bool inkHitsSegment(InkStroke s, Offset a, Offset b, double radius) {
   return false;
 }
 
+// Match the ribbon painter's round samples and tapered segments.
+bool _eraserHitsInk(InkStroke stroke, Offset from, Offset to, double radius) {
+  final points = stroke.points;
+  var previous = Offset(points[0], points[1]);
+  var previousRadius = stroke.radiusAt(0);
+  if (_distance(previous, from, to) <= radius + previousRadius) return true;
+  for (var i = 1; i < stroke.pointCount; i++) {
+    final current = Offset(points[i * 3], points[i * 3 + 1]);
+    final currentRadius = stroke.radiusAt(i);
+    if (_distance(current, from, to) <= radius + currentRadius) return true;
+
+    final tangent = current - previous;
+    final length = tangent.distance;
+    if (length >= 1e-6 &&
+        _segmentDistance(previous, current, from, to) <=
+            radius + math.max(previousRadius, currentRadius)) {
+      final normal = Offset(-tangent.dy, tangent.dx) / length;
+      final corners = [
+        previous - normal * previousRadius,
+        current - normal * currentRadius,
+        current + normal * currentRadius,
+        previous + normal * previousRadius,
+      ];
+      var inside = true;
+      for (var j = 0; j < corners.length; j++) {
+        final a = corners[j], b = corners[(j + 1) % corners.length];
+        if (_segmentDistance(from, to, a, b) <= radius) return true;
+        final edge = b - a, relative = from - a;
+        inside = inside && edge.dx * relative.dy >= edge.dy * relative.dx;
+      }
+      if (inside) return true;
+    }
+    previous = current;
+    previousRadius = currentRadius;
+  }
+  return false;
+}
+
 bool inkSweepHitsRect(Offset from, Offset to, Rect rect, double radius) {
   if (rect.contains(from) || rect.contains(to)) return true;
   final corners = [
@@ -98,7 +136,7 @@ class InkEraserGesture {
     ];
     for (final s in candidates) {
       if (_original.containsKey(s.id)) continue;
-      if (!inkHitsSegment(s, from, point, radius)) continue;
+      if (!_eraserHitsInk(s, from, point, radius)) continue;
       if (wholeStroke) {
         for (final part in controller.index.group(s.group)) {
           _original[part.id] = part;

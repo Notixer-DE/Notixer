@@ -2159,10 +2159,8 @@ class EditorPaneState extends State<EditorPane> {
         return whole;
       }
       widget.session.ink.select([]);
-      _pressureSensitive = widget.session.repository.catalog.drawingPreferences
-          .pressureSensitive(
-            editing.tool == PdfEditTool.highlight ? 'highlight' : 'ink',
-          );
+      final tool = editing.tool!.name;
+      _pressureSensitive = widget.session.pressureSensitive(tool);
       _liveInk!.begin(
         key,
         editing.color.toARGB32(),
@@ -2171,12 +2169,8 @@ class EditorPaneState extends State<EditorPane> {
         shapeMinimum: editing.tool == PdfEditTool.ink
             ? 24 / _inkGeometry!.scale
             : null,
-        straight: widget
-            .session
-            .repository
-            .catalog
-            .drawingPreferences
-            .straightStrokes,
+        straight: widget.session.repository.catalog.drawingPreferences
+            .straightStrokesFor(tool),
       );
       _inkPressure = _pressure(event);
       _liveInk!.add(p.$1, p.$2, _inkPressure);

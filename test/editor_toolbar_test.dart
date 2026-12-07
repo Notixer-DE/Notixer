@@ -127,7 +127,7 @@ void main() {
   );
 
   testWidgets(
-    'tracks the actual marker style, including pressure and manual changes',
+    'tracks marker style across manual changes and shared pressure settings',
     (tester) async {
       final marker = repository.catalog.presets[2];
       apply(marker);
@@ -159,7 +159,7 @@ void main() {
       }
       expect(done, isTrue);
       await tester.pump();
-      expect(presets(tester), isEmpty);
+      expect(presets(tester), [2]);
       session.editing.tool = PdfEditTool.freeText;
       await tester.pump();
       expect(selected(tester, 'Insert text'), isTrue);
@@ -258,11 +258,44 @@ void main() {
       await tester.pumpAndSettle();
       expect(pane(1).widget.session.editing.tool, PdfEditTool.ink);
 
+      await tester.runAsync(
+        () => repository.catalog.drawingPreferences.setPressureSensitive(
+          'ink',
+          false,
+        ),
+      );
+      for (final index in [0, 1, 0]) {
+        await tester.tap(find.byKey(ValueKey('pen-preset-$index')));
+        await tester.pumpAndSettle();
+        expect(pane(1).widget.session.pressureSensitive('ink'), isFalse);
+        expect(
+          pane(1).widget.session.preferences.color.toARGB32(),
+          repository.catalog.presets[index].color,
+        );
+      }
+      await tester.runAsync(repository.catalog.drawingPreferences.flush);
+      final reopened = LibraryCatalog(repository.catalog.file);
+      await tester.runAsync(reopened.load);
+      expect(reopened.drawingPreferences.pressureSensitive('ink'), isFalse);
+      reopened.drawingPreferences.dispose();
+      reopened.dispose();
+
       await tester.tap(find.byKey(const ValueKey('pen-preset-2')));
       await settleFileIo(
         tester,
         () => pane(1).widget.session.editing.tool == PdfEditTool.highlight,
       );
+      final ruler = find.byTooltip('Straight strokes (ruler)');
+      bool rulerSelected() => selected(tester, 'Straight strokes (ruler)');
+      expect(rulerSelected(), isFalse);
+      await tester.tap(ruler);
+      await settleFileIo(tester, rulerSelected);
+      await tester.tap(find.byKey(const ValueKey('pen-preset-0')));
+      await tester.pumpAndSettle();
+      expect(rulerSelected(), isFalse);
+      await tester.tap(find.byKey(const ValueKey('pen-preset-2')));
+      await tester.pumpAndSettle();
+      expect(rulerSelected(), isTrue);
       pane(1).toggleLasso();
       await tester.pumpAndSettle();
       expect(pane(1).lassoActive, isTrue);

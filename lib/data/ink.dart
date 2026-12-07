@@ -76,6 +76,8 @@ class InkStroke {
   final Offset? startDirection, endDirection;
   final int order, color;
   final double width;
+  double radiusAt(int sample) =>
+      width * (.4 + 1.2 * points[sample * 3 + 2]) / 2;
 
   /// Packed x, y, normalized pressure. No object per sample.
   final Float32List points;

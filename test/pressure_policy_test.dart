@@ -55,6 +55,14 @@ void main() {
         final fresh = DrawingPreferences(File('${root.path}/missing.json'));
         await fresh.load();
         expect(fresh.pressureSensitive('ink'), isTrue);
+        expect(fresh.pressureSensitive('ink', presetDefault: false), isFalse);
+        expect(
+          reopened.drawingPreferences.pressureSensitive(
+            'highlight',
+            presetDefault: false,
+          ),
+          isTrue,
+        );
       } finally {
         await root.delete(recursive: true);
       }
@@ -96,8 +104,10 @@ void main() {
             ),
           );
           await tester.runAsync(
-            () =>
-                repo.catalog.drawingPreferences.setStraightStrokes(!sensitive),
+            () => repo.catalog.drawingPreferences.setStraightStrokes(
+              !sensitive,
+              tool: name,
+            ),
           );
           session.eraser.setBaseTool(tool);
           final previous = session.ink.index.strokes.map((s) => s.id).toSet();

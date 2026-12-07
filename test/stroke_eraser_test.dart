@@ -152,6 +152,50 @@ void main() {
     },
   );
 
+  for (final wholeStroke in [false, true]) {
+    test(
+      'eraser preserves a nearby thin highlighter (whole: $wholeStroke)',
+      () {
+        final page = inkPageId(session.editing.document, 0);
+        final marker = InkStroke(
+          id: 'thin-highlighter',
+          page: page,
+          order: 0,
+          color: 0x59ffd740,
+          width: 2,
+          points: Float32List.fromList([20, 96, 0, 160, 96, .1]),
+        );
+        final pen = InkStroke(
+          id: 'short-pen',
+          page: page,
+          order: 1,
+          color: 0xff202020,
+          width: 2,
+          points: Float32List.fromList([85, 100.8, .5, 95, 100.8, .5]),
+        );
+        session.ink.apply(InkEdit(add: [marker, pen]));
+        final erase =
+            InkEraserGesture(session.ink, page, 4, wholeStroke: wholeStroke)
+              ..add(const Offset(80, 100.8))
+              ..add(const Offset(100, 100.8));
+        expect(session.ink.hidden, contains(pen.id));
+        expect(session.ink.hidden, isNot(contains(marker.id)));
+        erase.finish();
+        expect(session.ink.index.strokes, [marker]);
+
+        final eraseMarker = InkEraserGesture(
+          session.ink,
+          page,
+          4,
+          wholeStroke: wholeStroke,
+        )..add(const Offset(90, 100.2));
+        expect(session.ink.hidden, contains(marker.id));
+        eraseMarker.finish();
+        expect(session.ink.index[marker.id], isNull);
+      },
+    );
+  }
+
   test('an unsuccessful erase clears hidden strokes and preview fragments', () {
     final controller = _RejectingInk();
     final original = _line('1:0');

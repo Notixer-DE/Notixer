@@ -7,6 +7,7 @@ import 'package:noter/data/paper.dart';
 import 'package:noter/editor/ink_gestures.dart';
 import 'package:noter/ui/ink_layer.dart';
 import 'package:noter/sync/notebook_sync.dart';
+import 'package:noter/sync/library_extras_sync.dart';
 import 'sync_scenarios.dart' show MemoryRemote;
 
 void main() {
@@ -70,7 +71,12 @@ void main() {
         final repo = LocalNotebookRepository(Directory('${root.path}/a'));
         final bytes = await createPaper('blank');
         final note = await repo.create('Lineal', bytes);
-        await repo.catalog.drawingPreferences.setStraightStrokes(true);
+        final preferences = repo.catalog.drawingPreferences;
+        await preferences.setStraightStrokes(true);
+        expect(preferences.straightStrokesFor('ink'), isTrue);
+        expect(preferences.straightStrokesFor('highlight'), isTrue);
+        await preferences.toggleStraightStrokes('ink');
+        await preferences.setStraightStrokes(true, tool: 'highlight');
         final ink = InkController(InkDocument(generation: 'sync-ruler'));
         final live = LiveInk(ink)
           ..begin(
@@ -85,8 +91,19 @@ void main() {
         await repo.saveWithInk(note, bytes, ink.snapshot());
         final remote = MemoryRemote();
         await NotebookSync(repo, remote).run();
+        await LibraryExtrasSync(repo, remote).run();
         final other = LocalNotebookRepository(Directory('${root.path}/b'));
         await NotebookSync(other, remote).run();
+        await LibraryExtrasSync(other, remote).run();
+        await other.catalog.load();
+        expect(
+          other.catalog.drawingPreferences.straightStrokesFor('ink'),
+          isFalse,
+        );
+        expect(
+          other.catalog.drawingPreferences.straightStrokesFor('highlight'),
+          isTrue,
+        );
         final loaded = (await other.openInk(note.id)).$1;
         expect(
           loaded.strokes.single.points,
@@ -99,7 +116,14 @@ void main() {
         ]);
         final reopened = LocalNotebookRepository(repo.directory);
         await reopened.catalog.load();
-        expect(reopened.catalog.drawingPreferences.straightStrokes, isTrue);
+        expect(
+          reopened.catalog.drawingPreferences.straightStrokesFor('ink'),
+          isFalse,
+        );
+        expect(
+          reopened.catalog.drawingPreferences.straightStrokesFor('highlight'),
+          isTrue,
+        );
         live.dispose();
         ink.dispose();
       } finally {

@@ -31,6 +31,8 @@ class SyncController extends ChangeNotifier {
   bool get busy => _pending != 0;
   bool _settingsSync = true;
   bool get settingsSync => _settingsSync;
+  bool _pdfPageSync = true;
+  bool get pdfPageSync => _pdfPageSync;
   bool includesNote(Notebook note) => settingsSync || !note.isSettingsConflict;
   bool allowInsecureHttp = false;
   bool get usesHttp => enabled && Uri.tryParse(serverUrl)?.scheme == 'http';
@@ -78,6 +80,7 @@ class SyncController extends ChangeNotifier {
     serverUrl = config['server'] as String;
     automatic = config['automatic'] == true;
     _settingsSync = config['settingsSync'] != false;
+    _pdfPageSync = (config['pdfPageSync'] as bool?) ?? _settingsSync;
     allowInsecureHttp = config['allowInsecureHttp'] == true;
     enabled = config['enabled'] == true;
     if (enabled) {
@@ -130,7 +133,7 @@ class SyncController extends ChangeNotifier {
     );
   }
 
-  Future<void> _save({bool? settingsSync}) async {
+  Future<void> _save({bool? settingsSync, bool? pdfPageSync}) async {
     await _file.parent.create(recursive: true);
     final temp = File('${_file.path}.tmp');
     await temp.writeAsString(
@@ -139,6 +142,7 @@ class SyncController extends ChangeNotifier {
         'enabled': enabled,
         'automatic': automatic,
         'settingsSync': settingsSync ?? _settingsSync,
+        'pdfPageSync': pdfPageSync ?? _pdfPageSync,
         'allowInsecureHttp': allowInsecureHttp,
       }),
       flush: true,
@@ -322,6 +326,13 @@ class SyncController extends ChangeNotifier {
     status = value ? 'Settings sync enabled.' : 'Settings sync paused.';
   });
 
+  Future<void> setPdfPageSync(bool value) => _action(() async {
+    await _loadForAction();
+    await _save(pdfPageSync: value);
+    _pdfPageSync = value;
+    status = value ? 'PDF page sync enabled.' : 'PDF page sync paused.';
+  });
+
   Future<void> synchronize({String? noteId, bool onlyIfChanged = false}) =>
       _action(() async {
         await _loadForAction();
@@ -343,6 +354,7 @@ class SyncController extends ChangeNotifier {
             repository,
             sessionRemote,
             syncSettings: settingsSync,
+            syncPdfPages: pdfPageSync,
             onProgress: (value) {
               status = value;
               _notify();
@@ -365,6 +377,7 @@ class SyncController extends ChangeNotifier {
       SyncSessionRemote(_remote!),
       cachedAccountId: _remote!.cacheIdentity,
       syncSettings: settingsSync,
+      syncPdfPages: pdfPageSync,
       onProgress: (value) {
         status = value;
         _notify();
@@ -374,6 +387,8 @@ class SyncController extends ChangeNotifier {
     lastSyncedAt = DateTime.now();
     status = settingsSync
         ? 'Quick to-dos, templates and preferences synced: $report'
+        : pdfPageSync
+        ? 'Quick to-dos, templates, library organization and PDF pages synced: $report'
         : 'Quick to-dos, templates and library organization synced: $report';
   });
 
