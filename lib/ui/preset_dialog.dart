@@ -117,7 +117,7 @@ class _PresetDialogState extends State<PresetDialog> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Fixed width'),
+              title: const Text('Fixed width by default'),
               value: !pressureSensitive,
               onChanged: (value) => setState(() => pressureSensitive = !value),
             ),

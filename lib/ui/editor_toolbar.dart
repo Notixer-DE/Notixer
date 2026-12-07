@@ -64,16 +64,14 @@ class EditorToolbar extends StatelessWidget {
     ]),
     builder: (context, _) {
       final editing = session.editing;
+      final rulerTool = switch (editing.tool) {
+        PdfEditTool.ink => 'ink',
+        PdfEditTool.highlight => 'highlight',
+        _ => null,
+      };
       final normal = !lassoActive && !tapeActive && !learningActive;
       bool matches(PenPreset preset) =>
-          normal &&
-          !session.eraser.held &&
-          editing.tool?.name == preset.tool &&
-          session.preferences.color.toARGB32() == preset.color &&
-          (session.preferences.strokeWidth - preset.width).abs() < .000001 &&
-          (session.preferences.opacity - preset.opacity).abs() < .000001 &&
-          catalog.drawingPreferences.pressureSensitive(preset.tool) ==
-              preset.pressureSensitive;
+          normal && !session.eraser.held && session.matchesPresetStyle(preset);
       // Derive activity from the actual style, not just the last button tap.
       // Identical styles have one deterministic winner; retain the clicked
       // preset when two favourites deliberately use the same configuration.
@@ -238,21 +236,29 @@ class EditorToolbar extends StatelessWidget {
                     tool(
                       'Straight strokes (ruler)',
                       Icons.straighten,
-                      () async {
-                        try {
-                          await catalog.drawingPreferences
-                              .toggleStraightStrokes();
-                        } catch (e) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Could not save ruler mode: $e'),
-                              ),
-                            );
-                          }
-                        }
-                      },
-                      selected: catalog.drawingPreferences.straightStrokes,
+                      rulerTool == null
+                          ? null
+                          : () async {
+                              try {
+                                await catalog.drawingPreferences
+                                    .toggleStraightStrokes(rulerTool);
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Could not save ruler mode: $e',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                      selected:
+                          rulerTool != null &&
+                          catalog.drawingPreferences.straightStrokesFor(
+                            rulerTool,
+                          ),
                     ),
                     const ToolbarSeparator(),
                     for (var i = 0; i < catalog.presets.length; i++)
@@ -365,6 +371,7 @@ class EditorToolbar extends StatelessWidget {
                               editing: editing,
                               preferences: session.preferences,
                               drawing: catalog.drawingPreferences,
+                              pressureSensitive: session.pressureSensitive,
                               contextual: contextualProperties,
                             ),
                           ),
@@ -434,6 +441,7 @@ class ToolPropertiesPanel extends StatelessWidget {
       editing: session.editing,
       preferences: session.preferences,
       drawing: catalog.drawingPreferences,
+      pressureSensitive: session.pressureSensitive,
       onClose: onClose,
       contextual: true,
     ),
@@ -445,6 +453,7 @@ class _ToolStyleDialog extends StatefulWidget {
     required this.preferences,
     required this.editing,
     required this.drawing,
+    required this.pressureSensitive,
     super.key,
     this.onClose,
     this.contextual = false,
@@ -454,6 +463,7 @@ class _ToolStyleDialog extends StatefulWidget {
   final PdfEditingPreferences preferences;
   final PdfEditingController editing;
   final DrawingPreferences drawing;
+  final bool Function(String) pressureSensitive;
   @override
   State<_ToolStyleDialog> createState() => _ToolStyleDialogState();
 }
@@ -580,7 +590,7 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
             key: const ValueKey('fixed-pressure-ink'),
             contentPadding: EdgeInsets.zero,
             title: const Text('Fixed width – pen'),
-            value: !widget.drawing.pressureSensitive('ink'),
+            value: !widget.pressureSensitive('ink'),
             onChanged: (value) => _changeDrawing(
               widget.drawing.setPressureSensitive('ink', !value),
             ),
@@ -590,7 +600,7 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
             key: const ValueKey('fixed-pressure-highlight'),
             contentPadding: EdgeInsets.zero,
             title: const Text('Fixed width – highlighter'),
-            value: !widget.drawing.pressureSensitive('highlight'),
+            value: !widget.pressureSensitive('highlight'),
             onChanged: (value) => _changeDrawing(
               widget.drawing.setPressureSensitive('highlight', !value),
             ),

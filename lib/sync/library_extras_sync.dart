@@ -26,30 +26,45 @@ class LibraryExtrasSync {
     this.onProgress,
     this.cachedAccountId,
     this.syncSettings = true,
-  });
+    bool? syncPdfPages,
+  }) : syncPdfPages = syncPdfPages ?? syncSettings;
   final LocalNotebookRepository repository;
   final RevisionRemote remote;
   final String? cachedAccountId;
   final void Function(String)? onProgress;
-  final bool syncSettings;
+  final bool syncSettings, syncPdfPages;
+  static const _readingPositionsFile = '.reading-positions.json';
   static final _epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   static String _id(String kind, String key) => libraryExtraId(kind, key);
   static const _preferenceFiles = [
     KeyboardShortcuts.fileName,
     '.drawing-preferences.json',
-    '.reading-positions.json',
+    _readingPositionsFile,
     '.display-preferences.json',
   ];
   Iterable<String> get _files => [
     '.knowledge.json',
     QuickTodoStore.fileName,
     '.library.json',
-    if (syncSettings) ..._preferenceFiles,
+    for (final name in _preferenceFiles)
+      if (syncSettings || syncPdfPages && name == _readingPositionsFile) name,
   ];
   static bool _isSetting(String kind) =>
       kind == 'knowledge' ||
       kind == 'preset' ||
       _preferenceFiles.contains(kind);
+  bool _includes(String kind, String key) {
+    if (kind == _readingPositionsFile && key.startsWith('pages.')) {
+      return syncPdfPages;
+    }
+    return syncSettings || !_isSetting(kind);
+  }
+
+  bool _includesExtra(Notebook note) {
+    final metadata = jsonDecode(note.tags.single) as Map;
+    return _includes(metadata['kind'] as String, metadata['key'] as String);
+  }
+
   static String _kindOf(Notebook note) =>
       (jsonDecode(note.tags.single) as Map)['kind'] as String;
 
@@ -159,6 +174,10 @@ class LibraryExtrasSync {
             await drawing.setWholeStrokeEraser(value as bool);
           case 'values.straightStrokes':
             await drawing.setStraightStrokes(value as bool);
+          case 'values.straightStrokesInk':
+            await drawing.setStraightStrokes(value as bool, tool: 'ink');
+          case 'values.straightStrokesHighlight':
+            await drawing.setStraightStrokes(value as bool, tool: 'highlight');
           default:
             await drawing.setPressureSensitive(
               key.substring('pressureSensitive.'.length),
@@ -304,7 +323,9 @@ class LibraryExtrasSync {
     }
     parts.sort();
     return sha256
-        .convert(utf8.encode('$syncSettings\n${parts.join('\n')}'))
+        .convert(
+          utf8.encode('$syncSettings:$syncPdfPages\n${parts.join('\n')}'),
+        )
         .toString();
   }
 
@@ -312,6 +333,8 @@ class LibraryExtrasSync {
     onProgress?.call(
       syncSettings
           ? 'Checking quick to-dos, templates and preferences …'
+          : syncPdfPages
+          ? 'Checking quick to-dos, templates, library organization and PDF pages …'
           : 'Checking quick to-dos, templates and library organization …',
     );
     await repository.catalog.load();
@@ -351,7 +374,6 @@ class LibraryExtrasSync {
     final remoteIds = (await sessionRemote.list()).map((r) => r.noteId).toSet();
     final expected = <String>{};
     final old = {for (final note in await staging.list()) note.id: note};
-    final stagedKinds = <String, String>{};
     // Last synced value of a record, used while local folder IDs are lost.
     Future<Object?> synced(String id) async {
       if (!old.containsKey(id)) return null;
@@ -372,7 +394,7 @@ class LibraryExtrasSync {
       String paper = 'markdown',
       bool preferRemote = false,
     }) async {
-      if (!syncSettings && _isSetting(kind)) return;
+      if (!_includes(kind, key)) return;
       Notebook? conflict;
       if (kind == 'view') {
         conflict = old.values
@@ -392,7 +414,6 @@ class LibraryExtrasSync {
         }
       }
       final id = conflict?.id ?? _id(kind, key);
-      if (!syncSettings) stagedKinds[id] = kind;
       expected.add(id);
       if (preferRemote && !old.containsKey(id) && remoteIds.contains(id)) {
         return;
@@ -594,7 +615,7 @@ class LibraryExtrasSync {
       (note) => !expected.contains(note.id),
     )) {
       final kind = _kindOf(note);
-      if (!syncSettings && _isSetting(kind)) continue;
+      if (!_includesExtra(note)) continue;
       // Unset optional values are not deletions. In-app resets explicitly write
       // their defaults; corrupt/missing device files must not erase other devices.
       if (kind.startsWith('.') ||
@@ -612,15 +633,14 @@ class LibraryExtrasSync {
       sessionRemote,
       extras: true,
       onProgress: onProgress,
-      includeNote: syncSettings
+      includeNote: syncSettings && syncPdfPages
           ? null
           : (id, remoteNote) async {
               // Extra IDs hash the record type. For an unseen record, inspect its
               // metadata before allowing its revisions into the local baseline.
-              final staged = stagedKinds[id];
-              if (staged != null) return !_isSetting(staged);
+              if (expected.contains(id)) return true;
               final note = old[id] ?? await remoteNote();
-              return note != null && !_isSetting(_kindOf(note));
+              return note != null && _includesExtra(note);
             },
     ).run();
     // All incoming records are validated before applying any preference.
@@ -637,7 +657,7 @@ class LibraryExtrasSync {
     for (final note in await staging.list()) {
       final metadata = jsonDecode(note.tags.single) as Map;
       final kind = metadata['kind'] as String, key = metadata['key'] as String;
-      if (!syncSettings && _isSetting(kind)) continue;
+      if (!_includes(kind, key)) continue;
       final snapshot = await staging.snapshotForSync(note.id);
       final (_, bytes, ink) = await LocalNotebookRepository.decodeInkValidated(
         snapshot!.archive,
@@ -679,15 +699,20 @@ class LibraryExtrasSync {
       final nextTemplates = <MarkdownTemplate>[];
       final nextViews = <KnowledgeView>[];
       final remoteTodos = <String, QuickTodo>{};
+      final readingPositions = repository.catalog.readingPositions.toJson();
       final settings = <String, Map<String, dynamic>>{
         for (final name in _preferenceFiles)
           if (before[name] != null &&
               (name != KeyboardShortcuts.fileName || shortcutSettings != null))
-            name: name == '.reading-positions.json'
+            name: name == _readingPositionsFile
                 ? {
                     'version': 1,
-                    'pages': <String, dynamic>{},
-                    'markdown': <String, dynamic>{},
+                    'pages': Map<String, dynamic>.from(
+                      readingPositions['pages'] as Map,
+                    ),
+                    'markdown': Map<String, dynamic>.from(
+                      readingPositions['markdown'] as Map,
+                    ),
                   }
                 : {'version': 1, 'values': <String, dynamic>{}},
       };
@@ -1028,6 +1053,8 @@ class LibraryExtrasSync {
       } else if (![
             'values.wholeStrokeEraser',
             'values.straightStrokes',
+            'values.straightStrokesInk',
+            'values.straightStrokesHighlight',
             'pressureSensitive.ink',
             'pressureSensitive.highlight',
           ].contains(key) ||

@@ -72,7 +72,6 @@ enum _PdfWorkspaceMode { read, draw }
 
 class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   final Map<String, DocumentSession> _sessions = {};
-  final Map<String, PenPreset> _preferredPresets = {};
   final List<_Pane> _panes = [];
   int _active = 0;
   bool _allowPop = false, _leaving = false, _busy = false;
@@ -628,10 +627,10 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _preset(PenPreset preset) async {
+  void _preset(PenPreset preset) {
     if (_busy || _leaving || !session.toolsReady) return;
     final targetSession = session;
-    _preferredPresets[targetSession.note.id] = preset;
+    targetSession.preferredPreset = preset;
     targetSession.editing.finishInk();
     _selectPdfTool(
       preset.tool == 'highlight' ? PdfEditTool.highlight : PdfEditTool.ink,
@@ -640,14 +639,6 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
       ..color = Color(preset.color)
       ..strokeWidth = preset.width
       ..opacity = preset.opacity;
-    try {
-      await widget.repository.catalog.drawingPreferences.setPressureSensitive(
-        preset.tool,
-        preset.pressureSensitive,
-      );
-    } catch (error) {
-      if (mounted) _message('Could not save the pen preference: $error');
-    }
   }
 
   Future<void> _editPreset([int? index]) async {
@@ -1286,7 +1277,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                     tapeActive: active.key.currentState?.tapeActive ?? false,
                     learningActive:
                         active.key.currentState?.learningActive ?? false,
-                    preferredPreset: _preferredPresets[session.note.id],
+                    preferredPreset: session.preferredPreset,
                     onTextSelection: () =>
                         active.key.currentState?.selectText(temporary: false),
                     onTool: _selectPdfTool,

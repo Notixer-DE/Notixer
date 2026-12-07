@@ -60,6 +60,7 @@ void main() {
   Future<SyncReport> sync(
     LocalNotebookRepository repo, {
     bool syncSettings = true,
+    bool? syncPdfPages,
   }) async {
     final session = SyncSessionRemote(remote);
     await NotebookSync(
@@ -67,8 +68,47 @@ void main() {
       session,
       includeSettingsConflicts: syncSettings,
     ).run();
-    return LibraryExtrasSync(repo, session, syncSettings: syncSettings).run();
+    return LibraryExtrasSync(
+      repo,
+      session,
+      syncSettings: syncSettings,
+      syncPdfPages: syncPdfPages,
+    ).run();
   }
+
+  test('PDF pages and other preferences can sync independently', () async {
+    final left = a.catalog.readingPositions;
+    final right = b.catalog.readingPositions;
+    await left.save({'pdf': 4});
+    await left.saveMarkdown('markdown', 180);
+    await a.catalog.drawingPreferences.setWholeStrokeEraser(true);
+    await right.saveMarkdown('local-markdown', 27);
+
+    // Check downloads from a device that already publishes full settings too.
+    await sync(a);
+    await sync(b, syncSettings: false, syncPdfPages: true);
+    expect(right.pageFor('pdf', 10), 4);
+    expect(right.markdownOffset('markdown'), 0);
+    expect(right.markdownOffset('local-markdown'), 27);
+    expect(b.catalog.drawingPreferences.wholeStrokeEraser, isFalse);
+
+    await right.save({'pdf': 6});
+    await sync(b, syncSettings: false, syncPdfPages: true);
+    await sync(a);
+    expect(left.pageFor('pdf', 10), 6);
+    expect(left.markdownOffset('local-markdown'), 0);
+
+    await left.save({'pdf': 8});
+    await sync(a);
+    await sync(b, syncSettings: true, syncPdfPages: false);
+    expect(right.pageFor('pdf', 10), 6);
+    expect(right.markdownOffset('markdown'), 180);
+    expect(b.catalog.drawingPreferences.wholeStrokeEraser, isTrue);
+
+    await sync(b, syncSettings: false, syncPdfPages: true);
+    expect(right.pageFor('pdf', 10), 8);
+    expect(right.markdownOffset('markdown'), 180);
+  });
 
   test('board status survives sync conflicts and backup restore', () async {
     final left = KnowledgeStore(a);

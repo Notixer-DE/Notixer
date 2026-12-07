@@ -5,6 +5,7 @@ import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
 import '../input/stylus_eraser.dart';
 import 'notebook.dart';
+import 'catalog.dart';
 import 'learning.dart';
 import 'tapes.dart';
 import 'ink.dart';
@@ -152,6 +153,28 @@ class DocumentSession extends ChangeNotifier {
   }
 
   bool temporaryTool = false, _restoringTool = true;
+  PenPreset? preferredPreset;
+
+  bool matchesPresetStyle(PenPreset preset) =>
+      editing.tool?.name == preset.tool &&
+      preferences.color.toARGB32() == preset.color &&
+      (preferences.strokeWidth - preset.width).abs() < .000001 &&
+      (preferences.opacity - preset.opacity).abs() < .000001;
+
+  bool pressureSensitive(String tool) {
+    final catalog = repository.catalog;
+    final preferred = preferredPreset;
+    final preset = preferred?.tool == tool
+        ? preferred
+        : editing.tool?.name == tool
+        ? catalog.presets.where(matchesPresetStyle).firstOrNull
+        : null;
+    return catalog.drawingPreferences.pressureSensitive(
+      tool,
+      presetDefault: preset?.pressureSensitive ?? true,
+    );
+  }
+
   DrawingToolChoice? _lastTool;
   PdfEditTool? get baseTool {
     final tool = _lastTool?.tool;

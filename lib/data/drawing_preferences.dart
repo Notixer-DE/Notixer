@@ -66,13 +66,30 @@ class DrawingPreferences extends ChangeNotifier {
   }
 
   bool get wholeStrokeEraser => _values['wholeStrokeEraser'] == true;
+  static const _rulerKeys = {
+    'ink': 'straightStrokesInk',
+    'highlight': 'straightStrokesHighlight',
+  };
+
   bool get straightStrokes => _values['straightStrokes'] == true;
-  bool pressureSensitive(String tool) =>
-      (_values['pressureSensitive'] as Map?)?[tool] != false;
+
+  bool straightStrokesFor(String tool) =>
+      (_values[_rulerKey(tool)] as bool?) ?? straightStrokes;
+
+  static String _rulerKey(String tool) =>
+      _rulerKeys[tool] ?? (throw ArgumentError.value(tool, 'tool'));
+  // An explicit tool setting applies to every preset for that tool.
+  bool pressureSensitive(String tool, {bool presetDefault = true}) =>
+      ((_values['pressureSensitive'] as Map?)?[tool] as bool?) ?? presetDefault;
   Map<String, dynamic> toJson() => {
     'version': 1,
     'values': {
-      for (final key in ['lastTool', 'wholeStrokeEraser', 'straightStrokes'])
+      for (final key in [
+        'lastTool',
+        'wholeStrokeEraser',
+        'straightStrokes',
+        ..._rulerKeys.values,
+      ])
         if (_values.containsKey(key)) key: _values[key],
       if (_values['pressureSensitive'] is Map)
         'pressureSensitive': {
@@ -95,8 +112,8 @@ class DrawingPreferences extends ChangeNotifier {
     while (true) {
       final queued = _queue;
       await queued;
-      // Public preset continuations apply the tool immediately after their
-      // policy write completes. Include those coalesced in-memory changes.
+      // A settings write can be followed by a coalesced in-memory tool
+      // change. Include both before returning.
       await Future<void>.value();
       if (!identical(queued, _queue)) continue;
       final tool = _pendingTool;
@@ -146,9 +163,10 @@ class DrawingPreferences extends ChangeNotifier {
         values['wholeStrokeEraser'] is! bool) {
       throw const FormatException('Invalid eraser mode.');
     }
-    if (values['straightStrokes'] != null &&
-        values['straightStrokes'] is! bool) {
-      throw const FormatException('Invalid ruler mode.');
+    for (final key in ['straightStrokes', ..._rulerKeys.values]) {
+      if (values[key] != null && values[key] is! bool) {
+        throw const FormatException('Invalid ruler mode.');
+      }
     }
     final pressure = values['pressureSensitive'];
     if (pressure != null &&
@@ -165,10 +183,16 @@ class DrawingPreferences extends ChangeNotifier {
 
   Future<void> setWholeStrokeEraser(bool value) =>
       _set('wholeStrokeEraser', value);
-  Future<void> setStraightStrokes(bool value) => _set('straightStrokes', value);
-  Future<void> toggleStraightStrokes() => _update(
-    (next) => next['straightStrokes'] = next['straightStrokes'] != true,
-  );
+  Future<void> setStraightStrokes(bool value, {String? tool}) =>
+      _set(tool == null ? 'straightStrokes' : _rulerKey(tool), value);
+
+  Future<void> toggleStraightStrokes(String tool) {
+    final key = _rulerKey(tool);
+    return _update((next) {
+      next[key] = (next[key] ?? next['straightStrokes']) != true;
+    });
+  }
+
   Future<void> setPressureSensitive(String tool, bool value) {
     if (!['ink', 'highlight'].contains(tool)) {
       throw ArgumentError.value(tool, 'tool');

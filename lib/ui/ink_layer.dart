@@ -85,7 +85,7 @@ class InkPathCache {
 Path inkRibbon(InkStroke stroke) {
   final points = stroke.points;
   final n = stroke.pointCount;
-  double radius(int i) => stroke.width * (.4 + 1.2 * points[i * 3 + 2]) / 2;
+  final radius = stroke.radiusAt;
   Offset point(int i) => Offset(points[i * 3], points[i * 3 + 1]);
   final path = Path();
   // Each swept segment has the same winding, including reversals and loops.

@@ -54,18 +54,23 @@ void main() {
     addTearDown(other.dispose);
     await first.load();
     expect(first.settingsSync, isTrue);
+    expect(first.pdfPageSync, isTrue);
     await first.setSettingsSync(false);
+    expect(first.pdfPageSync, isTrue);
     expect(first.error, isNull);
     await reloaded.load();
     await other.load();
     expect(reloaded.settingsSync, isFalse);
+    expect(reloaded.pdfPageSync, isTrue);
     expect(reloaded.automatic, isTrue);
     expect(other.settingsSync, isTrue);
+    await reloaded.setPdfPageSync(false);
     await reloaded.setSettingsSync(true);
     final enabledAgain = SyncController(a);
     addTearDown(enabledAgain.dispose);
     await enabledAgain.load();
     expect(enabledAgain.settingsSync, isTrue);
+    expect(enabledAgain.pdfPageSync, isFalse);
   });
 
   test(
@@ -299,6 +304,13 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(controller.settingsSync, isFalse);
+    final pagesSwitch = find.widgetWithText(
+      SwitchListTile,
+      'Sync last opened PDF page',
+    );
+    await tester.ensureVisible(pagesSwitch);
+    expect(tester.widget<SwitchListTile>(pagesSwitch).value, isTrue);
+    expect(tester.widget<SwitchListTile>(pagesSwitch).onChanged, isNotNull);
     await tester.drag(find.byType(ListView), const Offset(0, 800));
     await tester.pumpAndSettle();
     expect(find.text(title), findsNothing);

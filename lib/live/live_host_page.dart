@@ -136,26 +136,24 @@ class _LiveHostPageState extends State<LiveHostPage> {
       }
       _model.finish();
       _contactTool = tool;
-      _pressureSensitive =
-          _presetPressure[tool] ??
-          widget.repository.catalog.drawingPreferences.pressureSensitive(
-            tool == _CanvasTool.marker ? 'highlight' : 'ink',
-          );
+      final drawing = widget.repository.catalog.drawingPreferences;
+      _pressureSensitive = drawing.pressureSensitive(
+        tool == _CanvasTool.marker ? 'highlight' : 'ink',
+        presetDefault: _presetPressure[tool] ?? true,
+      );
       switch (tool) {
         case _CanvasTool.pen:
           _model.begin(
             _penColor.withValues(alpha: _penOpacity).toARGB32(),
             _penWidth,
-            straight:
-                widget.repository.catalog.drawingPreferences.straightStrokes,
+            straight: drawing.straightStrokesFor('ink'),
             shapeMinimum: 24,
           );
         case _CanvasTool.marker:
           _model.begin(
             _markerColor.withValues(alpha: _markerOpacity).toARGB32(),
             _markerWidth,
-            straight:
-                widget.repository.catalog.drawingPreferences.straightStrokes,
+            straight: drawing.straightStrokesFor('highlight'),
           );
         case _CanvasTool.eraser:
           _eraser = InkEraserGesture(
@@ -926,24 +924,23 @@ class _LiveHostPageState extends State<LiveHostPage> {
                   _widthPicker(),
                   ListenableBuilder(
                     listenable: widget.repository.catalog.drawingPreferences,
-                    builder: (context, _) => IconButton(
-                      tooltip: 'Straight strokes (ruler)',
-                      isSelected: widget
-                          .repository
-                          .catalog
-                          .drawingPreferences
-                          .straightStrokes,
-                      onPressed: _editingCanvas
-                          ? null
-                          : () => _work(
-                              widget
-                                  .repository
-                                  .catalog
-                                  .drawingPreferences
-                                  .toggleStraightStrokes,
-                            ),
-                      icon: const Icon(Icons.straighten),
-                    ),
+                    builder: (context, _) {
+                      final drawing =
+                          widget.repository.catalog.drawingPreferences;
+                      final tool = _tool == _CanvasTool.marker
+                          ? 'highlight'
+                          : 'ink';
+                      return IconButton(
+                        tooltip: 'Straight strokes (ruler)',
+                        isSelected: drawing.straightStrokesFor(tool),
+                        onPressed: _editingCanvas
+                            ? null
+                            : () => _work(
+                                () => drawing.toggleStraightStrokes(tool),
+                              ),
+                        icon: const Icon(Icons.straighten),
+                      );
+                    },
                   ),
                   ListenableBuilder(
                     listenable: widget.repository.catalog,

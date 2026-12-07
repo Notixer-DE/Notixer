@@ -475,6 +475,8 @@ class _SyncPageState extends State<SyncPage> {
                             selection?.title ??
                                 (sync.settingsSync
                                     ? 'Entire library, templates and preferences'
+                                    : sync.pdfPageSync
+                                    ? 'Entire library, templates and PDF page positions'
                                     : 'Entire library and templates'),
                           ),
                           onTap: sync.busy ? null : _chooseNote,
@@ -517,12 +519,22 @@ class _SyncPageState extends State<SyncPage> {
                       SwitchListTile.adaptive(
                         title: const Text('Sync settings on this device'),
                         subtitle: const Text(
-                          'Includes pen presets, drawing and display preferences, reading positions, keyboard shortcuts and journal preferences. Files, tasks, folders, templates and saved views sync independently.',
+                          'Includes pen presets, drawing and display preferences, Markdown scroll positions, keyboard shortcuts and journal preferences. Files, tasks, folders, templates and saved views sync independently.',
                         ),
                         value: sync.settingsSync,
                         onChanged: sync.busy || _validating
                             ? null
                             : sync.setSettingsSync,
+                      ),
+                      SwitchListTile.adaptive(
+                        title: const Text('Sync last opened PDF page'),
+                        subtitle: const Text(
+                          'Resume each PDF on the same page across devices. This can be enabled separately from settings sync.',
+                        ),
+                        value: sync.pdfPageSync,
+                        onChanged: sync.busy || _validating
+                            ? null
+                            : sync.setPdfPageSync,
                       ),
                       TextButton(
                         onPressed: sync.busy ? null : _revealSavedKey,

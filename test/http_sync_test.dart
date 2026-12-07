@@ -253,7 +253,11 @@ void main() {
       await tester.pumpAndSettle();
 
       final save = find.text('Save and close all tabs');
-      await tester.ensureVisible(save);
+      await tester.scrollUntilVisible(
+        save,
+        -140,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(save);
       await tester.pumpAndSettle();
       expect(find.text('Sync now'), findsNothing);
