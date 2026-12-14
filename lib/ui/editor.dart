@@ -84,7 +84,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_initialLayout && _phone) _showChrome = true;
+    if (_initialLayout && _compactEditor) _showChrome = true;
     _initialLayout = false;
   }
 
@@ -782,7 +782,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
         final choice = await showDialog<PdfDensity>(
           context: context,
           builder: (dialog) => SimpleDialog(
-            title: const Text('Phone PDF toolbar size'),
+            title: const Text('PDF toolbar size'),
             children: [
               for (final d in PdfDensity.values.reversed)
                 ListTile(
@@ -863,7 +863,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     final pane = _panes[index];
     return Container(
       key: pane.region,
-      decoration: _phone && _panes.length == 1
+      decoration: _compactEditor && _panes.length == 1
           ? null
           : BoxDecoration(
               border: Border.all(
@@ -1237,9 +1237,9 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     ],
     child: phone ? const Center(child: Icon(Icons.more_vert)) : null,
   );
-  bool get _phone => NoterTheme.phonePdf(context);
+  bool get _compactEditor => NoterTheme.compactPdf(context);
   void _drawAction(VoidCallback action) {
-    if (_phone && _workspaceModes) _switchMode(_PdfWorkspaceMode.draw);
+    if (_compactEditor && _workspaceModes) _switchMode(_PdfWorkspaceMode.draw);
     action();
   }
 
@@ -1250,8 +1250,8 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     },
     child: Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
-      resizeToAvoidBottomInset: !_phone,
-      appBar: _phone || !_showChrome
+      resizeToAvoidBottomInset: !_compactEditor,
+      appBar: _compactEditor || !_showChrome
           ? null
           : AppBar(
               toolbarHeight: NoterTheme.headerHeight(context),
@@ -1287,23 +1287,23 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
           SafeArea(
             child: Column(
               children: [
-                if (!_phone) BusyProgress(busy: _busy),
+                if (!_compactEditor) BusyProgress(busy: _busy),
                 if (_showChrome &&
-                    !_phone &&
+                    !_compactEditor &&
                     !_inlineModeStrip(context) &&
                     _workspaceModes &&
                     !(active.key.currentState?.learningActive ?? false))
                   _modeStrip(),
                 if (_showChrome &&
-                    (_phone ||
+                    (_compactEditor ||
                         ((!_workspaceModes ||
                                 _pdfMode == _PdfWorkspaceMode.draw) &&
                             !(active.key.currentState?.learningActive ??
                                 false))))
                   EditorToolbar(
                     onSearch: () => active.key.currentState?.toggleSearch(),
-                    phoneMenu: _phone ? _fileMenu(true) : null,
-                    phoneNavigation: _phone
+                    phoneMenu: _compactEditor ? _fileMenu(true) : null,
+                    phoneNavigation: _compactEditor
                         ? [
                             PhoneButton(
                               'Back to library',
@@ -1345,7 +1345,8 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                     catalog: widget.repository.catalog,
                     shortcuts: _shortcuts,
                     onToggleProperties:
-                        _workspaceModes &&
+                        !_compactEditor &&
+                            _workspaceModes &&
                             MediaQuery.sizeOf(context).width >= 1200
                         ? () => setState(
                             () => _showToolProperties = !_showToolProperties,
@@ -1359,11 +1360,11 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                         active.key.currentState?.learningActive ?? false,
                     preferredPreset: session.preferredPreset,
                     onTextSelection: () {
-                      if (_phone && _workspaceModes) {
+                      if (_compactEditor && _workspaceModes) {
                         _switchMode(_PdfWorkspaceMode.read);
                       }
                       active.key.currentState?.selectText(
-                        temporary: _phone && _workspaceModes,
+                        temporary: _compactEditor && _workspaceModes,
                       );
                     },
                     onTool: _selectPdfTool,
@@ -1382,6 +1383,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                     children: [
                       Expanded(child: _workspace()),
                       if (_showChrome &&
+                          !_compactEditor &&
                           _workspaceModes &&
                           _pdfMode == _PdfWorkspaceMode.draw &&
                           _showToolProperties &&
@@ -1465,7 +1467,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               ],
             ),
           ),
-          if (_phone && _busy)
+          if (_compactEditor && _busy)
             const Positioned(
               top: 0,
               left: 0,
@@ -1478,7 +1480,9 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               top: 8,
               child: SafeArea(
                 child: IconButton.filledTonal(
-                  tooltip: _phone ? 'Open documents' : 'Show document tabs',
+                  tooltip: _compactEditor
+                      ? 'Open documents'
+                      : 'Show document tabs',
                   onPressed: DocumentTabsChrome.action(context),
                   icon: const Icon(Icons.tab),
                 ),

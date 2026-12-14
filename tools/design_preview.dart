@@ -109,6 +109,7 @@ Future<void> _run() async {
     'tablet-600' => const Size(600, 960),
     'tablet-768' => const Size(768, 1024),
     'tablet-landscape' => Size(1024, website ? 900 : 768),
+    'desktop-window' => const Size(795, 617),
     'desktop-small' => const Size(1280, 720),
     'small-desktop' => const Size(1024, 768),
     'tablet' => const Size(1024, 1000),
@@ -339,11 +340,6 @@ Future<void> _run() async {
           (widget) => widget.key == const ValueKey('pdf-mode-draw'),
         ),
       );
-      final hideTabs = await _waitFor(
-        (widget) =>
-            widget is IconButton && widget.tooltip == 'Hide document tabs',
-      );
-      (hideTabs.widget as IconButton).onPressed!();
       await _pause();
       await _capture('pdf-desktop');
       return;

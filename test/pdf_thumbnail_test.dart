@@ -388,8 +388,12 @@ void main() {
       );
       pane.toggleLoupe();
       await frames(tester);
-      // The overview precedes the PDF canvas/sidebar in the pane.
-      final loupeThumbnail = find.byType(PdfThumbnail).first;
+      // The desktop loupe floats above the PDF, after the sidebar.
+      final loupeThumbnail = find.byType(PdfThumbnail).last;
+      expect(
+        tester.getCenter(loupeThumbnail),
+        isNot(tester.getCenter(sidebarThumbnail)),
+      );
       expect(
         await pixel(tester, 'editor', at: tester.getCenter(loupeThumbnail)),
         rgb(0),

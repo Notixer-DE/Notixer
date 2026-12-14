@@ -863,7 +863,7 @@ class EditorPaneState extends State<EditorPane> {
       widget.shortcuts,
     ]),
     builder: (context, _) => WorkspaceToolbar(
-      phoneOverlay: NoterTheme.phonePdf(context),
+      phoneOverlay: NoterTheme.compactPdf(context),
       child: Row(
         children: [
           Expanded(
@@ -1140,8 +1140,8 @@ class EditorPaneState extends State<EditorPane> {
       final style = Theme.of(context).textTheme.bodySmall!;
       final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
       return WorkspaceToolbar(
-        phoneOverlay: NoterTheme.phonePdf(context),
-        minHeight: NoterTheme.phonePdf(context)
+        phoneOverlay: NoterTheme.compactPdf(context),
+        minHeight: NoterTheme.compactPdf(context)
             ? 0
             : fontSize * (style.height ?? 1.4) * 2 + 8,
         child: LayoutBuilder(
@@ -2491,7 +2491,7 @@ class EditorPaneState extends State<EditorPane> {
         });
       }
       _lastSidebar = sidebarVisible;
-      final phone = NoterTheme.phonePdf(context);
+      final compactEditor = NoterTheme.compactPdf(context);
       final loupe = _loupe && widget.showChrome
           ? ListenableBuilder(
               listenable: _overviewChanges,
@@ -2499,7 +2499,7 @@ class EditorPaneState extends State<EditorPane> {
             )
           : null;
       final controls = <Widget>[
-        if (phone && loupe != null) loupe,
+        if (compactEditor && loupe != null) loupe,
         if (_learning) _reviewControls(),
         if (_showSearch && widget.showChrome)
           Row(
@@ -2522,7 +2522,7 @@ class EditorPaneState extends State<EditorPane> {
               ),
             ],
           ),
-        if (!phone && widget.split && widget.showChrome)
+        if (!compactEditor && widget.split && widget.showChrome)
           SizedBox(
             height:
                 12 + MediaQuery.textScalerOf(context).scale(16).clamp(20, 48),
@@ -2539,7 +2539,10 @@ class EditorPaneState extends State<EditorPane> {
               ),
             ),
           ),
-        if (!phone && widget.showChrome && _mode != _Mode.normal && !_learning)
+        if (!compactEditor &&
+            widget.showChrome &&
+            _mode != _Mode.normal &&
+            !_learning)
           Container(
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -2593,12 +2596,12 @@ class EditorPaneState extends State<EditorPane> {
                   (editing.tool == PdfEditTool.select &&
                       editing.hasAnnotationClipboard))
           ? SizedBox(
-              height: phone ? 36 : 48,
+              height: compactEditor ? 36 : 48,
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    if (phone) ...[
+                    if (compactEditor) ...[
                       IconButton(
                         tooltip: 'Copy',
                         onPressed: editing.copySelectedAnnotations,
@@ -2615,7 +2618,7 @@ class EditorPaneState extends State<EditorPane> {
                         icon: const Icon(Icons.copy),
                         label: const Text('Copy'),
                       ),
-                    if (phone)
+                    if (compactEditor)
                       IconButton(
                         tooltip: 'Paste',
                         onPressed: paste,
@@ -2660,9 +2663,9 @@ class EditorPaneState extends State<EditorPane> {
         },
         child: Column(
           children: [
-            if (!phone) ...controls,
-            if (!phone && selection != null) selection,
-            if (!phone && loupe != null) loupe,
+            if (!compactEditor) ...controls,
+            if (!compactEditor && selection != null) selection,
+            if (!compactEditor && loupe != null) loupe,
             Expanded(
               child: Row(
                 children: [
@@ -2799,7 +2802,8 @@ class EditorPaneState extends State<EditorPane> {
                             ),
                           ),
                         ),
-                        if (phone && (widget.showChrome || _learning)) ...[
+                        if (compactEditor &&
+                            (widget.showChrome || _learning)) ...[
                           if (selection != null) _floatingSelection(selection),
                           if (widget.active &&
                               !widget.readOnlyMode &&
@@ -2866,7 +2870,7 @@ class EditorPaneState extends State<EditorPane> {
                 ],
               ),
             ),
-            if (!phone && widget.showChrome)
+            if (!compactEditor && widget.showChrome)
               _navigationBar(pagesVisible, compactPages),
           ],
         ),
