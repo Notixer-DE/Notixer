@@ -73,7 +73,7 @@ abstract final class NoterTheme {
   static double headerHeight(BuildContext context) =>
       Theme.of(context).listTileTheme.minTileHeight == null
       ? (desktopControls(context) ? 48 : 56)
-      : Theme.of(context).appBarTheme.toolbarHeight!.clamp(32, 56);
+      : (Theme.of(context).appBarTheme.toolbarHeight ?? 48).clamp(32, 56);
 
   static ThemeData forWindow(BuildContext context) {
     final theme = Theme.of(context);

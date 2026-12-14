@@ -45,6 +45,24 @@ void main() {
   tearDown(() async {
     await dir.delete(recursive: true);
   });
+  test(
+    'switching input profiles restores independent sizes and tools',
+    () async {
+      await display.selectProfile(PdfDensity.minimal);
+      await display.setPdfDensity(PdfDensity.micro);
+      await display.set('favoriteTools', ['Ruler']);
+      await display.selectProfile(PdfDensity.standard);
+      expect(display.density, PdfDensity.standard);
+      await display.set('favoriteTools', ['Pen']);
+      await display.reload();
+      await display.selectProfile(PdfDensity.minimal);
+      expect(display.density, PdfDensity.minimal);
+      expect(display.pdfDensity, PdfDensity.micro);
+      expect(display.strings('favoriteTools'), ['Ruler']);
+      await display.selectProfile(PdfDensity.standard);
+      expect(display.strings('favoriteTools'), ['Pen']);
+    },
+  );
   test('profiles, palette, tools and theme survive reopening', () async {
     await display.setDensity(PdfDensity.micro);
     await display.update({

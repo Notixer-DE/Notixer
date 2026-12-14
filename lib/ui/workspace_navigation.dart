@@ -81,7 +81,7 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
               child: SizedBox(
                 height: theme.listTileTheme.minTileHeight == null
                     ? 52
-                    : theme.appBarTheme.toolbarHeight!.clamp(32, 56),
+                    : (theme.appBarTheme.toolbarHeight ?? 48).clamp(32, 56),
                 child: Row(
                   children: [
                     if (back != null) BackButton(onPressed: back),

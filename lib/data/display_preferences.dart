@@ -98,6 +98,32 @@ class DisplayPreferences extends ChangeNotifier {
   PdfDensity? get density => PdfDensity.values
       .where((d) => d.name == _values['uiDensity'])
       .firstOrNull;
+  String get inputProfile => choice('inputProfile', '');
+
+  Future<void> selectProfile(PdfDensity profile) => _change(() {
+    if (inputProfile == profile.name) return {};
+    final prefix = 'profile.${profile.name}.';
+    final current = 'profile.$inputProfile.';
+    final choices = <String, Object>{
+      'uiDensity': (density ?? profile).name,
+      'pdfDensity': pdfDensity.name,
+      'paletteSide': choice('paletteSide', 'center'),
+      for (final k in ['toolOrder', 'hiddenTools', 'favoriteTools'])
+        k: strings(k),
+    };
+    return {
+      'inputProfile': profile.name,
+      for (final e in choices.entries) ...{
+        if (inputProfile.isNotEmpty) '$current${e.key}': e.value,
+        e.key:
+            _values['$prefix${e.key}'] as Object? ??
+            (e.key == 'uiDensity' || e.key == 'pdfDensity'
+                ? profile.name
+                : e.value),
+      },
+    };
+  });
+
   Future<void> setDensity(PdfDensity d) =>
       update({'uiDensity': d.name, 'pdfDensity': d.name});
   Future<void> rememberColor(int rgb) => update({
@@ -132,9 +158,12 @@ class DisplayPreferences extends ChangeNotifier {
   double zoom(String key) =>
       _values[key] is num ? (_values[key] as num).toDouble().clamp(.7, 2.5) : 1;
   Future<void> set(String key, Object value) => update({key: value});
-  Future<void> update(Map<String, Object> values) {
+  Future<void> update(Map<String, Object> values) => _change(() => values);
+
+  Future<void> _change(Map<String, Object> Function() changes) {
     final result = _queue.then((_) async {
       await load();
+      final values = changes();
       if (values.entries.every((e) => _values[e.key] == e.value)) return;
       final next = {..._values, ...values};
       await file.parent.create(recursive: true);

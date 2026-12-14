@@ -193,8 +193,8 @@ class _SettingsIndexState extends State<SettingsIndex> {
               ])
                 ChoiceChip(
                   label: Text(label),
-                  selected: d.density == size,
-                  onSelected: (_) => d.setDensity(size),
+                  selected: d.inputProfile == size.name,
+                  onSelected: (_) => d.selectProfile(size),
                 ),
             ],
           ),
