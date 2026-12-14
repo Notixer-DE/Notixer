@@ -104,9 +104,15 @@ Save a page or an entire notebook as a local template. Cornell notes, Meeting an
 - Limits: document import 256 MB; image import 32 MB; Markdown source 4 MiB; text notes with attachments 64 MiB; ZIP import/export 128 MiB / 1,000 files. Password-protected PDFs, OCR and handwriting recognition are not supported.
 - The English-language update preserves existing storage paths, JSON keys, archive versions and legacy PDF study-cover identifiers. Existing note titles, folder names, tags, saved preset names and note contents are user data and are not translated automatically.
 
+## Workspace and PDF customization
+
+Use **More → Settings** to search for controls, choose an interface size, adjust text size, set an accent color or turn on AMOLED black for dark mode. The stylus, balanced and touch presets set the interface and PDF toolbar sizes together. The PDF size can also be changed separately. In the PDF overflow menu select **Customize toolbar** to drag, star or hide tools. Swipe from the overflow button to switch open documents.
+
+Files supports Recent, Favorites and Pinned filters alongside the existing folder and file-type filters. In **Manage folders**, click the folder icon to style it. Use slash-separated folder names for breadcrumbs. Each folder remains independent when renamed or deleted.
+
 ## Optional end-to-end encrypted sync
 
-Notixer works completely offline. The cloud button can connect a self-hosted Notixer server running Rust/Loco and PostgreSQL with Docker Compose.
+Notixer works completely offline. Local documents remain accessible during sync. Open documents are deferred until a later sync. With automatic sync enabled, connection failures trigger a retry after one minute while Notixer is running. The pending list tracks files queued in this session. Transfer volume counts request and response payloads, including retries, and excludes HTTP headers. The cloud button can connect a self-hosted Notixer server running Rust/Loco and PostgreSQL with Docker Compose.
 
 - During manual or automatic sync, use the stop icon (**Cancel sync**) in the workspace or Sync settings to interrupt network requests and queued sync work. Local writes already in progress finish safely. Completed transfers remain in place. Use **Sync now** to reconcile changes when the connection returns. Automatic sync remains enabled if previously selected.
 - Note contents, titles, tags, folder names and study history are encrypted on the device. The recovery key stays on your devices. Without the key or a configured device, server data cannot be recovered.
@@ -148,7 +154,7 @@ The packaging script writes `dist/notixer_<version>_preview.apk`. The release AP
 ```sh
 sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libstdc++-14-dev
 bash tools/build-deb.sh
-sudo apt install ./dist/notixer_1.7.0_amd64.deb
+sudo apt install ./dist/notixer_1.8.0_amd64.deb
 ```
 
 Installing the `notixer` package replaces the previous `noter` package and keeps the existing notebooks. Launch it from the app menu or run `notixer`.

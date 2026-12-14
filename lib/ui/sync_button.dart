@@ -81,3 +81,49 @@ class SyncButton extends StatelessWidget {
     },
   );
 }
+
+class SyncDetails extends StatelessWidget {
+  const SyncDetails({super.key, required this.controller});
+  final SyncController controller;
+  @override
+  Widget build(BuildContext context) {
+    final last = controller.lastSyncedAt?.toLocal();
+    final pending = controller.pendingNotes.toSet();
+    final info = [
+      if (controller.offline) 'Offline',
+      if (controller.totalFiles > 0 && controller.busy)
+        'File ${controller.currentFile} / ${controller.totalFiles}',
+      if (controller.transferred > 0)
+        '${(controller.transferred / 1024).toStringAsFixed(1)} KiB',
+      if (last != null)
+        'Last sync ${MaterialLocalizations.of(context).formatShortDate(last)} ${TimeOfDay.fromDateTime(last).format(context)}',
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (info.isNotEmpty)
+          Text(info.join(' · '), style: Theme.of(context).textTheme.bodySmall),
+        if (pending.isNotEmpty)
+          TextButton.icon(
+            icon: const Icon(Icons.cloud_upload_outlined),
+            label: Text('Pending files (${pending.length})'),
+            onPressed: () async {
+              final notes = await controller.repository.list();
+              if (!context.mounted) return;
+              final names = {for (final n in notes) n.id: n.title};
+              await showDialog<void>(
+                context: context,
+                builder: (c) => SimpleDialog(
+                  title: const Text('Pending files'),
+                  children: [
+                    for (final id in pending)
+                      ListTile(title: Text(names[id] ?? 'Removed file')),
+                  ],
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+}

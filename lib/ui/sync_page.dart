@@ -12,6 +12,7 @@ import '../sync/sync_controller.dart';
 import '../sync/sync_crypto.dart';
 import '../sync/server_remote.dart';
 import 'busy_progress.dart';
+import 'sync_button.dart';
 import 'action_error.dart';
 
 class SyncPage extends StatefulWidget {
@@ -279,7 +280,7 @@ class _SyncPageState extends State<SyncPage> {
         }
         setState(() => _selectedNote = selected.single);
       }
-      await sync.synchronize(noteId: noteId);
+      unawaited(sync.synchronize(noteId: noteId));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -392,11 +393,11 @@ class _SyncPageState extends State<SyncPage> {
       return AbsorbPointer(
         absorbing: _validating && !sync.canCancel,
         child: PopScope(
-          canPop: !sync.busy && !_validating,
+          canPop: (!sync.busy || sync.canCancel) && !_validating,
           child: Scaffold(
             appBar: AppBar(
               title: const Text('Sync settings'),
-              automaticallyImplyLeading: !sync.busy,
+              automaticallyImplyLeading: !sync.busy || sync.canCancel,
               actions: [
                 if (sync.canCancel)
                   IconButton(
@@ -422,6 +423,7 @@ class _SyncPageState extends State<SyncPage> {
                       liveRegion: true,
                       child: Text(sync.error ?? sync.status),
                     ),
+                    SyncDetails(controller: sync),
                     BusyProgress(busy: sync.busy || _validating),
                     if (sync.enabled) ...[
                       const SizedBox(height: 12),

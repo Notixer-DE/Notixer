@@ -1,3 +1,4 @@
+import '../data/display_preferences.dart';
 import 'dart:async';
 import '../data/media_gateway.dart';
 import 'notebook_cover.dart';
@@ -77,7 +78,9 @@ class LibraryPage extends StatefulWidget {
     this.beforeStudy,
     this.workspaceSessions,
     this.active = true,
+    this.recentIds = const [],
   });
+  final List<String> recentIds;
   final bool active;
   final void Function(String)? onWorkspaceSection;
   final Future<bool> Function()? beforeStudy;
@@ -107,7 +110,62 @@ class _LibraryPageState extends State<LibraryPage> {
   String? _folderFilter, _tagFilter;
   FileDateFilter? _dateFilter;
   String _kind = 'all';
+  DisplayPreferences get _display =>
+      widget.repository.catalog.displayPreferences;
   bool _grid = false;
+  String _collection = 'Library';
+  bool _marked(Notebook n, String key) => _display.flag('$key.${n.id}', false);
+  Future<void> _mark(Notebook n, String key) async {
+    try {
+      await _display.set('$key.${n.id}', !_marked(n, key));
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save file preference.')),
+        );
+      }
+    }
+  }
+
+  Widget _progress(Notebook note) {
+    final count = _display.number('pages.${note.id}');
+    if (!note.isPdf || count < 1) return const SizedBox.shrink();
+    final page =
+        widget.repository.catalog.readingPositions.pageFor(note.id, count) + 1;
+    return Tooltip(
+      message: 'Page $page / $count',
+      child: LinearProgressIndicator(
+        value: page / count,
+        minHeight: 3,
+        semanticsLabel: 'Page $page of $count',
+      ),
+    );
+  }
+
+  Widget _collections() => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      children: [
+        for (final (label, icon) in [
+          ('Library', Icons.folder_copy_outlined),
+          ('Recent', Icons.history),
+          ('Favorites', Icons.star_border),
+          ('Pinned', Icons.push_pin_outlined),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ChoiceChip(
+              label: Text(label),
+              avatar: Icon(icon, size: 16),
+              selected: _collection == label,
+              onSelected: (_) => setState(() => _collection = label),
+            ),
+          ),
+      ],
+    ),
+  );
+
   _FileSort _sort = _FileSort.recent;
   bool _showNavigation = true;
   String? _previewId;
@@ -125,7 +183,28 @@ class _LibraryPageState extends State<LibraryPage> {
   bool _loading = true, _actionBusy = false;
   late bool _syncBusy;
   late bool _settingsSync;
-  bool get _busy => _actionBusy || _sync.busy;
+  bool get _busy => _actionBusy;
+  Timer? _retry;
+  void _scheduleRetry() {
+    _retry?.cancel();
+    if (!_sync.offline ||
+        !_sync.automatic ||
+        !_sync.enabled ||
+        _sync.cancelled) {
+      return;
+    }
+    _retry = Timer(const Duration(minutes: 1), () {
+      if (mounted && !_sync.busy && _sync.offline && _sync.automatic) {
+        unawaited(_backgroundFullSync());
+      }
+    });
+  }
+
+  Future<void> _backgroundFullSync() async {
+    await _sync.synchronize();
+    if (mounted) await _refresh();
+  }
+
   bool get _hasOpenDocuments => widget.hasOpenDocuments?.call() ?? false;
   bool _isOpen(Notebook note) => widget.isNotebookOpen?.call(note.id) ?? false;
   @override
@@ -179,7 +258,10 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   void _syncChanged() {
-    if (!_sync.busy) _resumeAutoSync();
+    if (!_sync.busy) {
+      _resumeAutoSync();
+      _scheduleRetry();
+    }
     // The banner handles progress without rebuilding the file list.
     if (!mounted ||
         (_syncBusy == _sync.busy && _settingsSync == _sync.settingsSync)) {
@@ -194,15 +276,18 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Future<void> _initializeSync() async {
+    await Future.wait([
+      _display.load(),
+      widget.repository.catalog.readingPositions.load(),
+    ]);
+    if (!mounted) return;
+    _grid = _display.flag('libraryGrid', false);
     await _refresh();
     if (!mounted) return;
-    await _perform(() async {
-      await _sync.load();
-      if (_sync.enabled && _sync.automatic) {
-        await _sync.synchronize();
-        await _refresh();
-      }
-    });
+    await _sync.load();
+    if (mounted && _sync.enabled && _sync.automatic && !_sync.busy) {
+      await _backgroundFullSync();
+    }
   }
 
   Future<void> _autoSync(Map<String, String> before) async {
@@ -269,9 +354,13 @@ class _LibraryPageState extends State<LibraryPage> {
         });
   }
 
-  Future<void> _syncFiles(Iterable<String> ids, {bool preferences = false}) =>
+  Future<void> _syncFiles(Iterable<String> ids, {bool preferences = false}) {
+    final changes = ids.toSet();
+    if (_sync.enabled) _sync.queueNotes(changes);
+    if (_sync.offline && _retry?.isActive == true) return Future.value();
+    unawaited(
       _enqueueAutoSync(() async {
-        for (final id in ids) {
+        for (final id in changes) {
           if (!mounted) return;
           if (!(widget.isNotebookOpen?.call(id) ?? false)) {
             await _sync.synchronize(noteId: id, onlyIfChanged: true);
@@ -280,7 +369,10 @@ class _LibraryPageState extends State<LibraryPage> {
           }
         }
         if (mounted && preferences) await _sync.synchronizePreferences();
-      });
+      }),
+    );
+    return Future.value();
+  }
 
   Future<void> _syncChangedNote(Notebook? note) =>
       _syncFiles([if (note != null) note.id], preferences: note == null);
@@ -309,21 +401,19 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Future<void> _syncNow() async {
-    if (_hasOpenDocuments || _busy) return;
+    if (_hasOpenDocuments || _busy || _sync.busy) return;
     await _sync.load();
     if (!mounted) return;
     if (!_sync.enabled) {
       await _syncSettings();
       return;
     }
-    await _perform(() async {
-      await _sync.synchronize();
-      await _refresh();
-    }, autoSync: false);
+    if (!_sync.busy) await _backgroundFullSync();
   }
 
   @override
   void dispose() {
+    _retry?.cancel();
     _resumeAutoSync();
     widget.workspaceController?.refresh = null;
     widget.workspaceController?.syncQuickTodos = null;
@@ -1333,7 +1423,7 @@ class _LibraryPageState extends State<LibraryPage> {
   @override
   Widget build(BuildContext context) {
     final query = _query.toLowerCase();
-    final visible = _notes
+    final filtered = _notes
         .where(_sync.includesNote)
         .where((n) => query.isEmpty || n.title.toLowerCase().contains(query))
         .where(
@@ -1367,6 +1457,17 @@ class _LibraryPageState extends State<LibraryPage> {
               (_kind == 'media' && n.isMedia),
         )
         .toList();
+    final visible = switch (_collection) {
+      'Recent' => [
+        for (final id in widget.recentIds) ...filtered.where((n) => n.id == id),
+      ],
+      'Favorites' => filtered.where((n) => _marked(n, 'favorite')).toList(),
+      'Pinned' => filtered.where((n) => _marked(n, 'pin')).toList(),
+      _ => [
+        ...filtered.where((n) => _marked(n, 'pin')),
+        ...filtered.where((n) => !_marked(n, 'pin')),
+      ],
+    };
     final hiddenSelection = _selectedNotes.isEmpty
         ? 0
         : _selectedNotes.length -
@@ -1467,6 +1568,9 @@ class _LibraryPageState extends State<LibraryPage> {
                                   else
                                     _libraryHeading(context, visible.length),
                                   if (!_selecting &&
+                                      widget.onWorkspaceSection != null)
+                                    _collections(),
+                                  if (!_selecting &&
                                       widget.onWorkspaceSection == null) ...[
                                     const SizedBox(height: 10),
                                     _knowledgeLinks(),
@@ -1541,6 +1645,9 @@ class _LibraryPageState extends State<LibraryPage> {
                                           _gridPreviewSettle?.cancel();
                                           _gridPreviewsReady.value = true;
                                           setState(() => _grid = !_grid);
+                                          unawaited(
+                                            _display.set('libraryGrid', _grid),
+                                          );
                                         },
                                         icon: Icon(
                                           _grid
@@ -1644,6 +1751,9 @@ class _LibraryPageState extends State<LibraryPage> {
                                                               context,
                                                             ).colorScheme.error,
                                                     ),
+                                                  ),
+                                                  SyncDetails(
+                                                    controller: _sync,
                                                   ),
                                                   if (_sync.error != null)
                                                     TextButton(
@@ -1827,7 +1937,36 @@ class _LibraryPageState extends State<LibraryPage> {
               _closeSelection();
             }
           },
-          child: content,
+          child: !_selecting || widget.onWorkspaceSection == null
+              ? content
+              : Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 60),
+                        child: content,
+                      ),
+                    ),
+                    Positioned(
+                      left: 8,
+                      bottom: 4,
+                      right: 8,
+                      child: Center(
+                        child: Material(
+                          elevation: 4,
+                          borderRadius: BorderRadius.circular(18),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: _selectionActions(visible),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
         );
       },
     );
@@ -1927,7 +2066,6 @@ class _LibraryPageState extends State<LibraryPage> {
       _selectionOrFolders(wide),
       if (_selecting) ...[
         Text('${_selectedNotes.length} selected'),
-        ..._selectionActions(visible),
       ] else ...[
         _libraryHeading(context, visible.length),
         IconButton(
@@ -1953,6 +2091,30 @@ class _LibraryPageState extends State<LibraryPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (_folderFilter != null)
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton(
+                    onPressed: () => setState(() => _folderFilter = null),
+                    child: const Text('Files'),
+                  ),
+                  for (final f
+                      in widget.repository.catalog.folders
+                          .where((f) => folder.startsWith('${f.name}/'))
+                          .toList()
+                        ..sort(
+                          (a, b) => a.name.length.compareTo(b.name.length),
+                        )) ...[
+                    const Icon(Icons.chevron_right, size: 14),
+                    TextButton(
+                      onPressed: () => setState(() => _folderFilter = f.id),
+                      child: Text(f.name.split('/').last),
+                    ),
+                  ],
+                  const Icon(Icons.chevron_right, size: 14),
+                ],
+              ),
             Text(
               folder,
               style: theme.textTheme.headlineSmall?.copyWith(
@@ -2067,6 +2229,7 @@ class _LibraryPageState extends State<LibraryPage> {
   );
 
   Widget _navigation({bool showDivider = true}) => LibraryNavigation(
+    display: _display,
     showDivider: showDivider,
     notes: _settingsSync ? _notes : _notes.where(_sync.includesNote).toList(),
     folders: widget.repository.catalog.folders,
@@ -2117,6 +2280,8 @@ class _LibraryPageState extends State<LibraryPage> {
         : 'File actions',
     enabled: !_busy && !_isOpen(note),
     onSelected: (value) => switch (value) {
+      'pin' => _mark(note, 'pin'),
+      'favorite' => _mark(note, 'favorite'),
       'accept-conflict' => _resolveSettingConflict(note, accept: true),
       'archive-conflict' => _resolveSettingConflict(note, accept: false),
       'export' => _exportFile(note),
@@ -2137,6 +2302,18 @@ class _LibraryPageState extends State<LibraryPage> {
           child: Text('Keep current setting and archive'),
         ),
       ],
+      PopupMenuItem(
+        value: 'pin',
+        child: Text(_marked(note, 'pin') ? 'Unpin file' : 'Pin file'),
+      ),
+      PopupMenuItem(
+        value: 'favorite',
+        child: Text(
+          _marked(note, 'favorite')
+              ? 'Remove from favorites'
+              : 'Add to favorites',
+        ),
+      ),
       if (_canPreview)
         const PopupMenuItem(value: 'preview', child: Text('Preview')),
       PopupMenuItem(
@@ -2222,6 +2399,14 @@ class _LibraryPageState extends State<LibraryPage> {
         : note.paper == 'grid'
         ? 'Grid'
         : 'Blank';
+    final density = _display.density;
+    final gap = density == null
+        ? 10.0
+        : (density.index == 2
+              ? 4.0
+              : density.index == 1
+              ? 8.0
+              : 12.0);
     final card = Card(
       key: ValueKey('library-row-${note.id}'),
       color: _selectedNotes.contains(note.id)
@@ -2236,8 +2421,12 @@ class _LibraryPageState extends State<LibraryPage> {
         hoverColor: Theme.of(context).colorScheme.surfaceContainerHighest,
         focusColor: Theme.of(context).colorScheme.primaryContainer,
         child: Container(
-          constraints: BoxConstraints(minHeight: compact ? 76 : 64),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          constraints: BoxConstraints(
+            minHeight: density == null
+                ? (compact ? 76 : 64)
+                : density.height + 8,
+          ),
+          padding: EdgeInsets.symmetric(horizontal: gap, vertical: gap / 2),
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(
@@ -2248,8 +2437,8 @@ class _LibraryPageState extends State<LibraryPage> {
           child: Row(
             children: [
               Container(
-                width: 36,
-                height: 40,
+                width: density?.height ?? 36,
+                height: density?.height ?? 40,
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(4),
@@ -2262,7 +2451,7 @@ class _LibraryPageState extends State<LibraryPage> {
                       : note.isMarkdown
                       ? Icons.description_outlined
                       : Icons.picture_as_pdf_outlined,
-                  size: 20,
+                  size: density?.icon ?? 20,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
@@ -2277,12 +2466,25 @@ class _LibraryPageState extends State<LibraryPage> {
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 5),
+                    _progress(note),
+                    SizedBox(height: gap / 2),
                     Wrap(
                       spacing: 8,
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        if (_marked(note, 'pin'))
+                          const Icon(
+                            Icons.push_pin,
+                            size: 15,
+                            semanticLabel: 'Pinned',
+                          ),
+                        if (_marked(note, 'favorite'))
+                          const Icon(
+                            Icons.star,
+                            size: 15,
+                            semanticLabel: 'Favorite',
+                          ),
                         DocumentTypeBadge(type),
                         if (compact)
                           Text(
@@ -2350,7 +2552,7 @@ class _LibraryPageState extends State<LibraryPage> {
                     key: ValueKey(note.id),
                     note: note,
                     cache: _previews,
-                    height: compact ? 116 : 176,
+                    height: compact ? 146 : 206,
                     active: widget.active,
                     ready: _gridPreviewsReady,
                   )
@@ -2359,7 +2561,32 @@ class _LibraryPageState extends State<LibraryPage> {
                     key: ValueKey(note.id),
                     note: note,
                     cache: _previews,
-                    height: compact ? 116 : 176,
+                    height: compact ? 146 : 206,
+                  ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _progress(note),
+                ),
+                if (_marked(note, 'pin') || _marked(note, 'favorite'))
+                  Positioned(
+                    left: 6,
+                    top: 6,
+                    child: Material(
+                      shape: const StadiumBorder(),
+                      child: Padding(
+                        padding: const EdgeInsets.all(5),
+                        child: Row(
+                          children: [
+                            if (_marked(note, 'pin'))
+                              const Icon(Icons.push_pin, size: 16),
+                            if (_marked(note, 'favorite'))
+                              const Icon(Icons.star, size: 16),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 Positioned(
                   top: 4,
@@ -2438,7 +2665,7 @@ class _FileGridDelegate extends SliverGridDelegate {
     final width = constraints.crossAxisExtent;
     return SliverGridDelegateWithFixedCrossAxisCount(
       crossAxisCount: textSize > 24 || width < 300 ? 1 : (width < 840 ? 2 : 3),
-      mainAxisExtent: (phone ? 246 : 310) + (textSize / 16 - 1) * 100,
+      mainAxisExtent: (phone ? 276 : 340) + (textSize / 16 - 1) * 100,
       mainAxisSpacing: 16,
       crossAxisSpacing: 12,
     ).getLayout(constraints);

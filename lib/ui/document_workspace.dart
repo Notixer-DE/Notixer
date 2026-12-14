@@ -1,3 +1,4 @@
+import 'customization.dart';
 import '../data/display_preferences.dart';
 import 'media_page.dart';
 
@@ -84,7 +85,12 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
   late final _shortcuts = KeyboardShortcuts(
     File('${widget.repository.directory.path}/${KeyboardShortcuts.fileName}'),
   );
-  late final _sync = SyncController(widget.repository);
+  String? _opening;
+  late final _sync = SyncController(widget.repository)
+    ..isOpen = (id) =>
+        id == _opening ||
+        _pdfSessions.contains(id) ||
+        _tabs.any((tab) => tab.note.id == id);
   late final _pdfSessions = WorkspacePdfSessions(widget.repository);
   static const _destinations = [
     WorkspaceArea.today,
@@ -527,7 +533,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     await _action(() async {
       await save();
       await _library.refresh?.call();
-      await _library.syncQuickTodos?.call();
+      unawaited(_library.syncQuickTodos?.call());
     });
   }
 
@@ -549,173 +555,165 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     final catalog = widget.repository.catalog;
     final display = catalog.displayPreferences;
     final drawing = catalog.drawingPreferences;
+    final items = switch (area) {
+      WorkspaceArea.more => [
+        entry(
+          'Study',
+          Icons.school_outlined,
+          () => _openArea(WorkspaceArea.study),
+        ),
+        entry(
+          'Live Canvas',
+          Icons.cast,
+          () => _action(_library.actions[LibraryWorkspaceAction.liveCanvas]),
+        ),
+        entry(
+          'Search PDFs',
+          Icons.picture_as_pdf_outlined,
+          () => _openSavedView(const KnowledgeView('PDFs', kind: 'pdf')),
+        ),
+        entry(
+          'Graph view',
+          Icons.hub_outlined,
+          () => _action(_library.commands[AppShortcut.graph]),
+        ),
+        entry(
+          'Saved views',
+          Icons.bookmarks_outlined,
+          () => _openArea(WorkspaceArea.views),
+        ),
+        entry(
+          'Templates',
+          Icons.dashboard_customize_outlined,
+          () => _openArea(WorkspaceArea.templates),
+        ),
+        entry(
+          'Backups and recovery',
+          Icons.backup_outlined,
+          () => _openArea(WorkspaceArea.backups),
+        ),
+        entry(
+          'Settings',
+          Icons.settings_outlined,
+          () => _openArea(WorkspaceArea.settings),
+        ),
+      ],
+      WorkspaceArea.settings => [
+        entry(
+          'Backups and recovery',
+          Icons.backup_outlined,
+          () => _openArea(WorkspaceArea.backups),
+        ),
+        entry('Sync', Icons.cloud_sync_outlined, _openSync),
+        entry('Study & Flashcards', Icons.school_outlined, () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  FlashcardProfilesPage(library: catalog.flashcardProfiles),
+            ),
+          );
+        }),
+        entry(
+          'Keyboard shortcuts',
+          Icons.keyboard_outlined,
+          _openKeyboardSettings,
+        ),
+        entry(
+          'Journal settings',
+          Icons.calendar_today_outlined,
+          _editJournalSettings,
+        ),
+        entry('Open-source licenses', Icons.info_outline, () {
+          showLicensePage(context: context, applicationName: 'Notixer');
+        }),
+        const Divider(),
+        if (widget.onAppearanceChanged != null)
+          ListTile(
+            leading: const Icon(Icons.brightness_6_outlined),
+            title: const Text('Appearance'),
+            subtitle: const Text('On this device'),
+            trailing: DropdownButton<ThemeMode>(
+              value: ThemeMode.values.byName(display.appearance),
+              items: const [
+                DropdownMenuItem(
+                  value: ThemeMode.system,
+                  child: Text('System'),
+                ),
+                DropdownMenuItem(value: ThemeMode.light, child: Text('Light')),
+                DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark')),
+              ],
+              onChanged: (value) {
+                if (value == null) return;
+                _action(() async {
+                  await display.set('appearance', value.name);
+                  if (!mounted) return;
+                  widget.onAppearanceChanged?.call(value);
+                  setState(() {});
+                });
+              },
+            ),
+          ),
+        ListTile(
+          title: const Text('PDF toolbar size'),
+          subtitle: DropdownButton<PdfDensity>(
+            isExpanded: true,
+            value: display.pdfDensity,
+            items: [
+              for (final d in PdfDensity.values.reversed)
+                DropdownMenuItem(value: d, child: Text(d.description)),
+            ],
+            onChanged: (d) {
+              if (d != null) {
+                _saveWorkspacePreference(() => display.setPdfDensity(d));
+              }
+            },
+          ),
+        ),
+        SwitchListTile(
+          title: const Text('Show PDF color bar'),
+          subtitle: const Text(
+            'Show quick colors when using the pen or highlighter',
+          ),
+          value: display.phoneColors,
+          onChanged: (visible) =>
+              _saveWorkspacePreference(() => display.setPhoneColors(visible)),
+        ),
+        SwitchListTile(
+          title: const Text('Show folders in Files'),
+          subtitle: const Text('On wide screens'),
+          value: display.flag('librarySidebar', true),
+          onChanged: (value) => _saveWorkspacePreference(
+            () => display.set('librarySidebar', value),
+          ),
+        ),
+        SwitchListTile(
+          title: const Text('Show the Markdown sidebar'),
+          subtitle: const Text('When opening a note on a wide screen'),
+          value: display.flag('markdownSidebar', true),
+          onChanged: (value) => _saveWorkspacePreference(
+            () => display.set('markdownSidebar', value),
+          ),
+        ),
+        SwitchListTile(
+          title: const Text('Erase whole strokes'),
+          subtitle: const Text(
+            'Applies to drawing tools and the stylus side button',
+          ),
+          value: drawing.wholeStrokeEraser,
+          onChanged: (value) => _saveWorkspacePreference(
+            () => drawing.setWholeStrokeEraser(value),
+          ),
+        ),
+      ],
+      _ => <Widget>[],
+    };
     return Scaffold(
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 780),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: switch (area) {
-              WorkspaceArea.more => [
-                entry(
-                  'Study',
-                  Icons.school_outlined,
-                  () => _openArea(WorkspaceArea.study),
-                ),
-                entry(
-                  'Live Canvas',
-                  Icons.cast,
-                  () => _action(
-                    _library.actions[LibraryWorkspaceAction.liveCanvas],
-                  ),
-                ),
-                entry(
-                  'Search PDFs',
-                  Icons.picture_as_pdf_outlined,
-                  () =>
-                      _openSavedView(const KnowledgeView('PDFs', kind: 'pdf')),
-                ),
-                entry(
-                  'Graph view',
-                  Icons.hub_outlined,
-                  () => _action(_library.commands[AppShortcut.graph]),
-                ),
-                entry(
-                  'Saved views',
-                  Icons.bookmarks_outlined,
-                  () => _openArea(WorkspaceArea.views),
-                ),
-                entry(
-                  'Templates',
-                  Icons.dashboard_customize_outlined,
-                  () => _openArea(WorkspaceArea.templates),
-                ),
-                entry(
-                  'Backups and recovery',
-                  Icons.backup_outlined,
-                  () => _openArea(WorkspaceArea.backups),
-                ),
-                entry(
-                  'Settings',
-                  Icons.settings_outlined,
-                  () => _openArea(WorkspaceArea.settings),
-                ),
-              ],
-              WorkspaceArea.settings => [
-                entry('Sync', Icons.cloud_sync_outlined, _openSync),
-                entry('Study & Flashcards', Icons.school_outlined, () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => FlashcardProfilesPage(
-                        library: catalog.flashcardProfiles,
-                      ),
-                    ),
-                  );
-                }),
-                entry(
-                  'Keyboard shortcuts',
-                  Icons.keyboard_outlined,
-                  _openKeyboardSettings,
-                ),
-                entry(
-                  'Journal settings',
-                  Icons.calendar_today_outlined,
-                  _editJournalSettings,
-                ),
-                entry('Open-source licenses', Icons.info_outline, () {
-                  showLicensePage(context: context, applicationName: 'Notixer');
-                }),
-                const Divider(),
-                if (widget.onAppearanceChanged != null)
-                  ListTile(
-                    leading: const Icon(Icons.brightness_6_outlined),
-                    title: const Text('Appearance'),
-                    subtitle: const Text('On this device'),
-                    trailing: DropdownButton<ThemeMode>(
-                      value: ThemeMode.values.byName(display.appearance),
-                      items: const [
-                        DropdownMenuItem(
-                          value: ThemeMode.system,
-                          child: Text('System'),
-                        ),
-                        DropdownMenuItem(
-                          value: ThemeMode.light,
-                          child: Text('Light'),
-                        ),
-                        DropdownMenuItem(
-                          value: ThemeMode.dark,
-                          child: Text('Dark'),
-                        ),
-                      ],
-                      onChanged: (value) {
-                        if (value == null) return;
-                        _action(() async {
-                          await display.set('appearance', value.name);
-                          if (!mounted) return;
-                          widget.onAppearanceChanged?.call(value);
-                          setState(() {});
-                        });
-                      },
-                    ),
-                  ),
-                ListTile(
-                  title: const Text('PDF toolbar size'),
-                  subtitle: DropdownButton<PdfDensity>(
-                    isExpanded: true,
-                    value: display.pdfDensity,
-                    items: [
-                      for (final d in PdfDensity.values.reversed)
-                        DropdownMenuItem(value: d, child: Text(d.description)),
-                    ],
-                    onChanged: (d) {
-                      if (d != null) {
-                        _saveWorkspacePreference(
-                          () => display.setPdfDensity(d),
-                        );
-                      }
-                    },
-                  ),
-                ),
-                SwitchListTile(
-                  title: const Text('Show PDF color bar'),
-                  subtitle: const Text(
-                    'Show quick colors when using the pen or highlighter',
-                  ),
-                  value: display.phoneColors,
-                  onChanged: (visible) => _saveWorkspacePreference(
-                    () => display.setPhoneColors(visible),
-                  ),
-                ),
-                SwitchListTile(
-                  title: const Text('Show folders in Files'),
-                  subtitle: const Text('On wide screens'),
-                  value: display.flag('librarySidebar', true),
-                  onChanged: (value) => _saveWorkspacePreference(
-                    () => display.set('librarySidebar', value),
-                  ),
-                ),
-                SwitchListTile(
-                  title: const Text('Show the Markdown sidebar'),
-                  subtitle: const Text('When opening a note on a wide screen'),
-                  value: display.flag('markdownSidebar', true),
-                  onChanged: (value) => _saveWorkspacePreference(
-                    () => display.set('markdownSidebar', value),
-                  ),
-                ),
-                SwitchListTile(
-                  title: const Text('Erase whole strokes'),
-                  subtitle: const Text(
-                    'Applies to drawing tools and the stylus side button',
-                  ),
-                  value: drawing.wholeStrokeEraser,
-                  onChanged: (value) => _saveWorkspacePreference(
-                    () => drawing.setWholeStrokeEraser(value),
-                  ),
-                ),
-              ],
-              _ => [],
-            },
-          ),
+          child: area == WorkspaceArea.settings
+              ? SettingsIndex(display: display, items: items)
+              : ListView(padding: const EdgeInsets.all(16), children: items),
         ),
       ),
     );
@@ -825,6 +823,10 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       final conflicts = _library.conflicts.value;
       final (label, icon) = _sync.busy
           ? ('Sync in progress', Icons.sync)
+          : _sync.offline
+          ? ('Offline', Icons.cloud_off_outlined)
+          : _sync.pendingNotes.isNotEmpty && _sync.error == null
+          ? ('Changes pending', Icons.cloud_upload_outlined)
           : _sync.error != null
           ? ('Sync failed', Icons.sync_problem)
           : conflicts > 0
@@ -836,7 +838,16 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
           : ('Synchronized', Icons.cloud_done_outlined);
       return PopupMenuButton<ShortcutAction>(
         tooltip: label,
-        icon: Icon(icon),
+        icon: Icon(
+          icon,
+          color: _sync.error != null
+              ? Theme.of(context).colorScheme.error
+              : _sync.pendingNotes.isNotEmpty
+              ? Colors.orange.shade800
+              : _sync.lastSyncedAt != null
+              ? Theme.of(context).colorScheme.primary
+              : null,
+        ),
         onSelected: _action,
         itemBuilder: (_) => [
           PopupMenuItem(value: _openSync, child: const Text('Sync settings')),
@@ -1048,7 +1059,10 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   changeDocumentTask: _changeKnowledgeTask,
                 ),
                 WorkspaceArea.more ||
-                WorkspaceArea.settings => _workspacePanel(area),
+                WorkspaceArea.settings => ListenableBuilder(
+                  listenable: widget.repository.catalog.displayPreferences,
+                  builder: (_, _) => _workspacePanel(area),
+                ),
                 _ => _knowledgeArea(area),
               },
             ),
@@ -1096,6 +1110,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     }
     setState(() => _busy = true);
     try {
+      _opening = note.id;
       final bytes = await widget.repository.load(note.id);
       if (!mounted) return;
       if (_selected >= 0) _tabs[_selected].controller.deactivate();
@@ -1118,6 +1133,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     } catch (error) {
       _message('Could not open the note: $error');
     } finally {
+      _opening = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -1310,10 +1326,12 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       }
       if (!mounted) return;
       await _library.refresh?.call();
-      await _library.syncFiles?.call([
-        if (resolved != null && resolved.id != note.id) resolved.id,
-        note.id,
-      ]);
+      unawaited(
+        _library.syncFiles?.call([
+          if (resolved != null && resolved.id != note.id) resolved.id,
+          note.id,
+        ]),
+      );
       _message(switch (action) {
         _FileConflictAction.replace => 'Original updated.',
         _FileConflictAction.keepBoth => 'Both versions kept.',
@@ -1704,6 +1722,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                     context: context,
                     removeTop: (_activeTimer != null && !_pdfActive) || _tabRow,
                     child: DocumentTabsChrome(
+                      onSwipe: _tabs.length > 1 ? _moveTab : null,
                       tabsVisible: _tabRow,
                       onShowTabs: _pdfActive
                           ? _phoneTabs
@@ -1717,6 +1736,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                             excluding: _selected >= 0,
                             child: _workspaceHome(
                               LibraryPage(
+                                recentIds: _recent,
                                 key: const ValueKey('workspace-library'),
                                 active:
                                     _selected < 0 &&

@@ -319,6 +319,8 @@ class RecoveryEntry {
   final String? revision;
 }
 
+class OpenDuringSync implements Exception {}
+
 /// One atomically replaced archive per document keeps metadata and PDF together.
 class LocalNotebookRepository
     implements NotebookRepository, SyncNotebookRepository {
@@ -490,7 +492,12 @@ class LocalNotebookRepository
 
   /// A remote operation cannot overwrite edits made while the network was busy.
   @override
-  Future<void> applySync(String id, Uint8List? expected, Uint8List? archive) {
+  Future<void> applySync(
+    String id,
+    Uint8List? expected,
+    Uint8List? archive, {
+    bool Function(String)? isOpen,
+  }) {
     final expectedSnapshot = expected == null
         ? null
         : TransferableTypedData.fromList([expected]);
@@ -522,6 +529,9 @@ class LocalNotebookRepository
         pdf = TransferableTypedData.fromList([decoded.$2]);
         ink = decoded.$3;
       }
+      // Opening and replacing share the repository queue. Check again here
+      // because the user may have opened this note during download.
+      if (isOpen?.call(id) ?? false) throw OpenDuringSync();
       await _applySyncNotebook(
         target.path,
         expectedSnapshot,

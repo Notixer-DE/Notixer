@@ -74,6 +74,7 @@ class ServerRemote implements RevisionRemote {
 
   // The controller serializes syncs. Keep cancellation active until all
   // parallel block transfers have unwound, then allow the next sync.
+  set onBytes(void Function(int)? callback) => _transport.onBytes = callback;
   void cancelSync() => _transport.cancel();
   void resetCancellation() => _transport.cancelled = false;
 
@@ -500,6 +501,7 @@ class _ServerHttp {
   final Uri server;
   final String token;
   final http.Client client;
+  void Function(int)? onBytes;
   bool cancelled = false;
   final _pending = <Completer<void>>{};
 
@@ -571,13 +573,13 @@ class _ServerHttp {
         }
       } on TimeoutException {
         if (attempt >= 3) {
-          throw const SyncFailure(
+          throw const SyncUnavailable(
             'The sync server timed out. Check the connection and retry.',
           );
         }
       } on SocketException {
         if (attempt >= 3) {
-          throw const SyncFailure(
+          throw const SyncUnavailable(
             'Could not reach the sync server. Check the network and address.',
           );
         }
@@ -615,6 +617,7 @@ class _ServerHttp {
       request.headers['content-type'] = 'application/octet-stream';
       request.bodyBytes = bytes;
     }
+    onBytes?.call(request.bodyBytes.length);
     final response = await client
         .send(request)
         .timeout(const Duration(seconds: 30));
@@ -625,6 +628,7 @@ class _ServerHttp {
       if (output.length + chunk.length > limit) {
         throw const SyncFailure('The server response exceeds the size limit.');
       }
+      onBytes?.call(chunk.length);
       output.add(chunk);
     }
     return (response.statusCode, output.takeBytes());

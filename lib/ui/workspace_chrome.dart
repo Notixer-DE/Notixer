@@ -16,7 +16,10 @@ class WorkspaceToolbar extends StatelessWidget {
   final double minHeight;
   @override
   Widget build(BuildContext context) {
-    final compact = NoterTheme.compactControlTargets(context);
+    final custom = Theme.of(context).listTileTheme.minTileHeight != null;
+    final compact =
+        NoterTheme.compactControlTargets(context) ||
+        (custom && NoterTheme.controlExtent(context) < 48);
     final extent = phoneOverlay
         ? overlayHeight
         : NoterTheme.controlExtent(context);
@@ -32,7 +35,7 @@ class WorkspaceToolbar extends StatelessWidget {
               minimumSize: Size.square(extent),
               maximumSize: Size.square(extent),
               padding: EdgeInsets.zero,
-              iconSize: 18,
+              iconSize: custom ? Theme.of(context).iconTheme.size : 18,
               hoverColor: Theme.of(context).colorScheme.surfaceContainerHighest,
               highlightColor: Theme.of(context).colorScheme.primaryContainer,
               shape: RoundedRectangleBorder(
@@ -59,7 +62,14 @@ class WorkspaceToolbar extends StatelessWidget {
         child: SizedBox(
           height: phoneOverlay
               ? overlayHeight
-              : minHeight.clamp(compact ? 44.0 : 52.0, double.infinity),
+              : minHeight.clamp(
+                  custom
+                      ? extent
+                      : compact
+                      ? 44.0
+                      : 52.0,
+                  double.infinity,
+                ),
           child: child,
         ),
       ),
@@ -142,9 +152,11 @@ class DocumentTabsChrome extends InheritedWidget {
   const DocumentTabsChrome({
     super.key,
     required this.onShowTabs,
+    this.onSwipe,
     this.tabsVisible = false,
     required super.child,
   });
+  final ValueChanged<int>? onSwipe;
   final VoidCallback? onShowTabs;
   final bool tabsVisible;
   static bool visible(BuildContext context) =>
@@ -159,6 +171,7 @@ class DocumentTabsChrome extends InheritedWidget {
       action(context) == null ? null : 96;
   @override
   bool updateShouldNotify(DocumentTabsChrome oldWidget) =>
+      onSwipe != oldWidget.onSwipe ||
       onShowTabs != oldWidget.onShowTabs ||
       tabsVisible != oldWidget.tabsVisible;
 }

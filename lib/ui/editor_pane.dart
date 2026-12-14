@@ -2445,7 +2445,17 @@ class EditorPaneState extends State<EditorPane> {
     builder: (context, constraints) {
       final colors = Theme.of(context).colorScheme;
       final viewerTheme = PdfViewerThemeData(
-        canvasColor: colors.surfaceContainerHighest,
+        canvasColor: switch (widget
+            .session
+            .repository
+            .catalog
+            .displayPreferences
+            .choice('canvas', 'theme')) {
+          'paper' => const Color(0xfffff8e7),
+          'gray' => const Color(0xff808080),
+          'black' => Colors.black,
+          _ => colors.surfaceContainerHighest,
+        },
         selectionColor: NoterTheme.accent.withValues(alpha: .16),
         selectionHandleColor: NoterTheme.accent,
         annotationChromeColor: NoterTheme.accent,
@@ -2737,10 +2747,26 @@ class EditorPaneState extends State<EditorPane> {
                               top: 0,
                               left: 0,
                               right: 0,
-                              child: Align(
-                                alignment: Alignment.topCenter,
-                                child: _overlay(
-                                  PhoneColorBar(session: widget.session),
+                              child: ListenableBuilder(
+                                listenable: widget
+                                    .session
+                                    .repository
+                                    .catalog
+                                    .displayPreferences,
+                                builder: (_, _) => Align(
+                                  alignment: switch (widget
+                                      .session
+                                      .repository
+                                      .catalog
+                                      .displayPreferences
+                                      .choice('paletteSide', 'center')) {
+                                    'left' => Alignment.topLeft,
+                                    'right' => Alignment.topRight,
+                                    _ => Alignment.topCenter,
+                                  },
+                                  child: _overlay(
+                                    PhoneColorBar(session: widget.session),
+                                  ),
                                 ),
                               ),
                             ),

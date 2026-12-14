@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'customization.dart';
 import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
@@ -77,6 +78,27 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   int _active = 0;
   bool _allowPop = false, _leaving = false, _busy = false;
   bool _showChrome = true;
+  Timer? _hideTimer;
+  int _contacts = 0;
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    if (!_showChrome ||
+        _contacts > 0 ||
+        !widget.repository.catalog.displayPreferences.flag('autoHide', false)) {
+      return;
+    }
+    _hideTimer = Timer(const Duration(seconds: 8), () {
+      if (!mounted || !_showChrome) return;
+      if (ModalRoute.of(context)?.isCurrent != true ||
+          !TickerMode.valuesOf(context).enabled ||
+          _busy) {
+        _scheduleHide();
+        return;
+      }
+      setState(() => _showChrome = false);
+    });
+  }
+
   bool get _workspaceModes => widget.tabController != null;
   late _PdfWorkspaceMode _pdfMode = widget.startDrawing
       ? _PdfWorkspaceMode.draw
@@ -104,6 +126,8 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.repository.catalog.displayPreferences.addListener(_scheduleHide);
+    _scheduleHide();
     final initial = _create(widget.note, widget.bytes);
     _panes.add(_Pane(initial));
     _previousClose = FileGateway.beforeClose;
@@ -269,6 +293,11 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     try {
       final positions = widget.repository.catalog.readingPositions;
       await positions.save(pages);
+      await widget.repository.catalog.displayPreferences.update({
+        for (final pane in _panes)
+          'pages.${pane.session.note.id}':
+              pane.session.editing.document.pageCount,
+      });
       await positions.savePdfZooms(zooms);
     } catch (_) {
       if (mounted) {
@@ -760,6 +789,11 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
         } catch (_) {
           if (mounted) _message('Could not save color bar visibility.');
         }
+      case 'customize':
+        await customizeToolbar(
+          context,
+          widget.repository.catalog.displayPreferences,
+        );
       case 'toolbarSize':
         final display = widget.repository.catalog.displayPreferences;
         final choice = await showDialog<PdfDensity>(
@@ -1006,6 +1040,8 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.repository.catalog.displayPreferences.removeListener(_scheduleHide);
+    _hideTimer?.cancel();
     widget.tabController?.detach(this);
     WidgetsBinding.instance.removeObserver(this);
     if (identical(FileGateway.beforeClose, _closeHandler)) {
@@ -1040,7 +1076,22 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) => Focus(
     autofocus: widget.tabController == null && _shortcuts != null,
     onKeyEvent: _handleShortcut,
-    child: _buildEditor(context),
+    child: Listener(
+      onPointerDown: (_) {
+        _contacts++;
+        _hideTimer?.cancel();
+      },
+      onPointerUp: (_) {
+        _contacts--;
+        _scheduleHide();
+      },
+      onPointerCancel: (_) {
+        _contacts--;
+        _scheduleHide();
+      },
+      onPointerSignal: (_) => _scheduleHide(),
+      child: _buildEditor(context),
+    ),
   );
 
   Widget _fileMenu() => PopupMenuButton<String>(
@@ -1057,6 +1108,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
         checked: widget.repository.catalog.displayPreferences.phoneColors,
         child: const Text('Show color bar'),
       ),
+      const PopupMenuItem(value: 'customize', child: Text('Customize toolbar')),
       const PopupMenuItem(value: 'addPage', child: Text('Add page')),
       const PopupMenuItem(value: 'pages', child: Text('Manage pages')),
       const PopupMenuItem(
@@ -1141,7 +1193,27 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                   EditorToolbar(
                     shortcuts: _shortcuts,
                     onSearch: () => active.key.currentState?.toggleSearch(),
-                    menu: _fileMenu(),
+                    menu: GestureDetector(
+                      onHorizontalDragEnd: (details) {
+                        if (widget.repository.catalog.displayPreferences.flag(
+                              'tabSwipe',
+                              true,
+                            ) &&
+                            details.velocity.pixelsPerSecond.dx.abs() > 80) {
+                          context
+                              .getInheritedWidgetOfExactType<
+                                DocumentTabsChrome
+                              >()
+                              ?.onSwipe
+                              ?.call(
+                                details.velocity.pixelsPerSecond.dx < 0
+                                    ? 1
+                                    : -1,
+                              );
+                        }
+                      },
+                      child: _fileMenu(),
+                    ),
                     navigation: [
                       PhoneButton('Back to library', Icons.arrow_back, _leave),
                       if (DocumentTabsChrome.action(context) case final tabs?)
@@ -1294,7 +1366,10 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                   height: 48,
                   child: IconButton.filledTonal(
                     tooltip: 'Show toolbars',
-                    onPressed: () => setState(() => _showChrome = true),
+                    onPressed: () {
+                      setState(() => _showChrome = true);
+                      _scheduleHide();
+                    },
                     icon: const Icon(Icons.fullscreen_exit),
                   ),
                 ),

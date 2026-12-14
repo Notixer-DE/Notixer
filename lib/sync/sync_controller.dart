@@ -1,6 +1,7 @@
 import 'library_extras_sync.dart';
 import 'device_pairing.dart';
 import 'dart:async';
+import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -28,6 +29,25 @@ class SyncController extends ChangeNotifier {
   int _pending = 0;
   bool _disposed = false, _keychainLocked = false;
   bool enabled = false, automatic = false;
+  bool Function(String)? isOpen;
+  int transferred = 0, currentFile = 0, totalFiles = 0;
+  bool offline = false;
+  final _pendingNotes = <String, int>{};
+  int _revision = 0;
+  Iterable<String> get pendingNotes => _pendingNotes.keys;
+  void queueNotes(Iterable<String> ids) {
+    for (final id in ids) {
+      _pendingNotes[id] = ++_revision;
+    }
+    _notify();
+  }
+
+  void _bytes(int count) {
+    final before = transferred;
+    transferred += count;
+    if (before ~/ 262144 != transferred ~/ 262144) _notify();
+  }
+
   bool get busy => _pending != 0;
   int _generation = 0;
   int get syncGeneration => _generation;
@@ -195,6 +215,11 @@ class SyncController extends ChangeNotifier {
       try {
         if (_disposed || (sync && generation != _generation)) return;
         _syncing = sync;
+        if (sync) {
+          transferred = currentFile = totalFiles = 0;
+          offline = false;
+          _remote?.onBytes = _bytes;
+        }
         _cancelled = false;
         error = null;
         _notify();
@@ -213,12 +238,21 @@ class SyncController extends ChangeNotifier {
             'Could not reach the sync server. Check the network and address.',
           _ => 'Sync failed unexpectedly. Local notes are preserved.',
         };
+        if (sync) {
+          offline =
+              e is SocketException ||
+              e is TimeoutException ||
+              e is HttpException ||
+              e is http.ClientException ||
+              e is SyncUnavailable;
+        }
         status = 'Sync did not complete.';
       } finally {
         if (sync && _cancelled) {
           status = 'Sync cancelled.';
           _remote?.resetCancellation();
         }
+        if (sync) _remote?.onBytes = null;
         _syncing = false;
         _pending--;
         _notify();
@@ -375,11 +409,24 @@ class SyncController extends ChangeNotifier {
         if (!enabled || _remote == null) {
           throw const SyncFailure('Please connect the server first.');
         }
+        final revision = _revision;
+        final deferred = <String>{};
+        bool defer(String id) {
+          if (!(isOpen?.call(id) ?? false)) return false;
+          deferred.add(id);
+          return true;
+        }
+
         final sessionRemote = SyncSessionRemote(_remote!);
         final report = await NotebookSync(
           repository,
           sessionRemote,
           includeSettingsConflicts: settingsSync,
+          defer: defer,
+          onFile: (i, n) {
+            currentFile = i;
+            totalFiles = n;
+          },
           onProgress: _progress,
         ).run(noteId: noteId, onlyIfChanged: onlyIfChanged);
         _checkCancelled();
@@ -398,6 +445,13 @@ class SyncController extends ChangeNotifier {
         }
         _checkCancelled();
         lastSyncedAt = DateTime.now();
+        _pendingNotes.removeWhere(
+          (id, v) =>
+              v <= revision &&
+              (noteId == null || id == noteId) &&
+              !deferred.contains(id),
+        );
+        offline = false;
         status = 'Synced: $report';
       }, sync: true);
 
@@ -432,6 +486,9 @@ class SyncController extends ChangeNotifier {
     await _storage.delete(key: 'noter.sync.credentials');
     _remote?.close();
     _remote = null;
+    _pendingNotes.clear();
+    offline = false;
+    lastSyncedAt = null;
     status =
         'Disconnected. Notes are preserved; server access has not been revoked.';
     try {

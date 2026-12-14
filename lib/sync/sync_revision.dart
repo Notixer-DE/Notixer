@@ -8,6 +8,10 @@ String libraryExtraId(String kind, String key) =>
 const maxSyncBytes = 256 * 1024 * 1024;
 final syncHashPattern = RegExp(r'^[a-f0-9]{64}$');
 
+class SyncUnavailable extends SyncFailure {
+  const SyncUnavailable(super.message);
+}
+
 class SyncFailure implements Exception {
   const SyncFailure(this.message);
   final String message;

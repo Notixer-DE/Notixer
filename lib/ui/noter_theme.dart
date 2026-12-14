@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../data/display_preferences.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 
 /// Shared visual language for PDF, Markdown and all supporting screens.
@@ -66,10 +67,13 @@ abstract final class NoterTheme {
       defaultTargetPlatform == TargetPlatform.macOS && desktopControls(context);
 
   static double controlExtent(BuildContext context) =>
-      compactControlTargets(context) ? 36 : 48;
+      Theme.of(context).listTileTheme.minTileHeight?.clamp(32, 48) ??
+      (compactControlTargets(context) ? 36 : 48);
 
   static double headerHeight(BuildContext context) =>
-      desktopControls(context) ? 48 : 56;
+      Theme.of(context).listTileTheme.minTileHeight == null
+      ? (desktopControls(context) ? 48 : 56)
+      : Theme.of(context).appBarTheme.toolbarHeight!.clamp(32, 56);
 
   static ThemeData forWindow(BuildContext context) {
     final theme = Theme.of(context);
@@ -110,22 +114,92 @@ abstract final class NoterTheme {
   static final light = _build(Brightness.light);
   static final dark = _build(Brightness.dark);
 
-  static ThemeData _build(Brightness brightness) {
+  static ThemeData personalized(
+    Brightness brightness,
+    DisplayPreferences? display,
+  ) {
+    final seed = display?.number('accent') ?? 0;
+    final black =
+        brightness == Brightness.dark &&
+        (display?.flag('amoled', false) ?? false);
+    final theme = seed == 0 && !black
+        ? (brightness == Brightness.dark ? dark : light)
+        : _build(brightness, seed: seed, black: black);
+    final d = display?.density;
+    if (d == null) return theme;
+    final gap = switch (d) {
+      PdfDensity.minimal => 4.0,
+      PdfDensity.micro => 8.0,
+      _ => 12.0,
+    };
+    final size = d.height + 8;
+    final density = switch (d) {
+      PdfDensity.minimal => VisualDensity.compact,
+      PdfDensity.micro => VisualDensity.comfortable,
+      _ => VisualDensity.standard,
+    };
+    return theme.copyWith(
+      visualDensity: density,
+      appBarTheme: theme.appBarTheme.copyWith(
+        toolbarHeight: d.height,
+        iconTheme: IconThemeData(size: d.icon),
+      ),
+      iconTheme: theme.iconTheme.copyWith(size: d.icon),
+      listTileTheme: theme.listTileTheme.copyWith(
+        minTileHeight: size,
+        minVerticalPadding: gap / 2,
+        horizontalTitleGap: gap,
+        contentPadding: EdgeInsets.symmetric(horizontal: gap),
+        dense: d != PdfDensity.standard,
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: theme.iconButtonTheme.style!.copyWith(
+          iconSize: WidgetStatePropertyAll(d.icon),
+          padding: WidgetStatePropertyAll(EdgeInsets.all(gap / 2)),
+          minimumSize: WidgetStatePropertyAll(Size.square(size.clamp(32, 48))),
+          tapTargetSize: d == PdfDensity.standard
+              ? MaterialTapTargetSize.padded
+              : MaterialTapTargetSize.shrinkWrap,
+        ),
+      ),
+    );
+  }
+
+  static ThemeData _build(
+    Brightness brightness, {
+    int seed = 0,
+    bool black = false,
+  }) {
     final dark = brightness == Brightness.dark;
-    final accent = dark ? const Color(0xff8bd6c7) : NoterTheme.accent;
-    final accentStrong = dark
-        ? const Color(0xffbceadd)
-        : NoterTheme.accentStrong;
+    final custom = seed == 0
+        ? null
+        : ColorScheme.fromSeed(seedColor: Color(seed), brightness: brightness);
+    final accent =
+        custom?.primary ?? (dark ? const Color(0xff8bd6c7) : NoterTheme.accent);
+    final accentStrong =
+        custom?.onPrimaryContainer ??
+        (dark ? const Color(0xffbceadd) : NoterTheme.accentStrong);
     final ink = dark ? const Color(0xffe8eeed) : NoterTheme.ink;
     final muted = dark ? const Color(0xffaebbb8) : NoterTheme.muted;
-    final background = dark ? const Color(0xff192322) : NoterTheme.background;
-    final workspace = dark ? const Color(0xff101918) : NoterTheme.workspace;
-    final active = dark ? const Color(0xff2b4943) : NoterTheme.active;
+    final background = black
+        ? Colors.black
+        : dark
+        ? const Color(0xff192322)
+        : NoterTheme.background;
+    final workspace = black
+        ? Colors.black
+        : dark
+        ? const Color(0xff101918)
+        : NoterTheme.workspace;
+    final active =
+        custom?.primaryContainer ??
+        (dark ? const Color(0xff2b4943) : NoterTheme.active);
     final border = dark ? const Color(0xff3d5350) : NoterTheme.border;
     final controlBorder = dark
         ? const Color(0xff829591)
         : NoterTheme.controlBorder;
-    final onAccent = dark ? const Color(0xff103630) : Colors.white;
+    final onAccent =
+        custom?.onPrimary ?? (dark ? const Color(0xff103630) : Colors.white);
     final scheme =
         ColorScheme.fromSeed(
           seedColor: accent,

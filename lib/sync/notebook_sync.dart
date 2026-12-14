@@ -203,8 +203,7 @@ class SyncReport {
       '$deleted deleted · $conflicts conflict copies';
 }
 
-/// Sync is explicitly scoped to the library: open editors are closed/flushed
-/// before entry. Compare-and-swap also protects against external local writers.
+/// Defer open editors and compare snapshots before applying remote changes.
 class NotebookSync {
   NotebookSync(
     this.repository,
@@ -213,9 +212,13 @@ class NotebookSync {
     this.extras = false,
     this.includeSettingsConflicts = true,
     this.includeNote,
+    this.defer,
+    this.onFile,
   });
   final SyncNotebookRepository repository;
   final RevisionRemote remote;
+  final bool Function(String)? defer;
+  final void Function(int, int)? onFile;
   final bool extras;
   final bool includeSettingsConflicts;
   final Future<bool> Function(
@@ -326,6 +329,8 @@ class NotebookSync {
 
     for (var index = 0; index < ids.length; index++) {
       final id = ids[index];
+      onFile?.call(index + 1, ids.length);
+      if (defer?.call(id) ?? false) continue;
       if (includeNote case final include?) {
         final versions = byNote[id] ?? const <SyncRevision>[];
         SyncRevision? inspected;
@@ -553,7 +558,21 @@ class NotebookSync {
       }
       if ((winner.deleted && snapshot != null) ||
           (!winner.deleted && hash != resolvedDigest)) {
-        await repository.applySync(id, snapshot?.raw, winnerBytes);
+        final store = repository;
+        if (store is LocalNotebookRepository && defer != null) {
+          try {
+            await store.applySync(
+              id,
+              snapshot?.raw,
+              winnerBytes,
+              isOpen: defer,
+            );
+          } on OpenDuringSync {
+            continue;
+          }
+        } else {
+          await repository.applySync(id, snapshot?.raw, winnerBytes);
+        }
         if (winner.deleted) {
           report.deleted++;
         } else {

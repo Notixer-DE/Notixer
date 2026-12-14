@@ -52,7 +52,7 @@ class WorkspaceNavigation extends StatefulWidget {
 }
 
 class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
-  bool _collapsed = false;
+  bool? _collapsed;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -62,8 +62,9 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
         constraints.maxWidth,
         constraints.maxHeight,
       );
-      final canExtend = rail && constraints.maxWidth >= 1200;
-      final extended = canExtend && !_collapsed;
+      final canExtend = rail && constraints.maxWidth >= 800;
+      final extended =
+          canExtend && !(_collapsed ?? constraints.maxWidth < 1200);
       final destinations = widget.destinations;
       final selected = widget.selected;
       final back = widget.back;
@@ -78,7 +79,9 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
             child: SafeArea(
               bottom: false,
               child: SizedBox(
-                height: 52,
+                height: theme.listTileTheme.minTileHeight == null
+                    ? 52
+                    : theme.appBarTheme.toolbarHeight!.clamp(32, 56),
                 child: Row(
                   children: [
                     if (back != null) BackButton(onPressed: back),
@@ -88,8 +91,7 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
                             ? 'Collapse navigation'
                             : 'Expand navigation',
                         icon: Icon(extended ? Icons.menu_open : Icons.menu),
-                        onPressed: () =>
-                            setState(() => _collapsed = !_collapsed),
+                        onPressed: () => setState(() => _collapsed = extended),
                       )
                     else if (back == null)
                       const SizedBox(width: 16),
