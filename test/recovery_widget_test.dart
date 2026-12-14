@@ -108,6 +108,9 @@ void main() {
         200,
         scrollable: find.byType(Scrollable).first,
       );
+      // Apply the scroll offset before resolving the position of the menu.
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('File actions').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('File actions'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
@@ -122,6 +125,8 @@ void main() {
       );
       final trash = find.text('Trash').hitTestable();
       if (trash.evaluate().isEmpty) {
+        await tester.ensureVisible(find.byTooltip('Show folders'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Show folders'));
         await tester.pumpAndSettle();
       }

@@ -3,6 +3,7 @@ import '../data/catalog.dart';
 import '../data/file_gateway.dart';
 import '../data/notebook.dart';
 import 'busy_progress.dart';
+import 'customization.dart';
 import 'action_error.dart';
 
 class OrganizeDialog extends StatefulWidget {
@@ -372,7 +373,25 @@ class _FolderManagerState extends State<FolderManager> {
                   children: [
                     for (final folder in widget.repository.catalog.folders)
                       ListTile(
-                        leading: const Icon(Icons.folder_outlined),
+                        leading: IconButton(
+                          tooltip: 'Folder style',
+                          onPressed: busy
+                              ? null
+                              : () => run(
+                                  () => styleFolder(
+                                    context,
+                                    widget
+                                        .repository
+                                        .catalog
+                                        .displayPreferences,
+                                    folder.id,
+                                  ),
+                                ),
+                          icon: folderSymbol(
+                            widget.repository.catalog.displayPreferences,
+                            folder.id,
+                          ),
+                        ),
                         title: Text(folder.name),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,

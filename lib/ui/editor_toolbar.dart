@@ -1,3 +1,5 @@
+import 'customization.dart';
+import '../data/display_preferences.dart';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
 
@@ -11,7 +13,12 @@ import 'phone_toolbar.dart';
 
 enum ToolStyleSection { all, color, width }
 
-void _applyColor(PdfEditingController editing, Color color) {
+void _applyColor(
+  PdfEditingController editing,
+  Color color,
+  DisplayPreferences display,
+) {
+  display.rememberColor(color.toARGB32()).catchError((Object _) {});
   editing.color = color;
   if (editing.restyleEditingTextSelection(color: color.toARGB32() & 0xFFFFFF)) {
     return;
@@ -94,12 +101,26 @@ class PhoneColorBar extends StatelessWidget {
                 data: IconThemeData(size: diameter),
                 child: PhoneScroll(
                   children: [
+                    for (final color in display.strings('recentColors'))
+                      if (int.tryParse(color) case final rgb?)
+                        PhoneButton(
+                          'Recent color',
+                          Icons.circle,
+                          session.toolsReady
+                              ? () => _applyColor(editing, Color(rgb), display)
+                              : null,
+                          color: Color(rgb),
+                          swatch: true,
+                          selected: editing.color.toARGB32() == rgb,
+                        ),
+                    if (display.strings('recentColors').isNotEmpty)
+                      const PhoneDivider(),
                     for (final (label, rgb) in drawingPalette)
                       PhoneButton(
                         'Quick color · $label',
                         Icons.circle,
                         session.toolsReady
-                            ? () => _applyColor(editing, Color(rgb))
+                            ? () => _applyColor(editing, Color(rgb), display)
                             : null,
                         swatch: true,
                         color: Color(rgb),
@@ -248,73 +269,70 @@ class EditorToolbar extends StatelessWidget {
             catalog.drawingPreferences.straightStrokesFor(rulerTool),
       );
       final ready = session.toolsReady;
-      return PhoneToolbar(
-        density: catalog.displayPreferences.pdfDensity,
-        menu: menu,
-        children: [
-          ...navigation,
-          const PhoneDivider(),
-          for (final (label, icon, value) in [
-            (
-              tip('Pen', AppShortcut.pdfPen),
-              Icons.edit_outlined,
-              PdfEditTool.ink,
-            ),
-            (
-              tip('Highlighter', AppShortcut.pdfHighlighter),
-              Icons.highlight_outlined,
-              PdfEditTool.highlight,
-            ),
-            (
-              tip('Eraser', AppShortcut.pdfEraser),
-              Icons.auto_fix_normal,
-              PdfEditTool.eraser,
-            ),
-          ])
-            PhoneButton(
-              label,
-              icon,
-              ready ? () => onTool(value) : null,
-              selected: normal && editing.tool == value,
-              hold: () {
-                onTool(value);
-                settings();
-              },
-            ),
-          for (final (label, icon, action, selected) in [
-            selectionTools.first,
-            selectionTools.last,
-            selectionTools[1],
-            ...insertTools,
-          ])
-            PhoneButton(
-              label,
-              icon,
-              ready ? action : null,
-              selected: selected,
-              hold: settings,
-            ),
-          ruler,
-          const PhoneDivider(),
-          PhoneButton(
-            tip('Undo', AppShortcut.undo),
-            Icons.undo,
-            editing.canUndo ? session.undo : null,
+      final prefs = catalog.displayPreferences;
+      final buttons = <Widget>[
+        for (final (label, icon, value) in [
+          (
+            tip('Pen', AppShortcut.pdfPen),
+            Icons.edit_outlined,
+            PdfEditTool.ink,
           ),
-          PhoneButton(
-            tip('Redo', AppShortcut.redo),
-            Icons.redo,
-            editing.canRedo ? session.redo : null,
+          (
+            tip('Highlighter', AppShortcut.pdfHighlighter),
+            Icons.highlight_outlined,
+            PdfEditTool.highlight,
           ),
-          const PhoneDivider(),
-          PhoneButton(
-            'Current color',
-            Icons.circle,
-            ready && editing.tool != PdfEditTool.eraser
-                ? () => settings(ToolStyleSection.color)
-                : null,
-            color: editing.color,
+          (
+            tip('Eraser', AppShortcut.pdfEraser),
+            Icons.auto_fix_normal,
+            PdfEditTool.eraser,
           ),
+        ])
+          PhoneButton(
+            label,
+            icon,
+            ready ? () => onTool(value) : null,
+            selected: normal && editing.tool == value,
+            hold: () {
+              onTool(value);
+              settings();
+            },
+          ),
+        for (final (label, icon, action, selected) in [
+          selectionTools.first,
+          selectionTools.last,
+          selectionTools[1],
+          ...insertTools,
+        ])
+          PhoneButton(
+            label,
+            icon,
+            ready ? action : null,
+            selected: selected,
+            hold: settings,
+          ),
+        ruler,
+
+        PhoneButton(
+          tip('Undo', AppShortcut.undo),
+          Icons.undo,
+          editing.canUndo ? session.undo : null,
+        ),
+        PhoneButton(
+          tip('Redo', AppShortcut.redo),
+          Icons.redo,
+          editing.canRedo ? session.redo : null,
+        ),
+
+        PhoneButton(
+          'Current color',
+          Icons.circle,
+          ready && editing.tool != PdfEditTool.eraser
+              ? () => settings(ToolStyleSection.color)
+              : null,
+          color: editing.color,
+        ),
+        ...[
           for (final (i, preset) in catalog.presets.indexed)
             PhoneButton(
               preset.name,
@@ -325,15 +343,40 @@ class EditorToolbar extends StatelessWidget {
               color: Color(preset.color),
               hold: () => onEditPreset(i),
             ),
-          PhoneButton(
-            editing.tool == PdfEditTool.eraser
-                ? 'Eraser diameter'
-                : 'Stroke width',
-            Icons.line_weight,
-            ready ? () => settings(ToolStyleSection.width) : null,
-          ),
-          PhoneButton('Tool settings', Icons.tune, ready ? settings : null),
-          PhoneButton('Search PDF', Icons.search, onSearch),
+        ],
+        PhoneButton(
+          editing.tool == PdfEditTool.eraser
+              ? 'Eraser diameter'
+              : 'Stroke width',
+          Icons.line_weight,
+          ready ? () => settings(ToolStyleSection.width) : null,
+        ),
+        PhoneButton('Tool settings', Icons.tune, ready ? settings : null),
+        PhoneButton('Search PDF', Icons.search, onSearch),
+      ];
+      final byName = <String, List<Widget>>{};
+      var offset = 0;
+      for (final name in tools) {
+        final count = name == 'Pen presets' ? catalog.presets.length : 1;
+        byName[name] = buttons.sublist(offset, offset + count);
+        offset += count;
+      }
+      final hidden = prefs.strings('hiddenTools');
+      final favorites = prefs.strings('favoriteTools');
+      final order = toolOrder(prefs).where((name) => !hidden.contains(name));
+      return PhoneToolbar(
+        density: prefs.pdfDensity,
+        menu: menu,
+        children: [
+          ...navigation,
+          for (final favorite in [true, false])
+            for (final name in order.where(
+              (name) => favorites.contains(name) == favorite,
+            )) ...[
+              if (name == 'Pen' || name == 'Undo' || name == 'Color')
+                const PhoneDivider(),
+              ...byName[name]!,
+            ],
         ],
       );
     },
@@ -362,6 +405,7 @@ class ToolPropertiesPanel extends StatelessWidget {
       catalog.drawingPreferences,
     ]),
     builder: (context, _) => _ToolStyleDialog(
+      display: catalog.displayPreferences,
       section: section,
       key: ObjectKey(session),
       editing: session.editing,
@@ -375,7 +419,9 @@ class ToolPropertiesPanel extends StatelessWidget {
 
 class _ToolStyleDialog extends StatefulWidget {
   final ToolStyleSection section;
+  final DisplayPreferences display;
   const _ToolStyleDialog({
+    required this.display,
     this.section = ToolStyleSection.all,
     required this.preferences,
     required this.editing,
@@ -456,7 +502,7 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
               IconButton(
                 tooltip: 'Color · $label',
                 onPressed: () => setState(() {
-                  _applyColor(widget.editing, Color(c));
+                  _applyColor(widget.editing, Color(c), widget.display);
                   _shownColor = _currentColor;
                   _hex.text = _hexValue(_shownColor);
                   _error = null;
@@ -482,6 +528,7 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
               _applyColor(
                 widget.editing,
                 Color(0xFF000000 | int.parse(value, radix: 16)),
+                widget.display,
               );
               _shownColor = _currentColor;
               _error = null;

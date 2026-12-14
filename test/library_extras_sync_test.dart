@@ -161,6 +161,28 @@ void main() {
     await destination.flush();
   });
 
+  test(
+    'sync preserves local toolbar layout and page counts without exporting them',
+    () async {
+      final display = a.catalog.displayPreferences;
+      await display.update({
+        'readingZoom': 1.4,
+        'pages.note': 2,
+        'toolOrder': ['Undo', 'Pen'],
+        'accent': 0xff246789,
+      });
+      await sync(a);
+      await sync(b);
+      await sync(a);
+      await display.reload();
+      expect(display.strings('toolOrder'), ['Undo', 'Pen']);
+      expect(display.number('pages.note'), 2);
+      expect(display.number('accent'), 0xff246789);
+      expect(b.catalog.displayPreferences.number('pages.note'), 0);
+      expect(b.catalog.displayPreferences.zoom('readingZoom'), 1.4);
+    },
+  );
+
   test('paused settings stay local while library items still sync', () async {
     await a.catalog.displayPreferences.set('readingZoom', 1.4);
     await b.catalog.displayPreferences.set('readingZoom', 1.6);

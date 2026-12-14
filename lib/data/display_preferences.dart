@@ -61,17 +61,25 @@ class DisplayPreferences extends ChangeNotifier {
     return Map<String, dynamic>.from(json['values'] as Map);
   }
 
+  // The sync protocol accepts flags and zoom factors. Never interpret
+  // a page count or a folder icon index as a zoom factor.
+  bool _portable(MapEntry<String, dynamic> e) {
+    if (e.key.startsWith('pages.') ||
+        e.key.startsWith('folderIcon.') ||
+        e.key.startsWith('folderColor.') ||
+        e.key == 'accent') {
+      return false;
+    }
+    final value = e.value;
+    return value is bool ||
+        (value is num && value.isFinite && value >= .7 && value <= 2.5);
+  }
+
+  Map<String, dynamic> get localValues =>
+      Map.fromEntries(_values.entries.where((e) => !_portable(e)));
   Map<String, dynamic> toJson() => {
     'version': 1,
-    'values': {
-      for (final entry in _values.entries)
-        if (entry.value is bool ||
-            entry.value is num &&
-                (entry.value as num).isFinite &&
-                (entry.value as num) >= .7 &&
-                (entry.value as num) <= 2.5)
-          entry.key: entry.value,
-    },
+    'values': Map.fromEntries(_values.entries.where(_portable)),
   };
   Future<void> reload() async {
     await _queue;
@@ -80,6 +88,50 @@ class DisplayPreferences extends ChangeNotifier {
     await load();
   }
 
+  String choice(String key, String fallback) =>
+      _values[key] is String ? _values[key] as String : fallback;
+  int number(String key, [int fallback = 0]) =>
+      _values[key] is int ? _values[key] as int : fallback;
+  List<String> strings(String key) => _values[key] is List
+      ? (_values[key] as List).whereType<String>().toList()
+      : [];
+  PdfDensity? get density => PdfDensity.values
+      .where((d) => d.name == _values['uiDensity'])
+      .firstOrNull;
+  String get inputProfile => choice('inputProfile', '');
+
+  Future<void> selectProfile(PdfDensity profile) => _change(() {
+    if (inputProfile == profile.name) return {};
+    final prefix = 'profile.${profile.name}.';
+    final current = 'profile.$inputProfile.';
+    final choices = <String, Object>{
+      'uiDensity': (density ?? profile).name,
+      'pdfDensity': pdfDensity.name,
+      'paletteSide': choice('paletteSide', 'center'),
+      for (final k in ['toolOrder', 'hiddenTools', 'favoriteTools'])
+        k: strings(k),
+    };
+    return {
+      'inputProfile': profile.name,
+      for (final e in choices.entries) ...{
+        if (inputProfile.isNotEmpty) '$current${e.key}': e.value,
+        e.key:
+            _values['$prefix${e.key}'] as Object? ??
+            (e.key == 'uiDensity' || e.key == 'pdfDensity'
+                ? profile.name
+                : e.value),
+      },
+    };
+  });
+
+  Future<void> setDensity(PdfDensity d) =>
+      update({'uiDensity': d.name, 'pdfDensity': d.name});
+  Future<void> rememberColor(int rgb) => update({
+    'recentColors': [
+      rgb.toString(),
+      ...strings('recentColors').where((c) => c != rgb.toString()).take(4),
+    ],
+  });
   bool get phoneColors => flag('phonePdfColors', true);
   Future<void> setPhoneColors(bool visible) => set('phonePdfColors', visible);
 
@@ -105,11 +157,15 @@ class DisplayPreferences extends ChangeNotifier {
   Future<void> setPdfPageRulers(bool show) => set('showPdfPageRulers', show);
   double zoom(String key) =>
       _values[key] is num ? (_values[key] as num).toDouble().clamp(.7, 2.5) : 1;
-  Future<void> set(String key, Object value) {
+  Future<void> set(String key, Object value) => update({key: value});
+  Future<void> update(Map<String, Object> values) => _change(() => values);
+
+  Future<void> _change(Map<String, Object> Function() changes) {
     final result = _queue.then((_) async {
       await load();
-      if (_values[key] == value) return;
-      final next = {..._values, key: value};
+      final values = changes();
+      if (values.entries.every((e) => _values[e.key] == e.value)) return;
+      final next = {..._values, ...values};
       await file.parent.create(recursive: true);
       final temporary = File('${file.path}.tmp');
       await temporary.writeAsString(

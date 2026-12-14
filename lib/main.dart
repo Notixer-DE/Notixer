@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'data/notebook.dart';
+import 'data/display_preferences.dart';
 import 'data/library_backup.dart';
 import 'data/file_gateway.dart';
 import 'ui/document_workspace.dart';
@@ -41,6 +42,30 @@ class NoterApp extends StatefulWidget {
 
 class _NoterAppState extends State<NoterApp> {
   ThemeMode _appearance = ThemeMode.system;
+  DisplayPreferences? _display;
+  Object? _style;
+  void _updateStyle() {
+    final d = _display!;
+    final style = (
+      d.number('accent'),
+      d.flag('amoled', false),
+      d.density,
+      d.zoom('interfaceZoom'),
+    );
+    if (mounted && style != _style) setState(() => _style = style);
+  }
+
+  void _attach(DisplayPreferences d) {
+    _display?.removeListener(_updateStyle);
+    _display = d..addListener(_updateStyle);
+    _updateStyle();
+  }
+
+  @override
+  void dispose() {
+    _display?.removeListener(_updateStyle);
+    super.dispose();
+  }
 
   void _appearanceChanged(ThemeMode value) {
     if (mounted && _appearance != value) setState(() => _appearance = value);
@@ -59,19 +84,35 @@ class _NoterAppState extends State<NoterApp> {
       GlobalCupertinoLocalizations.delegate,
       DartPdfEditorLocalizations.delegate,
     ],
-    theme: NoterTheme.light,
-    darkTheme: NoterTheme.dark,
+    theme: NoterTheme.personalized(Brightness.light, _display),
+    darkTheme: NoterTheme.personalized(Brightness.dark, _display),
     themeMode: _appearance,
     builder: (context, child) {
       final themed = Builder(
-        builder: (context) => Theme(
-          data: NoterTheme.forWindow(context),
-          child: child ?? const SizedBox.shrink(),
-        ),
+        builder: (context) {
+          final media = MediaQuery.of(context);
+          final scale = _display?.zoom('interfaceZoom') ?? 1.0;
+          return MediaQuery(
+            data: scale == 1
+                ? media
+                : media.copyWith(
+                    textScaler: TextScaler.linear(
+                      media.textScaler.scale(16) / 16 * scale,
+                    ),
+                  ),
+            child: Theme(
+              data: _display?.density == null
+                  ? NoterTheme.forWindow(context)
+                  : Theme.of(context),
+              child: child ?? const SizedBox.shrink(),
+            ),
+          );
+        },
       );
       return widget.builder?.call(context, themed) ?? themed;
     },
     home: _Startup(
+      onDisplay: _attach,
       repository: widget.repository,
       onAppearanceChanged: _appearanceChanged,
     ),
@@ -79,7 +120,12 @@ class _NoterAppState extends State<NoterApp> {
 }
 
 class _Startup extends StatefulWidget {
-  const _Startup({this.repository, required this.onAppearanceChanged});
+  final ValueChanged<DisplayPreferences> onDisplay;
+  const _Startup({
+    required this.onDisplay,
+    this.repository,
+    required this.onAppearanceChanged,
+  });
   final LocalNotebookRepository? repository;
   final ValueChanged<ThemeMode> onAppearanceChanged;
   @override
@@ -116,6 +162,7 @@ class _StartupState extends State<_Startup> {
     final display = repository.catalog.displayPreferences;
     await display.load();
     if (mounted) {
+      widget.onDisplay(display);
       widget.onAppearanceChanged(ThemeMode.values.byName(display.appearance));
       _opened = repository;
       _backups = AutomaticBackupScheduler(

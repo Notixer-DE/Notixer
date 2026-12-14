@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../data/catalog.dart';
 import '../data/notebook.dart';
 import 'noter_theme.dart';
+import 'customization.dart';
+import '../data/display_preferences.dart';
 import 'workspace_chrome.dart';
 
 /// The same organization controls serve the desktop sidebar and phone drawer.
@@ -17,11 +19,13 @@ class LibraryNavigation extends StatelessWidget {
     required this.onTag,
     required this.onManage,
     this.showDivider = true,
+    this.display,
     this.onInbox,
     this.onTags,
     this.onTrash,
   });
 
+  final DisplayPreferences? display;
   final List<Notebook> notes;
   final List<NoteFolder> folders;
   final String? folder, tag;
@@ -36,7 +40,9 @@ class LibraryNavigation extends StatelessWidget {
     Widget entry(String title, IconData icon, String? id, int count) =>
         ListTile(
           selected: folder == id,
-          leading: Icon(icon, size: 20),
+          leading: id != null && id.isNotEmpty && display != null
+              ? folderSymbol(display!, id)
+              : Icon(icon, size: 20),
           title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           trailing: Text(
             '$count',

@@ -714,7 +714,13 @@ class LibraryExtrasSync {
                       readingPositions['markdown'] as Map,
                     ),
                   }
-                : {'version': 1, 'values': <String, dynamic>{}},
+                : {
+                    'version': 1,
+                    'values': <String, dynamic>{
+                      if (name == '.display-preferences.json')
+                        ...repository.catalog.displayPreferences.localValues,
+                    },
+                  },
       };
       final livePdf = <String>{};
       final folderNames = <String>{};
