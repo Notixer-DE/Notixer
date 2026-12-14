@@ -369,6 +369,24 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final pane = await open(tester);
+      final bar = find.byKey(const ValueKey('phone-pdf-bar'));
+      for (final size in const [
+        Size(595, 617),
+        Size(600, 617),
+        Size(795, 617),
+        Size(1440, 900),
+        Size(1100, 900),
+      ]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(tester.getSize(bar), Size(size.width, 24));
+        expect(tester.getTopLeft(find.byType(PdfEditorView)).dy, 24);
+        expect(find.byType(AppBar), findsNothing);
+        expect(
+          tester.state<EditorPaneState>(find.byType(EditorPane)),
+          same(pane),
+        );
+      }
       final sidebar = find.byKey(const ValueKey('editor-page-sidebar'));
       expect(sidebar, findsOneWidget);
       expect(find.byType(EditorToolbar), findsOneWidget);
@@ -383,6 +401,8 @@ void main() {
       pane.viewer.setZoom(1.5);
       await tester.pumpAndSettle();
       final scale = pane.viewer.zoom;
+      await tester.tap(find.byTooltip('Page navigation'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Page overview'));
       await tester.pumpAndSettle();
       expect(find.byType(PageManager), findsOneWidget);
@@ -394,13 +414,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(Dialog),
           matching: find.byTooltip('Color · Teal'),
         ),
       );
       await tester.pumpAndSettle();
       expect(pane.editing.color, const Color(0xFF238B7E));
-      await tester.tap(find.text('Done'));
+      await tester.tap(find.byTooltip('Close tool settings'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Page overview'));
       await tester.pumpAndSettle();
@@ -408,7 +428,9 @@ void main() {
       await tester.tap(find.byTooltip('Toggle page thumbnails'));
       await tester.pumpAndSettle();
       expect(sidebar, findsOneWidget);
-      await tester.tap(find.byTooltip('Hide toolbars'));
+      await tester.tap(find.byTooltip('Tools and export'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hide toolbars'));
       await tester.pumpAndSettle();
       expect(find.byType(EditorToolbar), findsNothing);
       expect(sidebar, findsNothing);

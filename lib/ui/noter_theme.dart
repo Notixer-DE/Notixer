@@ -50,10 +50,17 @@ abstract final class NoterTheme {
                 defaultTargetPlatform == TargetPlatform.iOS));
   }
 
+  static bool get desktopPlatform =>
+      defaultTargetPlatform == TargetPlatform.linux ||
+      defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.windows;
+
+  // Toolbar layout follows the device, independently of sidebar space.
+  static bool compactPdf(BuildContext context) =>
+      desktopPlatform || phonePdf(context);
+
   static bool desktopControls(BuildContext context) =>
-      (defaultTargetPlatform == TargetPlatform.linux ||
-          defaultTargetPlatform == TargetPlatform.macOS ||
-          defaultTargetPlatform == TargetPlatform.windows) &&
+      desktopPlatform &&
       MediaQuery.sizeOf(context).width >= 1000 &&
       MediaQuery.sizeOf(context).height >= 600 &&
       MediaQuery.textScalerOf(context).scale(14) <= 21;

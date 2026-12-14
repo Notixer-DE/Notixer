@@ -56,7 +56,12 @@ void main() {
       await tester.runAsync(() => directory.delete(recursive: true));
     },
   );
-  for (final width in [390.0, 1200.0]) {
+  for (final (width, platform) in const [
+    (390.0, TargetPlatform.android),
+    (795.0, TargetPlatform.windows),
+    (1200.0, TargetPlatform.android),
+  ]) {
+    final compact = platform == TargetPlatform.windows || width < 600;
     testWidgets(
       'tabs preserve PDF zoom, unfinished ink and Markdown state at width $width',
       (tester) async {
@@ -130,7 +135,7 @@ void main() {
         final zoom = pane.viewer.zoom;
         final tabsBar = find.byKey(const ValueKey('document-tabs-bar'));
         final bar = find.byKey(const ValueKey('phone-pdf-bar'));
-        if (width < 600) {
+        if (compact) {
           expect(tabsBar, findsNothing);
           expect(tester.getSize(bar).height, 24);
           expect(tester.getTopLeft(bar).dy, 24);
@@ -210,7 +215,7 @@ void main() {
         expect(pane.editing.tool, PdfEditTool.ink);
         expect(pane.viewer.zoom, closeTo(zoom, .001));
 
-        if (width < 600) {
+        if (compact) {
           final before = pane.viewer.globalRectOf(
             1,
             pane.editing.document.page(1).cropBox,
@@ -285,7 +290,7 @@ void main() {
         expect(linkedPane.viewer.zoom, closeTo(linkedZoom, .001));
         expect(pane.widget.session.ink.index.strokes, isNotEmpty);
         expect(key.currentState!.openNotebookIds, [a.id, b.id]);
-        if (width < 600) {
+        if (compact) {
           await tester.tap(find.byTooltip('Open documents'));
           await io();
           await tester.tap(find.text(a.title).last);
@@ -300,7 +305,7 @@ void main() {
         );
         expect(pane.viewer.currentPage, 1);
         expect(pane.viewer.zoom, closeTo(zoom, .001));
-        if (width < 600) {
+        if (compact) {
           for (final label in ['Undo', 'Redo']) {
             final action = find.byTooltip(label);
             await tester.ensureVisible(action);
@@ -323,15 +328,19 @@ void main() {
           }
           tester.platformDispatcher.textScaleFactorTestValue = 2;
           addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-          for (final size in const [
-            Size(320, 640),
-            Size(360, 800),
-            Size(390, 844),
-            Size(412, 915),
-            Size(844, 390),
-          ]) {
+          for (final size
+              in platform == TargetPlatform.windows
+                  ? const [Size(595, 617), Size(795, 617), Size(1440, 900)]
+                  : const [
+                      Size(320, 640),
+                      Size(360, 800),
+                      Size(390, 844),
+                      Size(412, 915),
+                      Size(844, 390),
+                    ]) {
             tester.view.physicalSize = size;
             await io();
+            expect(tabsBar, findsNothing);
             expect(tester.getSize(bar), Size(size.width, 24));
             expect(tester.getTopLeft(find.byType(EditorPane)).dy, 48);
             for (final element
@@ -401,6 +410,7 @@ void main() {
         expect(FileGateway.workspaceBeforeClose, isNull);
         await tester.runAsync(() => directory.delete(recursive: true));
       },
+      variant: TargetPlatformVariant.only(platform),
     );
   }
   testWidgets(

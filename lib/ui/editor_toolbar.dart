@@ -721,7 +721,7 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
     final tools = [
       if (widget.section == ToolStyleSection.all &&
           widget.onClose != null &&
-          NoterTheme.phonePdf(context) &&
+          NoterTheme.compactPdf(context) &&
           (tool == PdfEditTool.ink || tool == PdfEditTool.highlight))
         SwitchListTile(
           contentPadding: EdgeInsets.zero,

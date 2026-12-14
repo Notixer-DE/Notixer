@@ -660,7 +660,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                     ),
                   ),
                 ListTile(
-                  title: const Text('Phone PDF toolbar size'),
+                  title: const Text('PDF toolbar size'),
                   subtitle: DropdownButton<PdfDensity>(
                     isExpanded: true,
                     value: display.pdfDensity,
@@ -679,7 +679,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 ),
                 SwitchListTile(
                   title: const Text('Show PDF color bar'),
-                  subtitle: const Text('On phones with the pen or highlighter'),
+                  subtitle: const Text(
+                    'With the pen or highlighter on phones and desktops',
+                  ),
                   value: display.phoneColors,
                   onChanged: (visible) => _saveWorkspacePreference(
                     () => display.setPhoneColors(visible),
@@ -876,11 +878,11 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       PopupMenuItem(value: capture, child: const Text('Capture to Inbox')),
   ];
 
-  bool get _phonePdf =>
+  bool get _compactPdf =>
       _selected >= 0 &&
       _tabs[_selected].note.isPdf &&
-      NoterTheme.phonePdf(context);
-  bool get _tabRow => _tabs.isNotEmpty && _showTabs && !_phonePdf;
+      NoterTheme.compactPdf(context);
+  bool get _tabRow => _tabs.isNotEmpty && _showTabs && !_compactPdf;
 
   Future<void> _phoneTabs() async {
     final current = _tabs[_selected];
@@ -1428,7 +1430,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 await closeNotebook(tab.note.id);
               },
       AppShortcut.toggleTabs =>
-        _phonePdf ? _phoneTabs : () => setState(() => _showTabs = !_showTabs),
+        _compactPdf ? _phoneTabs : () => setState(() => _showTabs = !_showTabs),
       AppShortcut.save => () async {
         await saveAll();
       },
@@ -1609,7 +1611,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       },
       child: Column(
         children: [
-          if (_activeTimer case final timer? when !_phonePdf)
+          if (_activeTimer case final timer? when !_compactPdf)
             Material(
               color: Theme.of(context).colorScheme.surfaceContainerLow,
               child: SafeArea(
@@ -1685,7 +1687,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 unawaited(_library.syncFiles?.call([note.id]));
               },
             ),
-          if (!_phonePdf &&
+          if (!_compactPdf &&
               _selected >= 0 &&
               _tabs[_selected].note.isUnresolvedFileConflict)
             _fileConflictBanner(_tabs[_selected].note),
@@ -1697,10 +1699,11 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   ignoring: _busy,
                   child: MediaQuery.removePadding(
                     context: context,
-                    removeTop: (_activeTimer != null && !_phonePdf) || _tabRow,
+                    removeTop:
+                        (_activeTimer != null && !_compactPdf) || _tabRow,
                     child: DocumentTabsChrome(
                       tabsVisible: _tabRow,
-                      onShowTabs: _phonePdf
+                      onShowTabs: _compactPdf
                           ? _phoneTabs
                           : _tabs.isNotEmpty && !_showTabs
                           ? () => setState(() => _showTabs = true)
@@ -1811,7 +1814,8 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                     ),
                   ),
                 ),
-                if (_phonePdf && _tabs[_selected].note.isUnresolvedFileConflict)
+                if (_compactPdf &&
+                    _tabs[_selected].note.isUnresolvedFileConflict)
                   Positioned(
                     left: 4,
                     bottom: 8,
