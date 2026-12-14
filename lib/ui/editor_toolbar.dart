@@ -1,5 +1,6 @@
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
+
 import 'drawing_color_swatch.dart';
 import 'drawing_palette.dart';
 import '../data/catalog.dart';
@@ -8,6 +9,7 @@ import '../data/drawing_preferences.dart';
 import '../data/keyboard_shortcuts.dart';
 import 'noter_theme.dart';
 import 'workspace_chrome.dart';
+import 'phone_toolbar.dart';
 
 void _applyColor(PdfEditingController editing, Color color) {
   editing.color = color;
@@ -15,6 +17,110 @@ void _applyColor(PdfEditingController editing, Color color) {
     return;
   }
   if (editing.canRestyleSelected) editing.restyleSelected(color: color);
+}
+
+void _showPhoneSettings(
+  BuildContext context,
+  DocumentSession session,
+  ToolStyleSection section,
+) {
+  final catalog = session.repository.catalog;
+  showDialog<void>(
+    context: context,
+    barrierColor: Colors.black12,
+    builder: (dialog) => Dialog(
+      alignment: Alignment.topRight,
+      insetPadding: EdgeInsets.fromLTRB(
+        8,
+        catalog.displayPreferences.pdfDensity.height + 4,
+        8,
+        8,
+      ),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: SizedBox(
+        width: 306,
+        height: switch (section) {
+          ToolStyleSection.width => 242,
+          ToolStyleSection.color => 310,
+          _ => 420,
+        },
+        child: ToolPropertiesPanel(
+          section: section,
+          session: session,
+          catalog: catalog,
+          onClose: () => Navigator.pop(dialog),
+        ),
+      ),
+    ),
+  );
+}
+
+/// A contextual overlay keeps the canvas fixed while switching tools.
+class PhoneColorBar extends StatelessWidget {
+  const PhoneColorBar({super.key, required this.session});
+  final DocumentSession session;
+  @override
+  Widget build(BuildContext context) {
+    final display = session.repository.catalog.displayPreferences;
+    final editing = session.editing;
+    return ListenableBuilder(
+      listenable: Listenable.merge([display, editing, session.preferences]),
+      builder: (context, _) {
+        if (!display.phoneColors ||
+            (editing.tool != PdfEditTool.ink &&
+                editing.tool != PdfEditTool.highlight)) {
+          return const SizedBox.shrink();
+        }
+        final density = display.pdfDensity;
+        // Keep the first line of fit-page documents clear on short displays.
+        final landscape =
+            MediaQuery.orientationOf(context) == Orientation.landscape;
+        final height = landscape ? 20.0 : 18 + density.height / 4;
+        final diameter = density.icon.clamp(12.0, height - 6);
+
+        void custom() =>
+            _showPhoneSettings(context, session, ToolStyleSection.color);
+        return Material(
+          key: const ValueKey('phone-pdf-colors'),
+          color: Theme.of(context).colorScheme.surface,
+          elevation: 1,
+          borderRadius: const BorderRadius.vertical(bottom: Radius.circular(6)),
+          child: SizedBox(
+            height: height,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: IconTheme.merge(
+                data: IconThemeData(size: diameter),
+                child: PhoneScroll(
+                  children: [
+                    for (final (label, rgb) in drawingPalette)
+                      PhoneButton(
+                        'Quick color · $label',
+                        Icons.circle,
+                        session.toolsReady
+                            ? () => _applyColor(editing, Color(rgb))
+                            : null,
+                        swatch: true,
+                        color: Color(rgb),
+                        selected: editing.color.toARGB32() == rgb,
+                        hold: custom,
+                      ),
+                    const PhoneDivider(),
+                    PhoneButton(
+                      'Custom color',
+                      Icons.palette_outlined,
+                      session.toolsReady ? custom : null,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// One tool strip for every viewport. Secondary tools scroll rather than
@@ -31,6 +137,9 @@ class EditorToolbar extends StatelessWidget {
     required this.onImage,
     required this.onPreset,
     required this.onEditPreset,
+    this.onSearch,
+    this.phoneMenu,
+    this.phoneNavigation = const [],
     this.lassoActive = false,
     this.tapeActive = false,
     this.learningActive = false,
@@ -41,6 +150,9 @@ class EditorToolbar extends StatelessWidget {
     this.contextualProperties = false,
   });
 
+  final VoidCallback? onSearch;
+  final Widget? phoneMenu;
+  final List<Widget> phoneNavigation;
   final DocumentSession session;
   final LibraryCatalog catalog;
   final VoidCallback onTextSelection, onLasso, onTape, onImage;
@@ -56,6 +168,7 @@ class EditorToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
+      catalog.displayPreferences,
       session.editing,
       session.preferences,
       catalog,
@@ -82,28 +195,38 @@ class EditorToolbar extends StatelessWidget {
       if (preferred >= 0 && matches(catalog.presets[preferred])) {
         presetIndex = preferred;
       }
+      void settings([ToolStyleSection section = ToolStyleSection.all]) =>
+          _showPhoneSettings(context, session, section);
       Widget tool(
         String label,
         IconData icon,
         VoidCallback? action, {
         bool selected = false,
         AppShortcut? shortcut,
-      }) => IconButton(
-        tooltip: shortcut == null
-            ? label
-            : shortcuts?.tooltip(label, shortcut) ?? label,
-        isSelected: selected,
-        onPressed: session.toolsReady ? action : null,
-        style: IconButton.styleFrom(
-          backgroundColor: selected
-              ? Theme.of(context).colorScheme.primaryContainer
-              : null,
-          foregroundColor: selected
-              ? Theme.of(context).colorScheme.onPrimaryContainer
-              : Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-        icon: Icon(icon, size: 18),
-      );
+      }) => phoneMenu != null
+          ? PhoneButton(
+              label,
+              icon,
+              session.toolsReady ? action : null,
+              selected: selected,
+              hold: settings,
+            )
+          : IconButton(
+              tooltip: shortcut == null
+                  ? label
+                  : shortcuts?.tooltip(label, shortcut) ?? label,
+              isSelected: selected,
+              onPressed: session.toolsReady ? action : null,
+              style: IconButton.styleFrom(
+                backgroundColor: selected
+                    ? Theme.of(context).colorScheme.primaryContainer
+                    : null,
+                foregroundColor: selected
+                    ? Theme.of(context).colorScheme.onPrimaryContainer
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              icon: Icon(icon, size: 18),
+            );
       final selectionTools = [
         (
           'Lasso selection',
@@ -183,6 +306,107 @@ class EditorToolbar extends StatelessWidget {
                 if (context.mounted) action?.call();
               },
       );
+      final ruler = tool(
+        'Straight strokes (ruler)',
+        Icons.straighten,
+        rulerTool == null
+            ? null
+            : () async {
+                try {
+                  await catalog.drawingPreferences.toggleStraightStrokes(
+                    rulerTool,
+                  );
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Could not save ruler mode: $e')),
+                    );
+                  }
+                }
+              },
+        selected:
+            rulerTool != null &&
+            catalog.drawingPreferences.straightStrokesFor(rulerTool),
+      );
+      if (phoneMenu case final menu?) {
+        final ready = session.toolsReady;
+        return PhoneToolbar(
+          density: catalog.displayPreferences.pdfDensity,
+          menu: menu,
+          children: [
+            ...phoneNavigation,
+            const PhoneDivider(),
+            for (final (label, icon, value) in [
+              ('Pen', Icons.edit_outlined, PdfEditTool.ink),
+              ('Highlighter', Icons.highlight_outlined, PdfEditTool.highlight),
+              ('Eraser', Icons.auto_fix_normal, PdfEditTool.eraser),
+            ])
+              PhoneButton(
+                label,
+                icon,
+                ready ? () => onTool(value) : null,
+                selected: normal && editing.tool == value,
+                hold: () {
+                  onTool(value);
+                  settings();
+                },
+              ),
+            for (final (label, icon, action, _, selected) in [
+              selectionTools.first,
+              selectionTools.last,
+              selectionTools[1],
+              ...insertTools,
+            ])
+              PhoneButton(
+                label,
+                icon,
+                ready ? action : null,
+                selected: selected,
+                hold: settings,
+              ),
+            ruler,
+            const PhoneDivider(),
+            PhoneButton(
+              'Undo',
+              Icons.undo,
+              editing.canUndo ? session.undo : null,
+            ),
+            PhoneButton(
+              'Redo',
+              Icons.redo,
+              editing.canRedo ? session.redo : null,
+            ),
+            const PhoneDivider(),
+            PhoneButton(
+              'Current color',
+              Icons.circle,
+              ready && editing.tool != PdfEditTool.eraser
+                  ? () => settings(ToolStyleSection.color)
+                  : null,
+              color: editing.color,
+            ),
+            for (final (i, preset) in catalog.presets.indexed)
+              PhoneButton(
+                preset.name,
+                preset.tool == 'highlight' ? Icons.highlight : Icons.edit,
+                ready ? () => onPreset(preset) : null,
+                key: ValueKey('pen-preset-$i'),
+                selected: presetIndex == i,
+                color: Color(preset.color),
+                hold: () => onEditPreset(i),
+              ),
+            PhoneButton(
+              editing.tool == PdfEditTool.eraser
+                  ? 'Eraser diameter'
+                  : 'Stroke width',
+              Icons.line_weight,
+              ready ? () => settings(ToolStyleSection.width) : null,
+            ),
+            PhoneButton('Tool settings', Icons.tune, ready ? settings : null),
+            PhoneButton('Search PDF', Icons.search, onSearch),
+          ],
+        );
+      }
       return LayoutBuilder(
         builder: (context, constraints) => WorkspaceToolbar(
           child: Row(
@@ -233,33 +457,7 @@ class EditorToolbar extends StatelessWidget {
                           shortcut: shortcut,
                           selected: selected,
                         ),
-                    tool(
-                      'Straight strokes (ruler)',
-                      Icons.straighten,
-                      rulerTool == null
-                          ? null
-                          : () async {
-                              try {
-                                await catalog.drawingPreferences
-                                    .toggleStraightStrokes(rulerTool);
-                              } catch (e) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        'Could not save ruler mode: $e',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            },
-                      selected:
-                          rulerTool != null &&
-                          catalog.drawingPreferences.straightStrokesFor(
-                            rulerTool,
-                          ),
-                    ),
+                    ruler,
                     const ToolbarSeparator(),
                     for (var i = 0; i < catalog.presets.length; i++)
                       Tooltip(
@@ -417,8 +615,11 @@ class _ScrollableToolsState extends State<_ScrollableTools> {
   );
 }
 
+enum ToolStyleSection { all, color, width }
+
 class ToolPropertiesPanel extends StatelessWidget {
   const ToolPropertiesPanel({
+    this.section = ToolStyleSection.all,
     super.key,
     required this.session,
     required this.catalog,
@@ -427,6 +628,7 @@ class ToolPropertiesPanel extends StatelessWidget {
 
   final DocumentSession session;
   final LibraryCatalog catalog;
+  final ToolStyleSection section;
   final VoidCallback onClose;
 
   @override
@@ -437,6 +639,7 @@ class ToolPropertiesPanel extends StatelessWidget {
       catalog.drawingPreferences,
     ]),
     builder: (context, _) => _ToolStyleDialog(
+      section: section,
       key: ObjectKey(session),
       editing: session.editing,
       preferences: session.preferences,
@@ -449,7 +652,9 @@ class ToolPropertiesPanel extends StatelessWidget {
 }
 
 class _ToolStyleDialog extends StatefulWidget {
+  final ToolStyleSection section;
   const _ToolStyleDialog({
+    this.section = ToolStyleSection.all,
     required this.preferences,
     required this.editing,
     required this.drawing,
@@ -514,7 +719,19 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
     final showStroke = !widget.contextual || tool != PdfEditTool.eraser;
     final showEraser = !widget.contextual || tool == PdfEditTool.eraser;
     final tools = [
-      if (showStroke) ...[
+      if (widget.section == ToolStyleSection.all &&
+          widget.onClose != null &&
+          NoterTheme.phonePdf(context) &&
+          (tool == PdfEditTool.ink || tool == PdfEditTool.highlight))
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Straight strokes (ruler)'),
+          value: widget.drawing.straightStrokesFor(tool!.name),
+          onChanged: (v) => _changeDrawing(
+            widget.drawing.setStraightStrokes(v, tool: tool.name),
+          ),
+        ),
+      if (showStroke && widget.section != ToolStyleSection.width) ...[
         Wrap(
           children: [
             for (final (label, c) in drawingPalette)
@@ -555,6 +772,8 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
             }
           }),
         ),
+      ],
+      if (showStroke && widget.section != ToolStyleSection.color) ...[
         Text(
           'Stroke width: ${(_widthPreview ?? p.strokeWidth).toStringAsFixed(1)} pt',
         ),
@@ -585,7 +804,8 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
             widget.editing.restyleSelected(opacity: value);
           }),
         ),
-        if (!widget.contextual || tool == PdfEditTool.ink)
+        if (widget.section == ToolStyleSection.all &&
+            (!widget.contextual || tool == PdfEditTool.ink))
           SwitchListTile(
             key: const ValueKey('fixed-pressure-ink'),
             contentPadding: EdgeInsets.zero,
@@ -595,7 +815,8 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
               widget.drawing.setPressureSensitive('ink', !value),
             ),
           ),
-        if (!widget.contextual || tool == PdfEditTool.highlight)
+        if (widget.section == ToolStyleSection.all &&
+            (!widget.contextual || tool == PdfEditTool.highlight))
           SwitchListTile(
             key: const ValueKey('fixed-pressure-highlight'),
             contentPadding: EdgeInsets.zero,

@@ -19,6 +19,7 @@ class DocumentTabController extends ChangeNotifier {
   String title;
   final KeyboardShortcuts? shortcuts;
   bool dirty = false;
+  String? saveStatus;
   Object? _owner;
   bool _disposed = false;
   Future<bool> Function()? _save;
@@ -73,10 +74,14 @@ class DocumentTabController extends ChangeNotifier {
 
   void deactivate() => _pause?.call();
   Future<bool> save() async => await _save?.call() ?? true;
-  void update(String value, bool unsaved) {
-    if (_disposed || (title == value && dirty == unsaved)) return;
+  void update(String value, bool unsaved, {String? status}) {
+    if (_disposed ||
+        (title == value && dirty == unsaved && saveStatus == status)) {
+      return;
+    }
     title = value;
     dirty = unsaved;
+    saveStatus = status;
     notifyListeners();
   }
 

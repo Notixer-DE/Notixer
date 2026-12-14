@@ -3,6 +3,21 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+enum PdfDensity {
+  standard(48, 24),
+  micro(32, 15),
+  minimal(24, 12);
+
+  const PdfDensity(this.height, this.icon);
+  final double height, icon;
+  String get description => '$label · ${height.toInt()} dp';
+  String get label => switch (this) {
+    minimal => 'Small',
+    micro => 'Medium',
+    standard => 'Large',
+  };
+}
+
 /// Portable UI choices, independent of window dimensions and device identity.
 class DisplayPreferences extends ChangeNotifier {
   DisplayPreferences(this.file);
@@ -64,6 +79,18 @@ class DisplayPreferences extends ChangeNotifier {
     _values = {};
     await load();
   }
+
+  bool get phoneColors => flag('phonePdfColors', true);
+  Future<void> setPhoneColors(bool visible) => set('phonePdfColors', visible);
+
+  PdfDensity get pdfDensity => _values['pdfDensity'] == 'compact'
+      ? PdfDensity.micro
+      : PdfDensity.values
+                .where((d) => d.name == _values['pdfDensity'])
+                .firstOrNull ??
+            PdfDensity.minimal;
+  Future<void> setPdfDensity(PdfDensity density) =>
+      set('pdfDensity', density.name);
 
   String get appearance => switch (_values['appearance']) {
     'light' => 'light',

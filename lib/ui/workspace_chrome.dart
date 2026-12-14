@@ -4,17 +4,26 @@ import 'noter_theme.dart';
 /// The PDF and Markdown tool strips share sizing, borders and interaction
 /// states. Desktop density never shrinks touch targets on a phone or tablet.
 class WorkspaceToolbar extends StatelessWidget {
-  const WorkspaceToolbar({super.key, required this.child, this.minHeight = 0});
+  const WorkspaceToolbar({
+    super.key,
+    required this.child,
+    this.phoneOverlay = false,
+    this.minHeight = 0,
+  });
   final Widget child;
+  static const double overlayHeight = 36;
+  final bool phoneOverlay;
   final double minHeight;
   @override
   Widget build(BuildContext context) {
     final compact = NoterTheme.compactControlTargets(context);
-    final extent = NoterTheme.controlExtent(context);
+    final extent = phoneOverlay
+        ? overlayHeight
+        : NoterTheme.controlExtent(context);
     return Theme(
       data: Theme.of(context).copyWith(
         visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
-        materialTapTargetSize: compact
+        materialTapTargetSize: compact || phoneOverlay
             ? MaterialTapTargetSize.shrinkWrap
             : MaterialTapTargetSize.padded,
         iconButtonTheme: IconButtonThemeData(
@@ -48,7 +57,9 @@ class WorkspaceToolbar extends StatelessWidget {
           ),
         ),
         child: SizedBox(
-          height: minHeight.clamp(compact ? 44.0 : 52.0, double.infinity),
+          height: phoneOverlay
+              ? overlayHeight
+              : minHeight.clamp(compact ? 44.0 : 52.0, double.infinity),
           child: child,
         ),
       ),

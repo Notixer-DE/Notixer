@@ -4,6 +4,7 @@
 // NOTER_DESIGN_DEVICES=desktop,phone,tablet-landscape.
 import 'dart:io';
 import 'package:noter/data/media.dart';
+import 'package:noter/data/display_preferences.dart';
 import 'package:noter/ui/media_page.dart';
 import 'dart:ui' as ui;
 import 'package:dart_pdf_editor_assets/dart_pdf_editor_assets.dart';
@@ -52,12 +53,18 @@ Future<void> _capture(String name) async {
 
 double _textScale = 1;
 Widget _app(Widget home) => MaterialApp(
-  theme: NoterTheme.light,
+  theme: Platform.environment['NOTER_DESIGN_DARK'] == '1'
+      ? NoterTheme.dark
+      : NoterTheme.light,
   debugShowCheckedModeBanner: false,
   builder: (context, child) => MediaQuery(
-    data: MediaQuery.of(
-      context,
-    ).copyWith(textScaler: TextScaler.linear(_textScale)),
+    data: MediaQuery.of(context).copyWith(
+      // PreviewBinding changes render constraints, not the engine's view metrics.
+      size: const bool.fromEnvironment('NOTIXER_DESIGN_INTERACTIVE')
+          ? null
+          : PreviewBinding.size,
+      textScaler: TextScaler.linear(_textScale),
+    ),
     child: Theme(data: NoterTheme.forWindow(context), child: child!),
   ),
   home: home,
@@ -290,6 +297,37 @@ Future<void> _run() async {
       _find((widget) => widget.key == ValueKey('workspace-${area.name}')),
     );
     await _show(_app(DocumentWorkspace(repository: repository)));
+    if (Platform.environment['NOTER_DESIGN_PDF_ONLY'] == '1') {
+      final workspace =
+          (_find((widget) => widget is DocumentWorkspace) as StatefulElement)
+                  .state
+              as DocumentWorkspaceState;
+      await workspace.openNotebook(pdfNote);
+      final draw = await _waitFor(
+        (widget) => widget.key == const ValueKey('pdf-mode-draw'),
+      );
+      await _pause();
+      await _pause();
+      await _pause();
+      await _capture('read-$device');
+      await tapElement(draw);
+      await _pause();
+      await _capture('draw-$device');
+      if (device.startsWith('phone')) {
+        for (final size in PdfDensity.values.where(
+          (size) => size != PdfDensity.minimal,
+        )) {
+          await repository.catalog.displayPreferences.setPdfDensity(size);
+          await _pause();
+          await _capture('draw-${size.label.toLowerCase()}-$device');
+        }
+      }
+
+      if (errors.isNotEmpty) {
+        throw StateError('${errors.length} Flutter errors');
+      }
+      return;
+    }
     if (website && device == 'desktop') {
       final workspace =
           (_find((widget) => widget is DocumentWorkspace) as StatefulElement)
