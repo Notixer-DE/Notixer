@@ -692,7 +692,12 @@ class EditorPaneState extends State<EditorPane> {
   );
 
   Widget _phonePages() => ListenableBuilder(
-    listenable: Listenable.merge([viewer, widget.session, navigation]),
+    listenable: Listenable.merge([
+      viewer,
+      widget.session,
+      navigation,
+      widget.shortcuts,
+    ]),
     builder: (context, _) {
       final page = viewer.currentPage;
       final count = editing.document.pageCount;
@@ -717,7 +722,11 @@ class EditorPaneState extends State<EditorPane> {
             mainAxisSize: MainAxisSize.min,
             children: [
               action(
-                'Previous page',
+                widget.shortcuts?.tooltip(
+                      'Previous page',
+                      AppShortcut.pdfPreviousPage,
+                    ) ??
+                    'Previous page',
                 Icons.chevron_left,
                 page > 0 ? () => navigation.jumpToPage(page - 1) : null,
               ),
@@ -738,7 +747,11 @@ class EditorPaneState extends State<EditorPane> {
                 ),
               ),
               action(
-                'Next page',
+                widget.shortcuts?.tooltip(
+                      'Next page',
+                      AppShortcut.pdfNextPage,
+                    ) ??
+                    'Next page',
                 Icons.chevron_right,
                 page + 1 < count ? () => navigation.jumpToPage(page + 1) : null,
               ),

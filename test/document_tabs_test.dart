@@ -177,7 +177,7 @@ void main() {
           1,
           pane.editing.document.page(1).cropBox,
         );
-        await tester.longPress(find.byTooltip('Pen'));
+        await tester.longPress(find.byTooltip(RegExp(r'^Pen(?: |$)')));
         await io();
         expect(find.byTooltip('Close tool settings'), findsOneWidget);
         expect(
@@ -258,7 +258,7 @@ void main() {
         expect(pane.viewer.currentPage, 1);
         expect(pane.viewer.zoom, closeTo(zoom, .001));
         for (final label in ['Undo', 'Redo']) {
-          final action = find.byTooltip(label);
+          final action = find.byTooltip(RegExp('^$label'));
           await tester.ensureVisible(action);
           await tester.pumpAndSettle();
           await tester.tap(action);

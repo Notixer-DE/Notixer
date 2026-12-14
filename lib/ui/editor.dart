@@ -1139,6 +1139,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               children: [
                 if (_showChrome)
                   EditorToolbar(
+                    shortcuts: _shortcuts,
                     onSearch: () => active.key.currentState?.toggleSearch(),
                     menu: _fileMenu(),
                     navigation: [

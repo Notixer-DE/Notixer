@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'drawing_color_swatch.dart';
 import 'drawing_palette.dart';
 import '../data/catalog.dart';
+import '../data/keyboard_shortcuts.dart';
 import '../data/document_session.dart';
 import '../data/drawing_preferences.dart';
 import 'phone_toolbar.dart';
@@ -138,6 +139,7 @@ class EditorToolbar extends StatelessWidget {
     required this.onEditPreset,
     this.onSearch,
     required this.menu,
+    this.shortcuts,
     this.navigation = const [],
     this.lassoActive = false,
     this.tapeActive = false,
@@ -147,6 +149,7 @@ class EditorToolbar extends StatelessWidget {
 
   final VoidCallback? onSearch;
   final Widget menu;
+  final KeyboardShortcuts? shortcuts;
   final List<Widget> navigation;
   final DocumentSession session;
   final LibraryCatalog catalog;
@@ -160,6 +163,7 @@ class EditorToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
+      shortcuts,
       catalog.displayPreferences,
       session.editing,
       session.preferences,
@@ -188,16 +192,23 @@ class EditorToolbar extends StatelessWidget {
       }
       void settings([ToolStyleSection section = ToolStyleSection.all]) =>
           _showPhoneSettings(context, session, section);
+      String tip(String label, AppShortcut command) =>
+          shortcuts?.tooltip(label, command) ?? label;
       final selectionTools = [
-        ('Lasso selection', Icons.gesture, onLasso, lassoActive),
         (
-          'Select text',
+          tip('Lasso selection', AppShortcut.pdfLasso),
+          Icons.gesture,
+          onLasso,
+          lassoActive,
+        ),
+        (
+          tip('Select text', AppShortcut.pdfSelectText),
           Icons.highlight_alt,
           onTextSelection,
           normal && editing.tool == null,
         ),
         (
-          'Select',
+          tip('Select', AppShortcut.pdfSelect),
           Icons.near_me_outlined,
           () => onTool(PdfEditTool.select),
           normal && editing.tool == PdfEditTool.select,
@@ -205,7 +216,7 @@ class EditorToolbar extends StatelessWidget {
       ];
       final insertTools = <(String, IconData, VoidCallback, bool)>[
         (
-          'Insert text',
+          tip('Insert text', AppShortcut.pdfInsertText),
           Icons.text_fields_outlined,
           () => onTool(PdfEditTool.freeText),
           normal && editing.tool == PdfEditTool.freeText,
@@ -244,9 +255,21 @@ class EditorToolbar extends StatelessWidget {
           ...navigation,
           const PhoneDivider(),
           for (final (label, icon, value) in [
-            ('Pen', Icons.edit_outlined, PdfEditTool.ink),
-            ('Highlighter', Icons.highlight_outlined, PdfEditTool.highlight),
-            ('Eraser', Icons.auto_fix_normal, PdfEditTool.eraser),
+            (
+              tip('Pen', AppShortcut.pdfPen),
+              Icons.edit_outlined,
+              PdfEditTool.ink,
+            ),
+            (
+              tip('Highlighter', AppShortcut.pdfHighlighter),
+              Icons.highlight_outlined,
+              PdfEditTool.highlight,
+            ),
+            (
+              tip('Eraser', AppShortcut.pdfEraser),
+              Icons.auto_fix_normal,
+              PdfEditTool.eraser,
+            ),
           ])
             PhoneButton(
               label,
@@ -274,12 +297,12 @@ class EditorToolbar extends StatelessWidget {
           ruler,
           const PhoneDivider(),
           PhoneButton(
-            'Undo',
+            tip('Undo', AppShortcut.undo),
             Icons.undo,
             editing.canUndo ? session.undo : null,
           ),
           PhoneButton(
-            'Redo',
+            tip('Redo', AppShortcut.redo),
             Icons.redo,
             editing.canRedo ? session.redo : null,
           ),
