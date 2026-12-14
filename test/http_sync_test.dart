@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:noter/data/markdown_document.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,6 +23,90 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
   });
   tearDown(() => directory.delete(recursive: true));
+
+  test(
+    'cancel stalled headers and response bodies, keep local notes and retry',
+    () async {
+      final key = await SyncCrypto.generateRecoveryKey();
+      final crypto = await SyncCrypto.create(key, 'offline-test');
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final controller = SyncController(repository);
+      final bytes = MarkdownDocument('Local changes').encode();
+      final note = await repository.create('Local', bytes, paper: 'markdown');
+      Completer<void>? stalled;
+      var streamBody = false;
+      var sessions = 0;
+      server.listen((request) async {
+        await request.drain<void>();
+        final response = request.response;
+        if (request.uri.path == '/api/v1/session') {
+          sessions++;
+          final waiting = stalled;
+          if (waiting != null) {
+            if (streamBody) {
+              response.write('{');
+              await response.flush();
+            }
+            waiting.complete();
+            return;
+          }
+          response.write(
+            jsonEncode({
+              'version': 1,
+              'account': 'offline-test',
+              'key_check': crypto.keyCheck,
+            }),
+          );
+        } else if (request.uri.path == '/api/v1/key-check') {
+          response.statusCode = 204;
+        } else if (request.uri.path == '/api/v1/changes') {
+          response.write('{"cursor":0,"items":[]}');
+        } else {
+          response.statusCode = 404;
+        }
+        await response.close();
+      });
+      try {
+        await HttpOverrides.runWithHttpOverrides(() async {
+          await controller.connect(
+            'http://127.0.0.1:${server.port}',
+            'a' * 64,
+            key,
+            allowHttp: true,
+          );
+          expect(controller.error, isNull);
+          for (final body in [false, true]) {
+            streamBody = body;
+            final waiting = stalled = Completer<void>();
+            final running = controller.synchronize();
+            final queued = controller.synchronizePreferences();
+            await waiting.future.timeout(const Duration(seconds: 5));
+            expect(controller.canCancel, isTrue);
+            controller.cancelSync();
+            controller.cancelSync();
+            await Future.wait([
+              running,
+              queued,
+            ]).timeout(const Duration(seconds: 2));
+            expect(controller.busy, isFalse);
+            expect(controller.cancelled, isTrue);
+            expect(controller.lastSyncedAt, isNull);
+            expect(controller.error, isNull);
+            expect(await repository.load(note.id), orderedEquals(bytes));
+          }
+          expect(sessions, 3);
+          stalled = null;
+          await controller.synchronize(noteId: 'absent', onlyIfChanged: true);
+          expect(controller.error, isNull);
+          expect(controller.cancelled, isFalse);
+          expect(controller.lastSyncedAt, isNotNull);
+        }, _RealNetwork());
+      } finally {
+        controller.dispose();
+        await server.close(force: true);
+      }
+    },
+  );
 
   test(
     'HTTP consent survives configuration reload and can be revoked without deleting credentials',

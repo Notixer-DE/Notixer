@@ -60,8 +60,8 @@ void main() {
     (390.0, TargetPlatform.android),
     (795.0, TargetPlatform.windows),
     (1200.0, TargetPlatform.android),
+    (1024.0, TargetPlatform.iOS),
   ]) {
-    final compact = platform == TargetPlatform.windows || width < 600;
     testWidgets(
       'tabs preserve PDF zoom, unfinished ink and Markdown state at width $width',
       (tester) async {
@@ -135,66 +135,24 @@ void main() {
         final zoom = pane.viewer.zoom;
         final tabsBar = find.byKey(const ValueKey('document-tabs-bar'));
         final bar = find.byKey(const ValueKey('phone-pdf-bar'));
-        if (compact) {
-          expect(tabsBar, findsNothing);
-          expect(tester.getSize(bar).height, 24);
-          expect(tester.getTopLeft(bar).dy, 24);
-          expect(tester.getTopLeft(find.byType(EditorPane)).dy, 48);
-          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-          await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
-          await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
-          await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
-          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-          await io();
-          expect(find.text('Open documents'), findsOneWidget);
-          await tester.binding.handlePopRoute();
-          await io();
-          expect(tabsBar, findsNothing);
-          await tester.tap(find.byTooltip('Open documents'));
-          await io();
-          expect(find.byTooltip('Close tab: ${a.title}'), findsOneWidget);
-          await tester.tap(find.text('Open another document'));
-        } else {
-          expect(tester.getSize(tabsBar).height, 52);
-          expect(
-            tester.getSize(find.byTooltip('Close tab: ${a.title}')).height,
-            greaterThanOrEqualTo(48),
-          );
-          // The tab strip consumes the status inset once. The editor must start
-          // immediately below it rather than reserving another empty status bar.
-          final header = find.byType(AppBar);
-          expect(
-            tester.getSize(header).height,
-            NoterTheme.headerHeight(tester.element(header)),
-          );
-          expect(
-            tester.getTopLeft(header).dy,
-            tester.getBottomLeft(tabsBar).dy,
-          );
-          await tester.tap(find.byTooltip('Hide document tabs'));
-          await tester.pump();
-          expect(find.byKey(ValueKey('document-tab-${a.id}')), findsNothing);
-          expect(find.byTooltip('Show document tabs'), findsOneWidget);
-          final restorePosition = tester.getTopLeft(
-            find.byTooltip('Show document tabs'),
-          );
-          expect(restorePosition.dx, lessThan(50));
-          expect(restorePosition.dy, lessThan(80));
-          expect(
-            tester.getTopLeft(find.byTooltip('Back to library')).dx,
-            greaterThanOrEqualTo(48),
-          );
-          expect(
-            tester.state<EditorPaneState>(find.byType(EditorPane)),
-            same(pane),
-          );
-          await tester.tap(find.byTooltip('Show document tabs'));
-          await io();
-          expect(find.byKey(ValueKey('document-tab-${a.id}')), findsOneWidget);
-          expect(pane.viewer.zoom, closeTo(zoom, .001));
-
-          await tester.tap(find.byTooltip('Open library and another note'));
-        }
+        expect(tabsBar, findsNothing);
+        expect(tester.getSize(bar).height, 24);
+        expect(tester.getTopLeft(bar).dy, 24);
+        expect(tester.getTopLeft(find.byType(EditorPane)).dy, 48);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await io();
+        expect(find.text('Open documents'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await io();
+        expect(tabsBar, findsNothing);
+        await tester.tap(find.byTooltip('Open documents'));
+        await io();
+        expect(find.byTooltip('Close tab: ${a.title}'), findsOneWidget);
+        await tester.tap(find.text('Open another document'));
         final today = find.byKey(const ValueKey('workspace-today'));
         await io(() => today.hitTestable().evaluate().isNotEmpty);
         await tester.tap(today);
@@ -215,38 +173,36 @@ void main() {
         expect(pane.editing.tool, PdfEditTool.ink);
         expect(pane.viewer.zoom, closeTo(zoom, .001));
 
-        if (compact) {
-          final before = pane.viewer.globalRectOf(
-            1,
-            pane.editing.document.page(1).cropBox,
-          );
-          await tester.longPress(find.byTooltip('Pen'));
-          await io();
-          expect(find.byTooltip('Close tool settings'), findsOneWidget);
-          expect(
-            pane.viewer.globalRectOf(1, pane.editing.document.page(1).cropBox),
-            before,
-          );
-          await tester.tap(find.byTooltip('Close tool settings'));
-          await io();
-          await tester.tap(find.byTooltip('Page navigation'));
-          await io();
-          expect(find.byTooltip(RegExp(r'^Zoom in')), findsOneWidget);
-          await tester.tap(find.byTooltip('Close navigation'));
-          await io();
-          await tester.tap(find.byTooltip('File menu'));
-          await io();
-          await tester.tap(find.text('Search PDF'));
-          await io();
-          expect(find.byTooltip('Close search'), findsOneWidget);
-          expect(
-            pane.viewer.globalRectOf(1, pane.editing.document.page(1).cropBox),
-            before,
-          );
-          await tester.tap(find.byTooltip('Close search'));
-          await io();
-          expect(pane.widget.session.ink.index.strokes, isEmpty);
-        }
+        final before = pane.viewer.globalRectOf(
+          1,
+          pane.editing.document.page(1).cropBox,
+        );
+        await tester.longPress(find.byTooltip(RegExp(r'^Pen(?: |$)')));
+        await io();
+        expect(find.byTooltip('Close tool settings'), findsOneWidget);
+        expect(
+          pane.viewer.globalRectOf(1, pane.editing.document.page(1).cropBox),
+          before,
+        );
+        await tester.tap(find.byTooltip('Close tool settings'));
+        await io();
+        await tester.tap(find.byTooltip('Page navigation'));
+        await io();
+        expect(find.byTooltip(RegExp(r'^Zoom in')), findsOneWidget);
+        await tester.tap(find.byTooltip('Close navigation'));
+        await io();
+        await tester.tap(find.byTooltip('File menu'));
+        await io();
+        await tester.tap(find.text('Search PDF'));
+        await io();
+        expect(find.byTooltip('Close search'), findsOneWidget);
+        expect(
+          pane.viewer.globalRectOf(1, pane.editing.document.page(1).cropBox),
+          before,
+        );
+        await tester.tap(find.byTooltip('Close search'));
+        await io();
+        expect(pane.widget.session.ink.index.strokes, isEmpty);
         final bounds = pane.viewer.globalRectOf(
           1,
           pane.editing.document.page(1).cropBox,
@@ -290,14 +246,10 @@ void main() {
         expect(linkedPane.viewer.zoom, closeTo(linkedZoom, .001));
         expect(pane.widget.session.ink.index.strokes, isNotEmpty);
         expect(key.currentState!.openNotebookIds, [a.id, b.id]);
-        if (compact) {
-          await tester.tap(find.byTooltip('Open documents'));
-          await io();
-          await tester.tap(find.text(a.title).last);
-          await io();
-        } else {
-          await open(a);
-        }
+        await tester.tap(find.byTooltip('Open documents'));
+        await io();
+        await tester.tap(find.text(a.title).last);
+        await io();
 
         expect(
           tester.state<EditorPaneState>(find.byType(EditorPane)),
@@ -305,57 +257,62 @@ void main() {
         );
         expect(pane.viewer.currentPage, 1);
         expect(pane.viewer.zoom, closeTo(zoom, .001));
-        if (compact) {
-          for (final label in ['Undo', 'Redo']) {
-            final action = find.byTooltip(label);
-            await tester.ensureVisible(action);
-            await tester.pumpAndSettle();
-            await tester.tap(action);
-            await io();
-            expect(
-              pane.widget.session.ink.index.strokes.isEmpty,
-              label == 'Undo',
-            );
-          }
-          final display = repo.catalog.displayPreferences;
-          for (final d in PdfDensity.values) {
-            await tester.runAsync(() => display.setPdfDensity(d));
-            await io();
-            expect(tester.getSize(bar).height, d.height);
-            final fresh = DisplayPreferences(display.file);
-            await tester.runAsync(fresh.load);
-            expect(fresh.pdfDensity, d);
-          }
-          tester.platformDispatcher.textScaleFactorTestValue = 2;
-          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-          for (final size
-              in platform == TargetPlatform.windows
-                  ? const [Size(595, 617), Size(795, 617), Size(1440, 900)]
-                  : const [
-                      Size(320, 640),
-                      Size(360, 800),
-                      Size(390, 844),
-                      Size(412, 915),
-                      Size(844, 390),
-                    ]) {
-            tester.view.physicalSize = size;
-            await io();
-            expect(tabsBar, findsNothing);
-            expect(tester.getSize(bar), Size(size.width, 24));
-            expect(tester.getTopLeft(find.byType(EditorPane)).dy, 48);
-            for (final element
-                in find
-                    .descendant(of: bar, matching: find.byType(Icon))
-                    .evaluate()) {
-              final icon = element.widget as Icon;
-              expect(icon.size ?? IconTheme.of(element).size, 12);
-            }
-            expect(tester.takeException(), isNull);
-          }
-          tester.platformDispatcher.clearTextScaleFactorTestValue();
-          tester.view.physicalSize = Size(width, 900);
+        for (final label in ['Undo', 'Redo']) {
+          final action = find.byTooltip(RegExp('^$label'));
+          await tester.ensureVisible(action);
+          await tester.pumpAndSettle();
+          await tester.tap(action);
           await io();
+          expect(
+            pane.widget.session.ink.index.strokes.isEmpty,
+            label == 'Undo',
+          );
         }
+        final display = repo.catalog.displayPreferences;
+        for (final d in PdfDensity.values) {
+          await tester.runAsync(() => display.setPdfDensity(d));
+          await io();
+          expect(tester.getSize(bar).height, d.height);
+          final fresh = DisplayPreferences(display.file);
+          await tester.runAsync(fresh.load);
+          expect(fresh.pdfDensity, d);
+        }
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        for (final size
+            in platform == TargetPlatform.windows
+                ? const [Size(595, 617), Size(795, 617), Size(1440, 900)]
+                : width >= 600
+                ? const [
+                    Size(600, 960),
+                    Size(768, 1024),
+                    Size(1024, 768),
+                    Size(1200, 900),
+                  ]
+                : const [
+                    Size(320, 640),
+                    Size(360, 800),
+                    Size(390, 844),
+                    Size(412, 915),
+                    Size(844, 390),
+                  ]) {
+          tester.view.physicalSize = size;
+          await io();
+          expect(tabsBar, findsNothing);
+          expect(tester.getSize(bar), Size(size.width, 24));
+          expect(tester.getTopLeft(find.byType(EditorPane)).dy, 48);
+          for (final element
+              in find
+                  .descendant(of: bar, matching: find.byType(Icon))
+                  .evaluate()) {
+            final icon = element.widget as Icon;
+            expect(icon.size ?? IconTheme.of(element).size, 12);
+          }
+          expect(tester.takeException(), isNull);
+        }
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        tester.view.physicalSize = Size(width, 900);
+        await io();
         await open(c);
         expect(find.byType(MarkdownEditorPage), findsOneWidget);
         final source = find.byKey(

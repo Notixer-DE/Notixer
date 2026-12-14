@@ -467,6 +467,8 @@ void main() {
     await settleFileIo(tester, () => pane.evaluate().isNotEmpty);
     expect(tester.widget<EditorPane>(pane).readOnlyMode, isFalse);
     expect(find.byKey(const ValueKey('pdf-mode-draw')), findsOneWidget);
+    await tester.tap(find.byTooltip('Open documents'));
+    await tester.pumpAndSettle();
     await create('Type here', markdown: true);
     final source = find.byKey(const ValueKey('markdown-source'));
     await settleFileIo(tester, () => source.evaluate().isNotEmpty);

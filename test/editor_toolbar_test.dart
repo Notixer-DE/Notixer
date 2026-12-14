@@ -1,3 +1,4 @@
+import 'package:noter/ui/phone_toolbar.dart';
 import 'dart:io';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
@@ -38,22 +39,16 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  bool selected(WidgetTester tester, String label) =>
-      tester
-          .widget<IconButton>(
-            find.byWidgetPredicate(
-              (widget) => widget is IconButton && widget.tooltip == label,
-            ),
-          )
-          .isSelected ??
-      false;
+  bool selected(WidgetTester tester, String label) => tester
+      .widget<PhoneButton>(
+        find.byWidgetPredicate((w) => w is PhoneButton && w.label == label),
+      )
+      .selected;
   List<int> presets(WidgetTester tester) => [
     for (var i = 0; i < repository.catalog.presets.length; i++)
       if (tester
-              .widget<Semantics>(find.byKey(ValueKey('pen-preset-$i')))
-              .properties
-              .selected ==
-          true)
+          .widget<PhoneButton>(find.byKey(ValueKey('pen-preset-$i')))
+          .selected)
         i,
   ];
 
@@ -66,6 +61,7 @@ void main() {
           body: Column(
             children: [
               EditorToolbar(
+                menu: const SizedBox.shrink(),
                 session: session,
                 catalog: repository.catalog,
                 preferredPreset: preferred,
@@ -211,6 +207,8 @@ void main() {
     'eraser diameter is independent of pen width and configurable for the side button',
     (tester) async {
       await mount(tester);
+      session.editing.tool = PdfEditTool.eraser;
+      await tester.pump();
       final originalWidth = session.preferences.strokeWidth;
       await tester.tap(find.byTooltip('Tool settings'));
       await tester.pumpAndSettle();
@@ -222,7 +220,7 @@ void main() {
       expect(session.preferences.eraserRadius, greaterThan(8));
       expect(session.preferences.strokeWidth, originalWidth);
       expect(find.textContaining('Eraser diameter:'), findsOneWidget);
-      await tester.tap(find.text('Done'));
+      await tester.tap(find.byTooltip('Close tool settings'));
       await tester.pumpAndSettle();
       await finish(tester);
     },

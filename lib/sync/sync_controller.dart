@@ -29,6 +29,32 @@ class SyncController extends ChangeNotifier {
   bool _disposed = false, _keychainLocked = false;
   bool enabled = false, automatic = false;
   bool get busy => _pending != 0;
+  int _generation = 0;
+  int get syncGeneration => _generation;
+  bool _syncing = false;
+  bool _cancelled = false;
+  bool get canCancel => _syncing && !_cancelled;
+  bool get cancelled => _cancelled;
+
+  void cancelSync() {
+    if (!canCancel) return;
+    _generation++;
+    _cancelled = true;
+    status = 'Cancelling sync…';
+    _remote?.cancelSync();
+    _notify();
+  }
+
+  void _checkCancelled() {
+    if (_cancelled) throw const SyncFailure('Sync cancelled.');
+  }
+
+  void _progress(String value) {
+    _checkCancelled();
+    status = value;
+    _notify();
+  }
+
   bool _settingsSync = true;
   bool get settingsSync => _settingsSync;
   bool _pdfPageSync = true;
@@ -161,16 +187,20 @@ class SyncController extends ChangeNotifier {
     }
   }
 
-  Future<void> _action(Future<void> Function() action) {
+  Future<void> _action(Future<void> Function() action, {bool sync = false}) {
+    final generation = _generation;
     if (_disposed) return Future<void>.value();
     _pending++;
     final result = _actions.then((_) async {
       try {
-        if (_disposed) return;
+        if (_disposed || (sync && generation != _generation)) return;
+        _syncing = sync;
+        _cancelled = false;
         error = null;
         _notify();
         await action();
       } catch (e) {
+        if (sync && _cancelled) return;
         error = switch (e) {
           SyncFailure() => e.message,
           FormatException() => e.message,
@@ -185,6 +215,11 @@ class SyncController extends ChangeNotifier {
         };
         status = 'Sync did not complete.';
       } finally {
+        if (sync && _cancelled) {
+          status = 'Sync cancelled.';
+          _remote?.resetCancellation();
+        }
+        _syncing = false;
         _pending--;
         _notify();
       }
@@ -336,6 +371,7 @@ class SyncController extends ChangeNotifier {
   Future<void> synchronize({String? noteId, bool onlyIfChanged = false}) =>
       _action(() async {
         await _loadForAction();
+        _checkCancelled();
         if (!enabled || _remote == null) {
           throw const SyncFailure('Please connect the server first.');
         }
@@ -344,33 +380,30 @@ class SyncController extends ChangeNotifier {
           repository,
           sessionRemote,
           includeSettingsConflicts: settingsSync,
-          onProgress: (value) {
-            status = value;
-            _notify();
-          },
+          onProgress: _progress,
         ).run(noteId: noteId, onlyIfChanged: onlyIfChanged);
+        _checkCancelled();
         if (noteId == null) {
           final extras = await LibraryExtrasSync(
             repository,
             sessionRemote,
             syncSettings: settingsSync,
             syncPdfPages: pdfPageSync,
-            onProgress: (value) {
-              status = value;
-              _notify();
-            },
+            onProgress: _progress,
           ).run();
           report.uploaded += extras.uploaded;
           report.downloaded += extras.downloaded;
           report.deleted += extras.deleted;
           report.conflicts += extras.conflicts;
         }
+        _checkCancelled();
         lastSyncedAt = DateTime.now();
         status = 'Synced: $report';
-      });
+      }, sync: true);
 
   Future<void> synchronizePreferences() => _action(() async {
     await _loadForAction();
+    _checkCancelled();
     if (!enabled || _remote == null) return;
     final report = await LibraryExtrasSync(
       repository,
@@ -378,19 +411,17 @@ class SyncController extends ChangeNotifier {
       cachedAccountId: _remote!.cacheIdentity,
       syncSettings: settingsSync,
       syncPdfPages: pdfPageSync,
-      onProgress: (value) {
-        status = value;
-        _notify();
-      },
+      onProgress: _progress,
     ).run(onlyIfChanged: true);
     if (report.skipped) return;
+    _checkCancelled();
     lastSyncedAt = DateTime.now();
     status = settingsSync
         ? 'Quick to-dos, templates and preferences synced: $report'
         : pdfPageSync
         ? 'Quick to-dos, templates, library organization and PDF pages synced: $report'
         : 'Quick to-dos, templates and library organization synced: $report';
-  });
+  }, sync: true);
 
   Future<void> disconnect() => _action(() async {
     await _loadForAction();
@@ -432,6 +463,7 @@ class SyncController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    if (canCancel) cancelSync();
     _remote?.close();
     super.dispose();
   }

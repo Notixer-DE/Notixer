@@ -390,13 +390,21 @@ class _SyncPageState extends State<SyncPage> {
       final sync = widget.controller;
       final selection = _selection;
       return AbsorbPointer(
-        absorbing: _validating,
+        absorbing: _validating && !sync.canCancel,
         child: PopScope(
           canPop: !sync.busy && !_validating,
           child: Scaffold(
             appBar: AppBar(
               title: const Text('Sync settings'),
               automaticallyImplyLeading: !sync.busy,
+              actions: [
+                if (sync.canCancel)
+                  IconButton(
+                    tooltip: 'Cancel sync',
+                    onPressed: sync.cancelSync,
+                    icon: const Icon(Icons.stop_circle_outlined),
+                  ),
+              ],
             ),
             body: Center(
               child: ConstrainedBox(

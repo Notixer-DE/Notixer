@@ -55,10 +55,6 @@ abstract final class NoterTheme {
       defaultTargetPlatform == TargetPlatform.macOS ||
       defaultTargetPlatform == TargetPlatform.windows;
 
-  // Toolbar layout follows the device, independently of sidebar space.
-  static bool compactPdf(BuildContext context) =>
-      desktopPlatform || phonePdf(context);
-
   static bool desktopControls(BuildContext context) =>
       desktopPlatform &&
       MediaQuery.sizeOf(context).width >= 1000 &&

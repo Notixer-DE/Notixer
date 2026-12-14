@@ -22,7 +22,11 @@ class SyncButton extends StatelessWidget {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(controller.error ?? 'Sync completed successfully.'),
+        content: Text(
+          controller.cancelled
+              ? controller.status
+              : controller.error ?? 'Sync completed successfully.',
+        ),
         action: controller.error == null
             ? null
             : SnackBarAction(label: 'Sync details', onPressed: onOpenDetails),
@@ -36,6 +40,13 @@ class SyncButton extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       if (!controller.enabled) return const SizedBox.shrink();
+      if (controller.canCancel) {
+        return IconButton(
+          tooltip: 'Cancel sync',
+          onPressed: controller.cancelSync,
+          icon: const Icon(Icons.stop_circle_outlined),
+        );
+      }
       final failed = controller.error != null;
       final completed = controller.lastSyncedAt != null;
       final label = controller.busy

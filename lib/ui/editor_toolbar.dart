@@ -4,12 +4,12 @@ import 'package:flutter/material.dart';
 import 'drawing_color_swatch.dart';
 import 'drawing_palette.dart';
 import '../data/catalog.dart';
+import '../data/keyboard_shortcuts.dart';
 import '../data/document_session.dart';
 import '../data/drawing_preferences.dart';
-import '../data/keyboard_shortcuts.dart';
-import 'noter_theme.dart';
-import 'workspace_chrome.dart';
 import 'phone_toolbar.dart';
+
+enum ToolStyleSection { all, color, width }
 
 void _applyColor(PdfEditingController editing, Color color) {
   editing.color = color;
@@ -138,21 +138,19 @@ class EditorToolbar extends StatelessWidget {
     required this.onPreset,
     required this.onEditPreset,
     this.onSearch,
-    this.phoneMenu,
-    this.phoneNavigation = const [],
+    required this.menu,
+    this.shortcuts,
+    this.navigation = const [],
     this.lassoActive = false,
     this.tapeActive = false,
     this.learningActive = false,
     this.preferredPreset,
-    this.shortcuts,
-    this.onToggleProperties,
-    this.propertiesVisible = false,
-    this.contextualProperties = false,
   });
 
   final VoidCallback? onSearch;
-  final Widget? phoneMenu;
-  final List<Widget> phoneNavigation;
+  final Widget menu;
+  final KeyboardShortcuts? shortcuts;
+  final List<Widget> navigation;
   final DocumentSession session;
   final LibraryCatalog catalog;
   final VoidCallback onTextSelection, onLasso, onTape, onImage;
@@ -161,19 +159,16 @@ class EditorToolbar extends StatelessWidget {
   final ValueChanged<int> onEditPreset;
   final bool lassoActive, tapeActive, learningActive;
   final PenPreset? preferredPreset;
-  final KeyboardShortcuts? shortcuts;
-  final VoidCallback? onToggleProperties;
-  final bool propertiesVisible, contextualProperties;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
+      shortcuts,
       catalog.displayPreferences,
       session.editing,
       session.preferences,
       catalog,
       catalog.drawingPreferences,
-      shortcuts,
     ]),
     builder: (context, _) {
       final editing = session.editing;
@@ -197,119 +192,42 @@ class EditorToolbar extends StatelessWidget {
       }
       void settings([ToolStyleSection section = ToolStyleSection.all]) =>
           _showPhoneSettings(context, session, section);
-      Widget tool(
-        String label,
-        IconData icon,
-        VoidCallback? action, {
-        bool selected = false,
-        AppShortcut? shortcut,
-      }) => phoneMenu != null
-          ? PhoneButton(
-              label,
-              icon,
-              session.toolsReady ? action : null,
-              selected: selected,
-              hold: settings,
-            )
-          : IconButton(
-              tooltip: shortcut == null
-                  ? label
-                  : shortcuts?.tooltip(label, shortcut) ?? label,
-              isSelected: selected,
-              onPressed: session.toolsReady ? action : null,
-              style: IconButton.styleFrom(
-                backgroundColor: selected
-                    ? Theme.of(context).colorScheme.primaryContainer
-                    : null,
-                foregroundColor: selected
-                    ? Theme.of(context).colorScheme.onPrimaryContainer
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-              icon: Icon(icon, size: 18),
-            );
+      String tip(String label, AppShortcut command) =>
+          shortcuts?.tooltip(label, command) ?? label;
       final selectionTools = [
         (
-          'Lasso selection',
+          tip('Lasso selection', AppShortcut.pdfLasso),
           Icons.gesture,
           onLasso,
-          AppShortcut.pdfLasso,
           lassoActive,
         ),
         (
-          'Select text',
+          tip('Select text', AppShortcut.pdfSelectText),
           Icons.highlight_alt,
           onTextSelection,
-          AppShortcut.pdfSelectText,
           normal && editing.tool == null,
         ),
         (
-          'Select',
+          tip('Select', AppShortcut.pdfSelect),
           Icons.near_me_outlined,
           () => onTool(PdfEditTool.select),
-          AppShortcut.pdfSelect,
           normal && editing.tool == PdfEditTool.select,
         ),
       ];
-      final insertTools =
-          <(String, IconData, VoidCallback, AppShortcut?, bool)>[
-            (
-              'Insert text',
-              Icons.text_fields_outlined,
-              () => onTool(PdfEditTool.freeText),
-              AppShortcut.pdfInsertText,
-              normal && editing.tool == PdfEditTool.freeText,
-            ),
-            ('Insert image', Icons.image_outlined, onImage, null, false),
-            (
-              'Draw study cover',
-              Icons.rectangle_outlined,
-              onTape,
-              null,
-              tapeActive,
-            ),
-          ];
-      Widget toolMenu(
-        String label,
-        IconData icon,
-        List<(String, IconData, VoidCallback, AppShortcut?, bool)> options,
-      ) => IconButton(
-        tooltip: label,
-        icon: Icon(icon),
-        onPressed: !session.toolsReady
-            ? null
-            : () async {
-                final route = DialogRoute<VoidCallback>(
-                  context: context,
-                  builder: (context) => SimpleDialog(
-                    title: Text(label),
-                    children: [
-                      for (final (label, icon, action, shortcut, selected)
-                          in options)
-                        ListTile(
-                          selected: selected,
-                          leading: Icon(icon),
-                          title: Text(
-                            shortcut == null
-                                ? label
-                                : shortcuts?.tooltip(label, shortcut) ?? label,
-                          ),
-                          onTap: () => Navigator.pop(context, action),
-                        ),
-                    ],
-                  ),
-                );
-                final action = await Navigator.of(
-                  context,
-                  rootNavigator: true,
-                ).push(route);
-                await route.completed;
-                if (context.mounted) action?.call();
-              },
-      );
-      final ruler = tool(
+      final insertTools = <(String, IconData, VoidCallback, bool)>[
+        (
+          tip('Insert text', AppShortcut.pdfInsertText),
+          Icons.text_fields_outlined,
+          () => onTool(PdfEditTool.freeText),
+          normal && editing.tool == PdfEditTool.freeText,
+        ),
+        ('Insert image', Icons.image_outlined, onImage, false),
+        ('Draw study cover', Icons.rectangle_outlined, onTape, tapeActive),
+      ];
+      final ruler = PhoneButton(
         'Straight strokes (ruler)',
         Icons.straighten,
-        rulerTool == null
+        !session.toolsReady || rulerTool == null
             ? null
             : () async {
                 try {
@@ -324,298 +242,103 @@ class EditorToolbar extends StatelessWidget {
                   }
                 }
               },
+        hold: settings,
         selected:
             rulerTool != null &&
             catalog.drawingPreferences.straightStrokesFor(rulerTool),
       );
-      if (phoneMenu case final menu?) {
-        final ready = session.toolsReady;
-        return PhoneToolbar(
-          density: catalog.displayPreferences.pdfDensity,
-          menu: menu,
-          children: [
-            ...phoneNavigation,
-            const PhoneDivider(),
-            for (final (label, icon, value) in [
-              ('Pen', Icons.edit_outlined, PdfEditTool.ink),
-              ('Highlighter', Icons.highlight_outlined, PdfEditTool.highlight),
-              ('Eraser', Icons.auto_fix_normal, PdfEditTool.eraser),
-            ])
-              PhoneButton(
-                label,
-                icon,
-                ready ? () => onTool(value) : null,
-                selected: normal && editing.tool == value,
-                hold: () {
-                  onTool(value);
-                  settings();
-                },
-              ),
-            for (final (label, icon, action, _, selected) in [
-              selectionTools.first,
-              selectionTools.last,
-              selectionTools[1],
-              ...insertTools,
-            ])
-              PhoneButton(
-                label,
-                icon,
-                ready ? action : null,
-                selected: selected,
-                hold: settings,
-              ),
-            ruler,
-            const PhoneDivider(),
-            PhoneButton(
-              'Undo',
-              Icons.undo,
-              editing.canUndo ? session.undo : null,
+      final ready = session.toolsReady;
+      return PhoneToolbar(
+        density: catalog.displayPreferences.pdfDensity,
+        menu: menu,
+        children: [
+          ...navigation,
+          const PhoneDivider(),
+          for (final (label, icon, value) in [
+            (
+              tip('Pen', AppShortcut.pdfPen),
+              Icons.edit_outlined,
+              PdfEditTool.ink,
             ),
-            PhoneButton(
-              'Redo',
-              Icons.redo,
-              editing.canRedo ? session.redo : null,
+            (
+              tip('Highlighter', AppShortcut.pdfHighlighter),
+              Icons.highlight_outlined,
+              PdfEditTool.highlight,
             ),
-            const PhoneDivider(),
-            PhoneButton(
-              'Current color',
-              Icons.circle,
-              ready && editing.tool != PdfEditTool.eraser
-                  ? () => settings(ToolStyleSection.color)
-                  : null,
-              color: editing.color,
+            (
+              tip('Eraser', AppShortcut.pdfEraser),
+              Icons.auto_fix_normal,
+              PdfEditTool.eraser,
             ),
-            for (final (i, preset) in catalog.presets.indexed)
-              PhoneButton(
-                preset.name,
-                preset.tool == 'highlight' ? Icons.highlight : Icons.edit,
-                ready ? () => onPreset(preset) : null,
-                key: ValueKey('pen-preset-$i'),
-                selected: presetIndex == i,
-                color: Color(preset.color),
-                hold: () => onEditPreset(i),
-              ),
+          ])
             PhoneButton(
-              editing.tool == PdfEditTool.eraser
-                  ? 'Eraser diameter'
-                  : 'Stroke width',
-              Icons.line_weight,
-              ready ? () => settings(ToolStyleSection.width) : null,
+              label,
+              icon,
+              ready ? () => onTool(value) : null,
+              selected: normal && editing.tool == value,
+              hold: () {
+                onTool(value);
+                settings();
+              },
             ),
-            PhoneButton('Tool settings', Icons.tune, ready ? settings : null),
-            PhoneButton('Search PDF', Icons.search, onSearch),
-          ],
-        );
-      }
-      return LayoutBuilder(
-        builder: (context, constraints) => WorkspaceToolbar(
-          child: Row(
-            children: [
-              Expanded(
-                child: _ScrollableTools(
-                  children: [
-                    tool(
-                      'Pen',
-                      Icons.edit_outlined,
-                      () => onTool(PdfEditTool.ink),
-                      shortcut: AppShortcut.pdfPen,
-                      selected: normal && editing.tool == PdfEditTool.ink,
-                    ),
-                    tool(
-                      'Highlighter',
-                      Icons.highlight_outlined,
-                      () => onTool(PdfEditTool.highlight),
-                      shortcut: AppShortcut.pdfHighlighter,
-                      selected: normal && editing.tool == PdfEditTool.highlight,
-                    ),
-                    tool(
-                      'Eraser',
-                      Icons.auto_fix_normal,
-                      () => onTool(PdfEditTool.eraser),
-                      shortcut: AppShortcut.pdfEraser,
-                      selected: editing.tool == PdfEditTool.eraser,
-                    ),
-                    tool(
-                      'Undo',
-                      Icons.undo,
-                      editing.canUndo ? editing.undo : null,
-                      shortcut: AppShortcut.undo,
-                    ),
-                    tool(
-                      'Redo',
-                      Icons.redo,
-                      editing.canRedo ? editing.redo : null,
-                      shortcut: AppShortcut.redo,
-                    ),
-                    if (!NoterTheme.mobileLayout(constraints.maxWidth))
-                      for (final (label, icon, action, shortcut, selected)
-                          in selectionTools)
-                        tool(
-                          label,
-                          icon,
-                          action,
-                          shortcut: shortcut,
-                          selected: selected,
-                        ),
-                    ruler,
-                    const ToolbarSeparator(),
-                    for (var i = 0; i < catalog.presets.length; i++)
-                      Tooltip(
-                        message:
-                            '${catalog.presets[i].name} · Long-press to edit',
-                        child: Semantics(
-                          key: ValueKey('pen-preset-$i'),
-                          button: true,
-                          selected: presetIndex == i,
-                          hint: 'Long-press to edit',
-                          child: Ink(
-                            decoration: BoxDecoration(
-                              color: presetIndex == i
-                                  ? Theme.of(
-                                      context,
-                                    ).colorScheme.primaryContainer
-                                  : null,
-                              borderRadius: BorderRadius.circular(5),
-                              border: Border.all(
-                                color: presetIndex == i
-                                    ? Theme.of(
-                                        context,
-                                      ).colorScheme.onPrimaryContainer
-                                    : Colors.transparent,
-                              ),
-                            ),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(5),
-                              onTap: session.toolsReady
-                                  ? () => onPreset(catalog.presets[i])
-                                  : null,
-                              onLongPress: () => onEditPreset(i),
-                              child: SizedBox(
-                                width: NoterTheme.controlExtent(context),
-                                child: Stack(
-                                  alignment: Alignment.center,
-                                  children: [
-                                    Icon(
-                                      catalog.presets[i].tool == 'highlight'
-                                          ? Icons.highlight
-                                          : Icons.edit,
-                                      color: Color(catalog.presets[i].color),
-                                      size: 18,
-                                    ),
-                                    if (presetIndex == i)
-                                      Positioned(
-                                        top: 2,
-                                        right: 2,
-                                        child: Icon(
-                                          Icons.check,
-                                          size: 12,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.onPrimaryContainer,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    const ToolbarSeparator(),
-                    if (!NoterTheme.mobileLayout(constraints.maxWidth))
-                      for (final (label, icon, action, shortcut, selected)
-                          in insertTools)
-                        tool(
-                          label,
-                          icon,
-                          action,
-                          shortcut: shortcut,
-                          selected: selected,
-                        ),
-                  ],
-                ),
-              ),
-              if (NoterTheme.mobileLayout(constraints.maxWidth)) ...[
-                toolMenu('Selection tools', Icons.gesture, selectionTools),
-                toolMenu(
-                  'Insert and study tools',
-                  Icons.add_box_outlined,
-                  insertTools,
-                ),
-              ],
-              if (!NoterTheme.mobileLayout(constraints.maxWidth) &&
-                  constraints.maxWidth >= 900)
-                for (final (label, c) in drawingPalette.take(6))
-                  IconButton(
-                    tooltip: 'Color · $label',
-                    onPressed: session.toolsReady
-                        ? () => _applyColor(editing, Color(c))
-                        : null,
-                    isSelected: editing.color.toARGB32() == c,
-                    icon: DrawingColorSwatch(
-                      Color(c),
-                      selected: editing.color.toARGB32() == c,
-                    ),
-                  ),
-              IconButton(
-                tooltip: 'Tool settings',
-                isSelected: onToggleProperties != null && propertiesVisible,
-                onPressed: !session.toolsReady
-                    ? null
-                    : onToggleProperties ??
-                          () => showDialog<void>(
-                            context: context,
-                            builder: (_) => _ToolStyleDialog(
-                              editing: editing,
-                              preferences: session.preferences,
-                              drawing: catalog.drawingPreferences,
-                              pressureSensitive: session.pressureSensitive,
-                              contextual: contextualProperties,
-                            ),
-                          ),
-                icon: Icon(Icons.tune, color: editing.color),
-              ),
-            ],
+          for (final (label, icon, action, selected) in [
+            selectionTools.first,
+            selectionTools.last,
+            selectionTools[1],
+            ...insertTools,
+          ])
+            PhoneButton(
+              label,
+              icon,
+              ready ? action : null,
+              selected: selected,
+              hold: settings,
+            ),
+          ruler,
+          const PhoneDivider(),
+          PhoneButton(
+            tip('Undo', AppShortcut.undo),
+            Icons.undo,
+            editing.canUndo ? session.undo : null,
           ),
-        ),
+          PhoneButton(
+            tip('Redo', AppShortcut.redo),
+            Icons.redo,
+            editing.canRedo ? session.redo : null,
+          ),
+          const PhoneDivider(),
+          PhoneButton(
+            'Current color',
+            Icons.circle,
+            ready && editing.tool != PdfEditTool.eraser
+                ? () => settings(ToolStyleSection.color)
+                : null,
+            color: editing.color,
+          ),
+          for (final (i, preset) in catalog.presets.indexed)
+            PhoneButton(
+              preset.name,
+              preset.tool == 'highlight' ? Icons.highlight : Icons.edit,
+              ready ? () => onPreset(preset) : null,
+              key: ValueKey('pen-preset-$i'),
+              selected: presetIndex == i,
+              color: Color(preset.color),
+              hold: () => onEditPreset(i),
+            ),
+          PhoneButton(
+            editing.tool == PdfEditTool.eraser
+                ? 'Eraser diameter'
+                : 'Stroke width',
+            Icons.line_weight,
+            ready ? () => settings(ToolStyleSection.width) : null,
+          ),
+          PhoneButton('Tool settings', Icons.tune, ready ? settings : null),
+          PhoneButton('Search PDF', Icons.search, onSearch),
+        ],
       );
     },
   );
 }
-
-class _ScrollableTools extends StatefulWidget {
-  const _ScrollableTools({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  State<_ScrollableTools> createState() => _ScrollableToolsState();
-}
-
-class _ScrollableToolsState extends State<_ScrollableTools> {
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scrollbar(
-    controller: _scroll,
-    thumbVisibility: true,
-    scrollbarOrientation: ScrollbarOrientation.bottom,
-    child: ListView(
-      controller: _scroll,
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-      children: widget.children,
-    ),
-  );
-}
-
-enum ToolStyleSection { all, color, width }
 
 class ToolPropertiesPanel extends StatelessWidget {
   const ToolPropertiesPanel({
@@ -646,7 +369,6 @@ class ToolPropertiesPanel extends StatelessWidget {
       drawing: catalog.drawingPreferences,
       pressureSensitive: session.pressureSensitive,
       onClose: onClose,
-      contextual: true,
     ),
   );
 }
@@ -660,11 +382,9 @@ class _ToolStyleDialog extends StatefulWidget {
     required this.drawing,
     required this.pressureSensitive,
     super.key,
-    this.onClose,
-    this.contextual = false,
+    required this.onClose,
   });
-  final VoidCallback? onClose;
-  final bool contextual;
+  final VoidCallback onClose;
   final PdfEditingPreferences preferences;
   final PdfEditingController editing;
   final DrawingPreferences drawing;
@@ -716,12 +436,10 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
   Widget build(BuildContext context) {
     final p = widget.preferences;
     final tool = widget.editing.tool;
-    final showStroke = !widget.contextual || tool != PdfEditTool.eraser;
-    final showEraser = !widget.contextual || tool == PdfEditTool.eraser;
+    final showStroke = tool != PdfEditTool.eraser;
+    final showEraser = tool == PdfEditTool.eraser;
     final tools = [
       if (widget.section == ToolStyleSection.all &&
-          widget.onClose != null &&
-          NoterTheme.compactPdf(context) &&
           (tool == PdfEditTool.ink || tool == PdfEditTool.highlight))
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -804,8 +522,7 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
             widget.editing.restyleSelected(opacity: value);
           }),
         ),
-        if (widget.section == ToolStyleSection.all &&
-            (!widget.contextual || tool == PdfEditTool.ink))
+        if (widget.section == ToolStyleSection.all && (tool == PdfEditTool.ink))
           SwitchListTile(
             key: const ValueKey('fixed-pressure-ink'),
             contentPadding: EdgeInsets.zero,
@@ -816,7 +533,7 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
             ),
           ),
         if (widget.section == ToolStyleSection.all &&
-            (!widget.contextual || tool == PdfEditTool.highlight))
+            (tool == PdfEditTool.highlight))
           SwitchListTile(
             key: const ValueKey('fixed-pressure-highlight'),
             contentPadding: EdgeInsets.zero,
@@ -828,7 +545,6 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
           ),
       ],
       if (showEraser) ...[
-        if (!widget.contextual) const Divider(),
         Text('Eraser diameter: ${(p.eraserRadius * 2).toStringAsFixed(0)} pt'),
         Slider(
           key: const ValueKey('eraser-diameter'),
@@ -862,48 +578,29 @@ class _ToolStyleDialogState extends State<_ToolStyleDialog> {
           style: TextStyle(color: Theme.of(context).colorScheme.error),
         ),
     ];
-    if (widget.onClose case final close?) {
-      return Material(
-        color: Theme.of(context).colorScheme.surface,
-        child: ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(switch (tool) {
-                PdfEditTool.ink => 'Pen',
-                PdfEditTool.highlight => 'Highlighter',
-                PdfEditTool.eraser => 'Eraser',
-                _ => 'Tool settings',
-              }),
-              trailing: IconButton(
-                tooltip: 'Close tool settings',
-                icon: const Icon(Icons.close),
-                onPressed: close,
-              ),
+
+    return Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(switch (tool) {
+              PdfEditTool.ink => 'Pen',
+              PdfEditTool.highlight => 'Highlighter',
+              PdfEditTool.eraser => 'Eraser',
+              _ => 'Tool settings',
+            }),
+            trailing: IconButton(
+              tooltip: 'Close tool settings',
+              icon: const Icon(Icons.close),
+              onPressed: widget.onClose,
             ),
-            ...tools,
-          ],
-        ),
-      );
-    }
-    return AlertDialog(
-      scrollable: true,
-      title: const Text('Tool settings'),
-      content: SizedBox(
-        width: 340,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: tools,
-        ),
+          ),
+          ...tools,
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Done'),
-        ),
-      ],
     );
   }
 }

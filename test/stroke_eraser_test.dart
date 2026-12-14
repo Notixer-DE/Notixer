@@ -257,10 +257,12 @@ void main() {
     tester,
   ) async {
     final drawing = repo.catalog.drawingPreferences;
+    session.editing.tool = PdfEditTool.eraser;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: EditorToolbar(
+            menu: const SizedBox.shrink(),
             session: session,
             catalog: repo.catalog,
             onTextSelection: () {},
