@@ -72,6 +72,11 @@ class ServerRemote implements RevisionRemote {
 
   void close() => _client.close();
 
+  // The controller serializes syncs. Keep cancellation active until all
+  // parallel block transfers have unwound, then allow the next sync.
+  void cancelSync() => _transport.cancel();
+  void resetCancellation() => _transport.cancelled = false;
+
   Future<T> _serialize<T>(Future<T> Function() operation) {
     final result = _transfers.then((_) => operation());
     _transfers = result.then<void>(
@@ -495,6 +500,38 @@ class _ServerHttp {
   final Uri server;
   final String token;
   final http.Client client;
+  bool cancelled = false;
+  final _pending = <Completer<void>>{};
+
+  void cancel() {
+    cancelled = true;
+    for (final signal in _pending) {
+      if (!signal.isCompleted) signal.complete();
+    }
+  }
+
+  Future<T> _interruptible<T>(
+    Future<T> Function(Future<void>) operation,
+  ) async {
+    if (cancelled) throw const SyncFailure('Sync cancelled.');
+    final signal = Completer<void>();
+    _pending.add(signal);
+    try {
+      // Abort the socket as well as releasing callers during DNS resolution
+      // or retry backoff. Only network work may race this signal.
+      return await Future.any<T>([
+        operation(signal.future),
+        signal.future.then<T>(
+          (_) => throw const SyncFailure('Sync cancelled.'),
+        ),
+      ]);
+    } on TimeoutException {
+      if (!signal.isCompleted) signal.complete();
+      rethrow;
+    } finally {
+      _pending.remove(signal);
+    }
+  }
 
   Future<Uint8List> request(
     String method,
@@ -505,12 +542,15 @@ class _ServerHttp {
   }) async {
     for (var attempt = 0; ; attempt++) {
       try {
-        final (status, body) = await _send(
-          method,
-          path,
-          bytes: bytes,
-          json: json,
-          limit: limit,
+        final (status, body) = await _interruptible(
+          (abort) => _send(
+            abort,
+            method,
+            path,
+            bytes: bytes,
+            json: json,
+            limit: limit,
+          ),
         );
         final retryable =
             status == 429 ||
@@ -544,22 +584,30 @@ class _ServerHttp {
       }
       // This transport uses reads, immutable blob writes and commits identified
       // by revision ID. Replaying them after a connection drop is safe.
-      await Future<void>.delayed(
-        Duration(milliseconds: 500 * (1 << attempt) + Random().nextInt(500)),
+      await _interruptible(
+        (_) => Future<void>.delayed(
+          Duration(milliseconds: 500 * (1 << attempt) + Random().nextInt(500)),
+        ),
       );
     }
   }
 
   Future<(int, Uint8List)> _send(
+    Future<void> abort,
     String method,
     String path, {
     List<int>? bytes,
     Map<String, dynamic>? json,
     required int limit,
   }) async {
-    final request = http.Request(method, server.resolve('/api/v1$path'))
-      ..followRedirects = false
-      ..headers['authorization'] = 'Bearer $token';
+    final request =
+        http.AbortableRequest(
+            method,
+            server.resolve('/api/v1$path'),
+            abortTrigger: abort,
+          )
+          ..followRedirects = false
+          ..headers['authorization'] = 'Bearer $token';
     if (json != null) {
       request.headers['content-type'] = 'application/json';
       request.body = jsonEncode(json);

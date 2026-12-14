@@ -1,4 +1,3 @@
-import 'noter_theme.dart';
 import '../data/display_preferences.dart';
 import 'media_page.dart';
 
@@ -680,7 +679,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 SwitchListTile(
                   title: const Text('Show PDF color bar'),
                   subtitle: const Text(
-                    'With the pen or highlighter on phones and desktops',
+                    'Show quick colors when using the pen or highlighter',
                   ),
                   value: display.phoneColors,
                   onChanged: (visible) => _saveWorkspacePreference(
@@ -816,6 +815,13 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
   Widget _syncStatus() => ListenableBuilder(
     listenable: Listenable.merge([_sync, _library.conflicts]),
     builder: (context, _) {
+      if (_sync.canCancel && !_busy) {
+        return IconButton(
+          tooltip: 'Cancel sync',
+          onPressed: _sync.cancelSync,
+          icon: const Icon(Icons.stop_circle_outlined),
+        );
+      }
       final conflicts = _library.conflicts.value;
       final (label, icon) = _sync.busy
           ? ('Sync in progress', Icons.sync)
@@ -878,11 +884,8 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       PopupMenuItem(value: capture, child: const Text('Capture to Inbox')),
   ];
 
-  bool get _compactPdf =>
-      _selected >= 0 &&
-      _tabs[_selected].note.isPdf &&
-      NoterTheme.compactPdf(context);
-  bool get _tabRow => _tabs.isNotEmpty && _showTabs && !_compactPdf;
+  bool get _pdfActive => _selected >= 0 && _tabs[_selected].note.isPdf;
+  bool get _tabRow => _tabs.isNotEmpty && _showTabs && !_pdfActive;
 
   Future<void> _phoneTabs() async {
     final current = _tabs[_selected];
@@ -1430,7 +1433,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 await closeNotebook(tab.note.id);
               },
       AppShortcut.toggleTabs =>
-        _compactPdf ? _phoneTabs : () => setState(() => _showTabs = !_showTabs),
+        _pdfActive ? _phoneTabs : () => setState(() => _showTabs = !_showTabs),
       AppShortcut.save => () async {
         await saveAll();
       },
@@ -1611,7 +1614,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       },
       child: Column(
         children: [
-          if (_activeTimer case final timer? when !_compactPdf)
+          if (_activeTimer case final timer? when !_pdfActive)
             Material(
               color: Theme.of(context).colorScheme.surfaceContainerLow,
               child: SafeArea(
@@ -1687,7 +1690,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 unawaited(_library.syncFiles?.call([note.id]));
               },
             ),
-          if (!_compactPdf &&
+          if (!_pdfActive &&
               _selected >= 0 &&
               _tabs[_selected].note.isUnresolvedFileConflict)
             _fileConflictBanner(_tabs[_selected].note),
@@ -1699,11 +1702,10 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   ignoring: _busy,
                   child: MediaQuery.removePadding(
                     context: context,
-                    removeTop:
-                        (_activeTimer != null && !_compactPdf) || _tabRow,
+                    removeTop: (_activeTimer != null && !_pdfActive) || _tabRow,
                     child: DocumentTabsChrome(
                       tabsVisible: _tabRow,
-                      onShowTabs: _compactPdf
+                      onShowTabs: _pdfActive
                           ? _phoneTabs
                           : _tabs.isNotEmpty && !_showTabs
                           ? () => setState(() => _showTabs = true)
@@ -1814,7 +1816,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                     ),
                   ),
                 ),
-                if (_compactPdf &&
+                if (_pdfActive &&
                     _tabs[_selected].note.isUnresolvedFileConflict)
                   Positioned(
                     left: 4,
@@ -1838,6 +1840,23 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                           );
                         },
                       ),
+                    ),
+                  ),
+                if (_busy || (_selected >= 0 && !_tabRow))
+                  Positioned(
+                    bottom: 8,
+                    right: 8,
+                    child: ListenableBuilder(
+                      listenable: _sync,
+                      builder: (context, _) => _sync.canCancel
+                          ? SafeArea(
+                              child: IconButton.filledTonal(
+                                tooltip: 'Cancel sync',
+                                onPressed: _sync.cancelSync,
+                                icon: const Icon(Icons.stop_circle_outlined),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
                     ),
                   ),
                 if (_busy)

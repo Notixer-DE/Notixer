@@ -108,6 +108,7 @@ Save a page or an entire notebook as a local template. Cornell notes, Meeting an
 
 Notixer works completely offline. The cloud button can connect a self-hosted Notixer server running Rust/Loco and PostgreSQL with Docker Compose.
 
+- During manual or automatic sync, use the stop icon (**Cancel sync**) in the workspace or Sync settings to interrupt network requests and queued sync work. Local writes already in progress finish safely. Completed transfers remain in place. Use **Sync now** to reconcile changes when the connection returns. Automatic sync remains enabled if previously selected.
 - Note contents, titles, tags, folder names and study history are encrypted on the device. The recovery key stays on your devices. Without the key or a configured device, server data cannot be recovered.
 - Concurrent document/template edits become conflict copies. Full-library sync includes quick to-dos, custom PDF and Markdown templates, journal settings, saved views, empty folders, pen presets, drawing choices, reading positions, keyboard shortcuts and persistent sidebar/Markdown zoom preferences. Update all connected devices before syncing keyboard shortcuts. Independent settings merge per key; concurrent values are preserved in visible settings conflict notes. Account credentials, OS permissions, local trash, local version history and automatic backup files remain device-specific. Selecting one note still syncs only that note.
 - Quick to-do backups and sync include completed items. Sync merges separate to-dos by ID. Update the app on each connected device before syncing the new collection.
@@ -147,7 +148,7 @@ The packaging script writes `dist/notixer_<version>_preview.apk`. The release AP
 ```sh
 sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libstdc++-14-dev
 bash tools/build-deb.sh
-sudo apt install ./dist/notixer_1.6.1_amd64.deb
+sudo apt install ./dist/notixer_1.7.0_amd64.deb
 ```
 
 Installing the `notixer` package replaces the previous `noter` package and keeps the existing notebooks. Launch it from the app menu or run `notixer`.

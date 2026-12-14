@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
@@ -22,10 +21,8 @@ import 'preset_dialog.dart';
 import 'editor_toolbar.dart';
 import 'phone_toolbar.dart';
 import 'template_library.dart';
-import 'noter_theme.dart';
 import 'document_tab.dart';
 import 'workspace_chrome.dart';
-import 'busy_progress.dart';
 import '../data/media_gateway.dart';
 
 class EditorPage extends StatefulWidget {
@@ -79,15 +76,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   final List<_Pane> _panes = [];
   int _active = 0;
   bool _allowPop = false, _leaving = false, _busy = false;
-  bool _showChrome = !Platform.isAndroid;
-  bool _initialLayout = true;
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_initialLayout && _compactEditor) _showChrome = true;
-    _initialLayout = false;
-  }
-
+  bool _showChrome = true;
   bool get _workspaceModes => widget.tabController != null;
   late _PdfWorkspaceMode _pdfMode = widget.startDrawing
       ? _PdfWorkspaceMode.draw
@@ -95,7 +84,6 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   PdfEditTool? _drawingTool;
   PdfEditTool get _preferredDrawingTool =>
       _drawingTool ?? session.baseTool ?? PdfEditTool.ink;
-  bool _showToolProperties = false;
   final _showBarsKey = GlobalKey();
   late String? _reviewProgress = widget.reviewProgress;
   bool? _stacked;
@@ -115,11 +103,6 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    if (_workspaceModes ||
-        widget.initialTapeId != null ||
-        widget.startDrawing) {
-      _showChrome = true;
-    }
     WidgetsBinding.instance.addObserver(this);
     final initial = _create(widget.note, widget.bytes);
     _panes.add(_Pane(initial));
@@ -863,7 +846,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     final pane = _panes[index];
     return Container(
       key: pane.region,
-      decoration: _compactEditor && _panes.length == 1
+      decoration: _panes.length == 1
           ? null
           : BoxDecoration(
               border: Border.all(
@@ -1053,89 +1036,6 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     }
   }
 
-  Widget _modeStrip() {
-    final mode = _pdfMode;
-    return Material(
-      color: Theme.of(context).colorScheme.surface,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(
-            children: [
-              for (final (value, label, icon) in [
-                (
-                  _PdfWorkspaceMode.read,
-                  'Read',
-                  Icons.chrome_reader_mode_outlined,
-                ),
-                (_PdfWorkspaceMode.draw, 'Draw', Icons.draw_outlined),
-              ])
-                TextButton.icon(
-                  key: ValueKey('pdf-mode-${value.name}'),
-                  style: value == mode
-                      ? TextButton.styleFrom(
-                          backgroundColor: Theme.of(
-                            context,
-                          ).colorScheme.secondaryContainer,
-                        )
-                      : null,
-                  onPressed: () => _switchMode(value),
-                  icon: Icon(icon),
-                  label: Text(label),
-                ),
-              TextButton.icon(
-                key: const ValueKey('pdf-mode-pages'),
-                onPressed: _busy ? null : _pages,
-                icon: const Icon(Icons.grid_view_outlined),
-                label: const Text('Pages'),
-              ),
-              const SizedBox(width: 8),
-              if (mode == _PdfWorkspaceMode.read)
-                IconButton(
-                  tooltip:
-                      _shortcuts?.tooltip(
-                        'Search PDF',
-                        AppShortcut.pdfSearch,
-                      ) ??
-                      'Search PDF',
-                  onPressed: () => active.key.currentState?.toggleSearch(),
-                  icon: const Icon(Icons.search),
-                ),
-              if (mode == _PdfWorkspaceMode.read)
-                ListenableBuilder(
-                  listenable: session.editing,
-                  builder: (context, _) => Row(
-                    children: [
-                      IconButton(
-                        tooltip:
-                            _shortcuts?.tooltip('Undo', AppShortcut.undo) ??
-                            'Undo',
-                        icon: const Icon(Icons.undo),
-                        onPressed: session.editing.canUndo
-                            ? session.undo
-                            : null,
-                      ),
-                      IconButton(
-                        tooltip:
-                            _shortcuts?.tooltip('Redo', AppShortcut.redo) ??
-                            'Redo',
-                        icon: const Icon(Icons.redo),
-                        onPressed: session.editing.canRedo
-                            ? session.redo
-                            : null,
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => Focus(
     autofocus: widget.tabController == null && _shortcuts != null,
@@ -1143,64 +1043,46 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     child: _buildEditor(context),
   );
 
-  bool _inlineModeStrip(BuildContext context) =>
-      _workspaceModes &&
-      MediaQuery.sizeOf(context).width >= 760 &&
-      MediaQuery.textScalerOf(context).scale(14) <= 21 &&
-      !(active.key.currentState?.learningActive ?? false);
-
-  Widget _fileMenu(bool phone) => PopupMenuButton<String>(
+  Widget _fileMenu() => PopupMenuButton<String>(
     tooltip: _workspaceModes ? 'File menu' : 'Tools and export',
     enabled: !_busy,
-    padding: phone ? EdgeInsets.zero : const EdgeInsets.all(8),
+    padding: EdgeInsets.zero,
     onSelected: _action,
     itemBuilder: (_) => [
-      if (phone)
-        const PopupMenuItem(value: 'fullscreen', child: Text('Hide toolbars')),
-      if (phone || !_workspaceModes)
-        const PopupMenuItem(value: 'search', child: Text('Search PDF')),
-      if (phone)
-        const PopupMenuItem(value: 'toolbarSize', child: Text('Toolbar size')),
-      if (phone)
-        CheckedPopupMenuItem(
-          value: 'phoneColors',
-          checked: widget.repository.catalog.displayPreferences.phoneColors,
-          child: const Text('Show color bar'),
-        ),
-      if (phone || !_workspaceModes)
-        const PopupMenuItem(value: 'addPage', child: Text('Add page')),
-      if (phone || !_workspaceModes)
-        const PopupMenuItem(value: 'pages', child: Text('Manage pages')),
-      if (phone || !_workspaceModes)
-        const PopupMenuItem(
-          value: 'insertTemplate',
-          child: Text('Insert from template'),
-        ),
-      if (phone || !_workspaceModes)
-        const PopupMenuItem(
-          value: 'pageTemplate',
-          child: Text('Save current page as template'),
-        ),
-      if (phone || !_workspaceModes)
-        const PopupMenuItem(
-          value: 'notebookTemplate',
-          child: Text('Save note as template'),
-        ),
+      const PopupMenuItem(value: 'fullscreen', child: Text('Hide toolbars')),
+      const PopupMenuItem(value: 'search', child: Text('Search PDF')),
+      const PopupMenuItem(value: 'toolbarSize', child: Text('Toolbar size')),
+      CheckedPopupMenuItem(
+        value: 'phoneColors',
+        checked: widget.repository.catalog.displayPreferences.phoneColors,
+        child: const Text('Show color bar'),
+      ),
+      const PopupMenuItem(value: 'addPage', child: Text('Add page')),
+      const PopupMenuItem(value: 'pages', child: Text('Manage pages')),
+      const PopupMenuItem(
+        value: 'insertTemplate',
+        child: Text('Insert from template'),
+      ),
+      const PopupMenuItem(
+        value: 'pageTemplate',
+        child: Text('Save current page as template'),
+      ),
+      const PopupMenuItem(
+        value: 'notebookTemplate',
+        child: Text('Save note as template'),
+      ),
       if (_workspaceModes && session.repository is LocalNotebookRepository)
         const PopupMenuItem(value: 'organize', child: Text('Folder and tags')),
       if (session.editing.hasAnnotationClipboard)
         const PopupMenuItem(value: 'paste', child: Text('Paste selection')),
       const PopupMenuDivider(),
-      if (phone || !_workspaceModes || _pdfMode == _PdfWorkspaceMode.draw)
-        CheckedPopupMenuItem(
-          value: 'finger',
-          checked: session.preferences.fingerDrawsInk,
-          child: const Text('Finger drawing'),
-        ),
-      if (phone || !_workspaceModes || _pdfMode == _PdfWorkspaceMode.draw)
-        const PopupMenuItem(value: 'presets', child: Text('Edit pen presets')),
-      if (phone || !_workspaceModes || _pdfMode == _PdfWorkspaceMode.draw)
-        const PopupMenuItem(value: 'loupe', child: Text('Writing magnifier')),
+      CheckedPopupMenuItem(
+        value: 'finger',
+        checked: session.preferences.fingerDrawsInk,
+        child: const Text('Finger drawing'),
+      ),
+      const PopupMenuItem(value: 'presets', child: Text('Edit pen presets')),
+      const PopupMenuItem(value: 'loupe', child: Text('Writing magnifier')),
       const PopupMenuDivider(),
       CheckedPopupMenuItem(
         value: 'singlePage',
@@ -1235,11 +1117,10 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
         child: Text('Export Notixer archive'),
       ),
     ],
-    child: phone ? const Center(child: Icon(Icons.more_vert)) : null,
+    child: const Center(child: Icon(Icons.more_vert)),
   );
-  bool get _compactEditor => NoterTheme.compactPdf(context);
   void _drawAction(VoidCallback action) {
-    if (_compactEditor && _workspaceModes) _switchMode(_PdfWorkspaceMode.draw);
+    if (_workspaceModes) _switchMode(_PdfWorkspaceMode.draw);
     action();
   }
 
@@ -1250,121 +1131,58 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
     },
     child: Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
-      resizeToAvoidBottomInset: !_compactEditor,
-      appBar: _compactEditor || !_showChrome
-          ? null
-          : AppBar(
-              toolbarHeight: NoterTheme.headerHeight(context),
-              leadingWidth: DocumentTabsChrome.leadingWidth(context),
-              automaticallyImplyLeading: false,
-              leading:
-                  _inlineModeStrip(context) &&
-                      DocumentTabsChrome.visible(context)
-                  ? null
-                  : DocumentNavigation(
-                      child: IconButton(
-                        tooltip: 'Back to library',
-                        onPressed: _leave,
-                        icon: const Icon(Icons.arrow_back),
-                      ),
-                    ),
-              title: _inlineModeStrip(context)
-                  ? _modeStrip()
-                  : DocumentTabsChrome.visible(context)
-                  ? null
-                  : Text(session.note.title, overflow: TextOverflow.ellipsis),
-              actions: [
-                IconButton(
-                  tooltip: 'Hide toolbars',
-                  onPressed: () => setState(() => _showChrome = false),
-                  icon: const Icon(Icons.fullscreen),
-                ),
-                _fileMenu(false),
-              ],
-            ),
+      resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
           SafeArea(
             child: Column(
               children: [
-                if (!_compactEditor) BusyProgress(busy: _busy),
-                if (_showChrome &&
-                    !_compactEditor &&
-                    !_inlineModeStrip(context) &&
-                    _workspaceModes &&
-                    !(active.key.currentState?.learningActive ?? false))
-                  _modeStrip(),
-                if (_showChrome &&
-                    (_compactEditor ||
-                        ((!_workspaceModes ||
-                                _pdfMode == _PdfWorkspaceMode.draw) &&
-                            !(active.key.currentState?.learningActive ??
-                                false))))
+                if (_showChrome)
                   EditorToolbar(
                     onSearch: () => active.key.currentState?.toggleSearch(),
-                    phoneMenu: _compactEditor ? _fileMenu(true) : null,
-                    phoneNavigation: _compactEditor
-                        ? [
-                            PhoneButton(
-                              'Back to library',
-                              Icons.arrow_back,
-                              _leave,
-                            ),
-                            if (DocumentTabsChrome.action(context)
-                                case final tabs?)
-                              PhoneButton('Open documents', Icons.tab, tabs),
-                            for (final mode in _PdfWorkspaceMode.values)
-                              PhoneButton(
-                                mode == _PdfWorkspaceMode.read
-                                    ? 'Read'
-                                    : 'Draw',
-                                mode == _PdfWorkspaceMode.read
-                                    ? Icons.chrome_reader_mode_outlined
-                                    : Icons.draw_outlined,
-                                () {
-                                  if (_workspaceModes) {
-                                    _switchMode(mode);
-                                  } else if (mode == _PdfWorkspaceMode.read) {
-                                    active.key.currentState?.selectText();
-                                  } else {
-                                    _selectPdfTool(_preferredDrawingTool);
-                                  }
-                                },
-                                key: ValueKey('pdf-mode-${mode.name}'),
-                                selected:
-                                    (_workspaceModes
-                                        ? _pdfMode
-                                        : session.editing.tool == null
-                                        ? _PdfWorkspaceMode.read
-                                        : _PdfWorkspaceMode.draw) ==
-                                    mode,
-                              ),
-                          ]
-                        : const [],
+                    menu: _fileMenu(),
+                    navigation: [
+                      PhoneButton('Back to library', Icons.arrow_back, _leave),
+                      if (DocumentTabsChrome.action(context) case final tabs?)
+                        PhoneButton('Open documents', Icons.tab, tabs),
+                      for (final mode in _PdfWorkspaceMode.values)
+                        PhoneButton(
+                          mode == _PdfWorkspaceMode.read ? 'Read' : 'Draw',
+                          mode == _PdfWorkspaceMode.read
+                              ? Icons.chrome_reader_mode_outlined
+                              : Icons.draw_outlined,
+                          () {
+                            if (_workspaceModes) {
+                              _switchMode(mode);
+                            } else if (mode == _PdfWorkspaceMode.read) {
+                              active.key.currentState?.selectText();
+                            } else {
+                              _selectPdfTool(_preferredDrawingTool);
+                            }
+                          },
+                          key: ValueKey('pdf-mode-${mode.name}'),
+                          selected:
+                              (_workspaceModes
+                                  ? _pdfMode
+                                  : session.editing.tool == null
+                                  ? _PdfWorkspaceMode.read
+                                  : _PdfWorkspaceMode.draw) ==
+                              mode,
+                        ),
+                    ],
                     session: session,
                     catalog: widget.repository.catalog,
-                    shortcuts: _shortcuts,
-                    onToggleProperties:
-                        !_compactEditor &&
-                            _workspaceModes &&
-                            MediaQuery.sizeOf(context).width >= 1200
-                        ? () => setState(
-                            () => _showToolProperties = !_showToolProperties,
-                          )
-                        : null,
-                    propertiesVisible: _showToolProperties,
-                    contextualProperties: _workspaceModes,
                     lassoActive: active.key.currentState?.lassoActive ?? false,
                     tapeActive: active.key.currentState?.tapeActive ?? false,
                     learningActive:
                         active.key.currentState?.learningActive ?? false,
                     preferredPreset: session.preferredPreset,
                     onTextSelection: () {
-                      if (_compactEditor && _workspaceModes) {
+                      if (_workspaceModes) {
                         _switchMode(_PdfWorkspaceMode.read);
                       }
                       active.key.currentState?.selectText(
-                        temporary: _compactEditor && _workspaceModes,
+                        temporary: _workspaceModes,
                       );
                     },
                     onTool: _selectPdfTool,
@@ -1378,29 +1196,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
                     onPreset: _preset,
                     onEditPreset: _editPreset,
                   ),
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(child: _workspace()),
-                      if (_showChrome &&
-                          !_compactEditor &&
-                          _workspaceModes &&
-                          _pdfMode == _PdfWorkspaceMode.draw &&
-                          _showToolProperties &&
-                          MediaQuery.sizeOf(context).width >= 1200 &&
-                          !(active.key.currentState?.learningActive ?? false))
-                        SizedBox(
-                          width: 270,
-                          child: ToolPropertiesPanel(
-                            session: session,
-                            catalog: widget.repository.catalog,
-                            onClose: () =>
-                                setState(() => _showToolProperties = false),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                Expanded(child: _workspace()),
                 for (final s in _sessions.values.where((s) => s.error != null))
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1467,7 +1263,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               ],
             ),
           ),
-          if (_compactEditor && _busy)
+          if (_busy)
             const Positioned(
               top: 0,
               left: 0,
@@ -1480,9 +1276,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               top: 8,
               child: SafeArea(
                 child: IconButton.filledTonal(
-                  tooltip: _compactEditor
-                      ? 'Open documents'
-                      : 'Show document tabs',
+                  tooltip: 'Open documents',
                   onPressed: DocumentTabsChrome.action(context),
                   icon: const Icon(Icons.tab),
                 ),

@@ -246,13 +246,19 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Future<void> _enqueueAutoSync(Future<void> Function() action) {
     if (!mounted || !_sync.enabled || !_sync.automatic) return Future.value();
+    final generation = _sync.syncGeneration;
     return _backgroundSync = _backgroundSync
         .then((_) async {
-          while (mounted && _sync.busy) {
+          while (mounted && generation == _sync.syncGeneration && _sync.busy) {
             final waiting = _waitingForSync = Completer<void>();
             await waiting.future;
           }
-          if (!mounted || !_sync.enabled || !_sync.automatic) return;
+          if (!mounted ||
+              generation != _sync.syncGeneration ||
+              !_sync.enabled ||
+              !_sync.automatic) {
+            return;
+          }
           await action();
           if (mounted) await _refresh();
         })
@@ -270,7 +276,7 @@ class _LibraryPageState extends State<LibraryPage> {
           if (!(widget.isNotebookOpen?.call(id) ?? false)) {
             await _sync.synchronize(noteId: id, onlyIfChanged: true);
             // Preserve the first failure instead of clearing it on the next ID.
-            if (_sync.error != null) return;
+            if (_sync.cancelled || _sync.error != null) return;
           }
         }
         if (mounted && preferences) await _sync.synchronizePreferences();

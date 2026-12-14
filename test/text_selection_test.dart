@@ -131,7 +131,10 @@ void main() {
         expect(pane.viewer.selectionRectsOn(0).length, greaterThanOrEqualTo(2));
         final before = tester.getRect(find.byType(PdfEditorView));
         final swatch = find.byTooltip('Markup color · $name');
-        final action = find.byTooltip(label);
+        final action = find.descendant(
+          of: find.byType(NoterTextSelectionToolbar),
+          matching: find.byTooltip(label),
+        );
         await tester.ensureVisible(swatch);
         await tester.pumpAndSettle();
         await tester.tap(swatch);
@@ -228,7 +231,12 @@ void main() {
         expect(pane.viewer.selectedText, contains('Beta'));
         expect(pane.viewer.selectedText, isNot(contains('Gamma')));
       }
-      await tester.tap(find.byTooltip('Highlight'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NoterTextSelectionToolbar),
+          matching: find.byTooltip('Highlight'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(
         pane.editing.document.page(0).annotations.single.subtype,
@@ -475,10 +483,12 @@ void main() {
         final overview = find.byTooltip('Page overview');
         final toggle = find.byTooltip('Toggle page thumbnails');
         expect(sidebar, size.width < 600 ? findsNothing : findsOneWidget);
-        if (size.width < 600) {
-          await tester.tap(find.byTooltip('Page navigation'));
-          await tester.pumpAndSettle();
-        }
+        expect(
+          tester.getSize(find.byKey(const ValueKey('phone-pdf-bar'))),
+          Size(size.width, 24),
+        );
+        await tester.tap(find.byTooltip('Page navigation'));
+        await tester.pumpAndSettle();
         await tester.tap(overview);
         await tester.pumpAndSettle();
         expect(manager, findsOneWidget);

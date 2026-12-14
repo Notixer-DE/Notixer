@@ -780,7 +780,7 @@ class EditorPaneState extends State<EditorPane> {
             ],
           ),
         ),
-        _navigationBar(false, true),
+        _navigationControls(),
       ],
     ),
   );
@@ -855,7 +855,7 @@ class EditorPaneState extends State<EditorPane> {
     },
   );
 
-  Widget _navigationBar(bool pagesVisible, bool compact) => ListenableBuilder(
+  Widget _navigationControls() => ListenableBuilder(
     listenable: Listenable.merge([
       viewer,
       navigation,
@@ -863,7 +863,7 @@ class EditorPaneState extends State<EditorPane> {
       widget.shortcuts,
     ]),
     builder: (context, _) => WorkspaceToolbar(
-      phoneOverlay: NoterTheme.compactPdf(context),
+      phoneOverlay: true,
       child: Row(
         children: [
           Expanded(
@@ -874,12 +874,7 @@ class EditorPaneState extends State<EditorPane> {
                   IconButton(
                     tooltip: 'Page overview',
                     onPressed:
-                        widget.onManagePages ??
-                        () => _togglePages(pagesVisible, compact),
-                    isSelected:
-                        widget.onManagePages == null &&
-                        !compact &&
-                        pagesVisible,
+                        widget.onManagePages ?? () => _togglePages(false, true),
                     icon: const Icon(Icons.grid_view_outlined),
                     selectedIcon: const Icon(Icons.grid_view),
                   ),
@@ -970,16 +965,6 @@ class EditorPaneState extends State<EditorPane> {
               ),
             ),
           ),
-          if (!compact)
-            SizedBox(
-              width: 156,
-              child: Text(
-                widget.session.saveStatus,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
           Semantics(
             label: widget.session.saveStatus,
             child: IconButton(
@@ -1138,12 +1123,8 @@ class EditorPaneState extends State<EditorPane> {
                 '${schedule.count} ${schedule.count == 1 ? 'rating' : 'ratings'} · due ${_date(schedule.due)}';
       final description = [widget.reviewProgress, detail].nonNulls.join(' · ');
       final style = Theme.of(context).textTheme.bodySmall!;
-      final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
       return WorkspaceToolbar(
-        phoneOverlay: NoterTheme.compactPdf(context),
-        minHeight: NoterTheme.compactPdf(context)
-            ? 0
-            : fontSize * (style.height ?? 1.4) * 2 + 8,
+        phoneOverlay: true,
         child: LayoutBuilder(
           builder: (context, constraints) => Row(
             children: [
@@ -2491,7 +2472,6 @@ class EditorPaneState extends State<EditorPane> {
         });
       }
       _lastSidebar = sidebarVisible;
-      final compactEditor = NoterTheme.compactPdf(context);
       final loupe = _loupe && widget.showChrome
           ? ListenableBuilder(
               listenable: _overviewChanges,
@@ -2499,7 +2479,7 @@ class EditorPaneState extends State<EditorPane> {
             )
           : null;
       final controls = <Widget>[
-        if (compactEditor && loupe != null) loupe,
+        ?loupe,
         if (_learning) _reviewControls(),
         if (_showSearch && widget.showChrome)
           Row(
@@ -2521,58 +2501,6 @@ class EditorPaneState extends State<EditorPane> {
                 icon: const Icon(Icons.close),
               ),
             ],
-          ),
-        if (!compactEditor && widget.split && widget.showChrome)
-          SizedBox(
-            height:
-                12 + MediaQuery.textScalerOf(context).scale(16).clamp(20, 48),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Text(
-                  widget.session.note.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ),
-            ),
-          ),
-        if (!compactEditor &&
-            widget.showChrome &&
-            _mode != _Mode.normal &&
-            !_learning)
-          Container(
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              border: Border(
-                bottom: BorderSide(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
-              ),
-            ),
-            padding: const EdgeInsets.only(left: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _learning
-                        ? 'Study mode · tap to reveal'
-                        : _mode == _Mode.lasso
-                        ? 'Circle content with the pen'
-                        : 'Draw a study cover with the pen',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Exit mode',
-                  onPressed: normalTool,
-                  icon: const Icon(Icons.close),
-                ),
-              ],
-            ),
           ),
       ];
       final paste = editing.hasAnnotationClipboard
@@ -2596,40 +2524,26 @@ class EditorPaneState extends State<EditorPane> {
                   (editing.tool == PdfEditTool.select &&
                       editing.hasAnnotationClipboard))
           ? SizedBox(
-              height: compactEditor ? 36 : 48,
+              height: 36,
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    if (compactEditor) ...[
-                      IconButton(
-                        tooltip: 'Copy',
-                        onPressed: editing.copySelectedAnnotations,
-                        icon: const Icon(Icons.copy),
-                      ),
-                      IconButton(
-                        tooltip: 'Cut',
-                        onPressed: editing.cutSelectedAnnotations,
-                        icon: const Icon(Icons.content_cut),
-                      ),
-                    ] else
-                      TextButton.icon(
-                        onPressed: editing.copySelectedAnnotations,
-                        icon: const Icon(Icons.copy),
-                        label: const Text('Copy'),
-                      ),
-                    if (compactEditor)
-                      IconButton(
-                        tooltip: 'Paste',
-                        onPressed: paste,
-                        icon: const Icon(Icons.paste),
-                      )
-                    else
-                      TextButton.icon(
-                        onPressed: paste,
-                        icon: const Icon(Icons.paste),
-                        label: const Text('Paste'),
-                      ),
+                    IconButton(
+                      tooltip: 'Copy',
+                      onPressed: editing.copySelectedAnnotations,
+                      icon: const Icon(Icons.copy),
+                    ),
+                    IconButton(
+                      tooltip: 'Cut',
+                      onPressed: editing.cutSelectedAnnotations,
+                      icon: const Icon(Icons.content_cut),
+                    ),
+                    IconButton(
+                      tooltip: 'Paste',
+                      onPressed: paste,
+                      icon: const Icon(Icons.paste),
+                    ),
                     IconButton(
                       tooltip: 'Transform selection',
                       onPressed: _transformDialog,
@@ -2663,9 +2577,6 @@ class EditorPaneState extends State<EditorPane> {
         },
         child: Column(
           children: [
-            if (!compactEditor) ...controls,
-            if (!compactEditor && selection != null) selection,
-            if (!compactEditor && loupe != null) loupe,
             Expanded(
               child: Row(
                 children: [
@@ -2802,8 +2713,7 @@ class EditorPaneState extends State<EditorPane> {
                             ),
                           ),
                         ),
-                        if (compactEditor &&
-                            (widget.showChrome || _learning)) ...[
+                        if (widget.showChrome || _learning) ...[
                           if (selection != null) _floatingSelection(selection),
                           if (widget.active &&
                               !widget.readOnlyMode &&
@@ -2870,8 +2780,6 @@ class EditorPaneState extends State<EditorPane> {
                 ],
               ),
             ),
-            if (!compactEditor && widget.showChrome)
-              _navigationBar(pagesVisible, compactPages),
           ],
         ),
       );

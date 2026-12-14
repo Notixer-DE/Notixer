@@ -7,12 +7,24 @@ import 'package:noter/data/notebook.dart';
 import 'package:noter/sync/sync_controller.dart';
 import 'package:noter/ui/noter_theme.dart';
 import 'package:noter/ui/sync_button.dart';
+import 'package:noter/ui/sync_page.dart';
 
 class _SyncController extends SyncController {
   _SyncController(super.repository);
 
   @override
   bool busy = false;
+
+  bool allowCancel = false;
+  @override
+  bool get canCancel => busy && allowCancel;
+  @override
+  bool get cancelled => status == 'Sync cancelled.';
+  @override
+  void cancelSync() {
+    status = 'Sync cancelled.';
+    pending!.complete();
+  }
 
   int calls = 0;
   Completer<void>? pending;
@@ -26,7 +38,7 @@ class _SyncController extends SyncController {
     notifyListeners();
     await pending!.future;
     busy = false;
-    if (error == null) lastSyncedAt = DateTime.now();
+    if (error == null && !cancelled) lastSyncedAt = DateTime.now();
     notifyListeners();
   }
 }
@@ -106,6 +118,46 @@ void main() {
       expect(find.byIcon(Icons.cloud_done_outlined), findsOneWidget);
       expect(find.text('Sync completed successfully.'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('cancel stays accessible while library actions are disabled', (
+    tester,
+  ) async {
+    controller.enabled = true;
+    controller.allowCancel = true;
+    await showButton(tester);
+    await tester.tap(find.byTooltip('Sync now'));
+    await showButton(tester, disabled: true);
+    await tester.tap(find.byTooltip('Cancel sync'));
+    await tester.pumpAndSettle();
+    expect(controller.busy, isFalse);
+    expect(refreshes, 1);
+    expect(find.text('Sync cancelled.'), findsOneWidget);
+    expect(find.text('Sync completed successfully.'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'the sync settings stop button remains tappable during validation',
+    (tester) async {
+      controller.enabled = true;
+      controller.allowCancel = true;
+      await tester.pumpWidget(
+        MaterialApp(home: SyncPage(controller: controller)),
+      );
+      final start = find.text('Sync now');
+      await tester.ensureVisible(start);
+      await tester.tap(start);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Cancel sync'));
+      await tester.pumpAndSettle();
+      expect(controller.busy, isFalse);
+      expect(controller.cancelled, isTrue);
+      await tester.drag(find.byType(ListView), const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(find.text('Sync cancelled.'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

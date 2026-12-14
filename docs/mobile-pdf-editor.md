@@ -1,4 +1,4 @@
-# Phone and desktop PDF editor
+# Compact PDF editor
 
 Open **More → Settings → PDF toolbar size** or choose **⋮ → Toolbar size** in an open PDF. The choice is saved on this device. All three sizes use the same single permanent row.
 
@@ -8,7 +8,11 @@ Open **More → Settings → PDF toolbar size** or choose **⋮ → Toolbar size
 | Medium | 32 dp | 15 dp | 30 × 28 dp |
 | Large | 48 dp | 24 dp | 48 × 44 dp |
 
-Small prioritizes reading space. Choose Large for easier targeting. The operating system's status and navigation areas are separate. The phone layout applies to windows below 600 dp wide and to Android and iOS landscape windows with a short side below 600 dp. Linux, macOS and Windows use the same compact toolbar at every window width. The thumbnail sidebar remains available in wide desktop windows. Larger tablets retain the previous layout.
+Small prioritizes reading space. Choose Large for easier targeting. The operating system's status and navigation areas are separate. Every platform uses the same toolbar at every window width. The thumbnail sidebar remains available in wide windows.
+
+### Android tablets
+
+[Portrait at 768 × 1024 dp](mobile-pdf/draw-tablet-768.png) · [Landscape at 1024 × 768 dp](mobile-pdf/draw-tablet-landscape.png)
 
 ### Desktop at 795 × 617 dp
 
@@ -41,7 +45,7 @@ The widget tests in `document_tabs_test.dart`, `editor_toolbar_test.dart` and `t
 To render the actual editor after building the Flutter test assets, run the following from the repository root with the Flutter SDK on PATH.
 
 ```sh
-NOTER_DESIGN_PDF_ONLY=1 NOTER_DESIGN_DEVICES=phone,phone-small,phone-landscape,phone-large-text,desktop-window,desktop python3 tools/design_preview.py
+NOTER_DESIGN_PDF_ONLY=1 NOTER_DESIGN_DEVICES=phone,phone-small,phone-landscape,phone-large-text,tablet-600,tablet-768,tablet-landscape,desktop-window,desktop python3 tools/design_preview.py
 ```
 
 The preview writes PNGs to `build/design-preview`. Set `NOTER_DESIGN_DARK=1` for the dark theme. The preview uses the same window size for Flutter layout and MediaQuery.
