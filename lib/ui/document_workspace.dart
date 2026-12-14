@@ -1427,7 +1427,8 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
             : () async {
                 await closeNotebook(tab.note.id);
               },
-      AppShortcut.toggleTabs => () => setState(() => _showTabs = !_showTabs),
+      AppShortcut.toggleTabs =>
+        _phonePdf ? _phoneTabs : () => setState(() => _showTabs = !_showTabs),
       AppShortcut.save => () async {
         await saveAll();
       },

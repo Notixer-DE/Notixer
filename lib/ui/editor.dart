@@ -1478,7 +1478,7 @@ class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
               top: 8,
               child: SafeArea(
                 child: IconButton.filledTonal(
-                  tooltip: 'Show document tabs',
+                  tooltip: _phone ? 'Open documents' : 'Show document tabs',
                   onPressed: DocumentTabsChrome.action(context),
                   icon: const Icon(Icons.tab),
                 ),
