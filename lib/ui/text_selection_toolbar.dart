@@ -39,7 +39,9 @@ class _NoterTextSelectionOverlayState extends State<NoterTextSelectionOverlay> {
           if (box is! RenderBox || !box.hasSize) return const SizedBox.shrink();
           final local = rect.shift(-box.localToGlobal(Offset.zero));
           final width = (constraints.maxWidth - 16).clamp(0.0, 548.0);
-          final height = NoterTheme.compactControlTargets(context)
+          final height = NoterTheme.phonePdf(context)
+              ? WorkspaceToolbar.overlayHeight
+              : NoterTheme.compactControlTargets(context)
               ? 44.0
               : 56.0;
           final maximumTop = (constraints.maxHeight - height - 8).clamp(
@@ -167,6 +169,7 @@ class _NoterTextSelectionToolbarState extends State<NoterTextSelectionToolbar> {
           ),
           clipBehavior: Clip.antiAlias,
           child: WorkspaceToolbar(
+            phoneOverlay: NoterTheme.phonePdf(context),
             child: Row(
               children: [
                 Expanded(

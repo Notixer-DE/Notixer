@@ -1,3 +1,5 @@
+import 'noter_theme.dart';
+import '../data/display_preferences.dart';
 import 'media_page.dart';
 
 import 'dart:async';
@@ -657,6 +659,32 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                       },
                     ),
                   ),
+                ListTile(
+                  title: const Text('Phone PDF toolbar size'),
+                  subtitle: DropdownButton<PdfDensity>(
+                    isExpanded: true,
+                    value: display.pdfDensity,
+                    items: [
+                      for (final d in PdfDensity.values.reversed)
+                        DropdownMenuItem(value: d, child: Text(d.description)),
+                    ],
+                    onChanged: (d) {
+                      if (d != null) {
+                        _saveWorkspacePreference(
+                          () => display.setPdfDensity(d),
+                        );
+                      }
+                    },
+                  ),
+                ),
+                SwitchListTile(
+                  title: const Text('Show PDF color bar'),
+                  subtitle: const Text('On phones with the pen or highlighter'),
+                  value: display.phoneColors,
+                  onChanged: (visible) => _saveWorkspacePreference(
+                    () => display.setPhoneColors(visible),
+                  ),
+                ),
                 SwitchListTile(
                   title: const Text('Show folders in Files'),
                   subtitle: const Text('On wide screens'),
@@ -847,6 +875,80 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     if (_library.actions[LibraryWorkspaceAction.capture] case final capture?)
       PopupMenuItem(value: capture, child: const Text('Capture to Inbox')),
   ];
+
+  bool get _phonePdf =>
+      _selected >= 0 &&
+      _tabs[_selected].note.isPdf &&
+      NoterTheme.phonePdf(context);
+  bool get _tabRow => _tabs.isNotEmpty && _showTabs && !_phonePdf;
+
+  Future<void> _phoneTabs() async {
+    final current = _tabs[_selected];
+    final route = DialogRoute<VoidCallback>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        title: const Text('Open documents'),
+        children: [
+          for (final tab in _tabs)
+            ListenableBuilder(
+              listenable: tab.controller,
+              builder: (_, _) => ListTile(
+                selected: tab == current,
+                leading: Icon(
+                  tab == current ? Icons.check : Icons.description_outlined,
+                ),
+                title: Text(tab.controller.title),
+                subtitle: Text(
+                  tab.controller.saveStatus ??
+                      (tab.controller.dirty ? 'Unsaved changes' : 'Saved'),
+                ),
+                onTap: () => Navigator.pop(dialog, () {
+                  final index = _tabs.indexOf(tab);
+                  if (index >= 0) _select(index);
+                }),
+                trailing: IconButton(
+                  tooltip: 'Close tab: ${tab.controller.title}',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(dialog, () {
+                    closeNotebook(tab.note.id);
+                  }),
+                ),
+              ),
+            ),
+          ListTile(
+            leading: const Icon(Icons.add),
+            title: const Text('Open another document'),
+            onTap: () => Navigator.pop(dialog, () {
+              _openArea(WorkspaceArea.files);
+            }),
+          ),
+          if (_activeTimer case final timer?) _timerHeader(timer),
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Search',
+                icon: const Icon(Icons.search),
+                onPressed: () => Navigator.pop(dialog, () {
+                  _openArea(WorkspaceArea.search);
+                }),
+              ),
+              PopupMenuButton<ShortcutAction>(
+                tooltip: 'Create',
+                icon: const Icon(Icons.add_circle_outline),
+                itemBuilder: (_) => _createMenuItems(),
+                onSelected: (create) => Navigator.pop(dialog, () {
+                  _action(create);
+                }),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final action = await Navigator.of(context, rootNavigator: true).push(route);
+    await route.completed;
+    if (mounted) action?.call();
+  }
 
   Widget _compactTabActions() => PopupMenuButton<ShortcutAction>(
     tooltip: 'Document tab actions',
@@ -1073,34 +1175,38 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     }
   }
 
-  Widget _fileConflictBanner(Notebook note) => MaterialBanner(
-    leading: const Icon(Icons.merge_type),
-    content: const Text('A different version of this file was synced.'),
-    actions: [
-      PopupMenuButton<_FileConflictAction>(
-        tooltip: 'Resolve file conflict',
-        onSelected: (action) => _resolveFileConflict(note, action),
-        itemBuilder: (_) => const [
-          PopupMenuItem(
-            value: _FileConflictAction.replace,
-            child: Text('Keep this version'),
-          ),
-          PopupMenuItem(
-            value: _FileConflictAction.keepBoth,
-            child: Text('Keep both'),
-          ),
-          PopupMenuItem(
-            value: _FileConflictAction.delete,
-            child: Text('Delete conflict copy'),
+  Widget _fileConflictBanner(Notebook note, {BuildContext? dialog}) =>
+      MaterialBanner(
+        leading: const Icon(Icons.merge_type),
+        content: const Text('A different version of this file was synced.'),
+        actions: [
+          PopupMenuButton<_FileConflictAction>(
+            tooltip: 'Resolve file conflict',
+            onSelected: (action) {
+              if (dialog != null) Navigator.pop(dialog);
+              _resolveFileConflict(note, action);
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: _FileConflictAction.replace,
+                child: Text('Keep this version'),
+              ),
+              PopupMenuItem(
+                value: _FileConflictAction.keepBoth,
+                child: Text('Keep both'),
+              ),
+              PopupMenuItem(
+                value: _FileConflictAction.delete,
+                child: Text('Delete conflict copy'),
+              ),
+            ],
+            child: const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('Resolve conflict'),
+            ),
           ),
         ],
-        child: const Padding(
-          padding: EdgeInsets.all(12),
-          child: Text('Resolve conflict'),
-        ),
-      ),
-    ],
-  );
+      );
 
   Future<void> _resolveFileConflict(
     Notebook note,
@@ -1321,7 +1427,8 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
             : () async {
                 await closeNotebook(tab.note.id);
               },
-      AppShortcut.toggleTabs => () => setState(() => _showTabs = !_showTabs),
+      AppShortcut.toggleTabs =>
+        _phonePdf ? _phoneTabs : () => setState(() => _showTabs = !_showTabs),
       AppShortcut.save => () async {
         await saveAll();
       },
@@ -1502,7 +1609,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       },
       child: Column(
         children: [
-          if (_activeTimer case final timer?)
+          if (_activeTimer case final timer? when !_phonePdf)
             Material(
               color: Theme.of(context).colorScheme.surfaceContainerLow,
               child: SafeArea(
@@ -1513,7 +1620,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 ),
               ),
             ),
-          if (_tabs.isNotEmpty && _showTabs)
+          if (_tabRow)
             Material(
               color: Theme.of(context).colorScheme.surfaceContainerLow,
               child: SafeArea(
@@ -1578,7 +1685,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                 unawaited(_library.syncFiles?.call([note.id]));
               },
             ),
-          if (_selected >= 0 && _tabs[_selected].note.isUnresolvedFileConflict)
+          if (!_phonePdf &&
+              _selected >= 0 &&
+              _tabs[_selected].note.isUnresolvedFileConflict)
             _fileConflictBanner(_tabs[_selected].note),
           Expanded(
             child: Stack(
@@ -1588,11 +1697,12 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   ignoring: _busy,
                   child: MediaQuery.removePadding(
                     context: context,
-                    removeTop:
-                        _activeTimer != null || (_tabs.isNotEmpty && _showTabs),
+                    removeTop: (_activeTimer != null && !_phonePdf) || _tabRow,
                     child: DocumentTabsChrome(
-                      tabsVisible: _tabs.isNotEmpty && _showTabs,
-                      onShowTabs: _tabs.isNotEmpty && !_showTabs
+                      tabsVisible: _tabRow,
+                      onShowTabs: _phonePdf
+                          ? _phoneTabs
+                          : _tabs.isNotEmpty && !_showTabs
                           ? () => setState(() => _showTabs = true)
                           : null,
                       child: IndexedStack(
@@ -1701,6 +1811,31 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                     ),
                   ),
                 ),
+                if (_phonePdf && _tabs[_selected].note.isUnresolvedFileConflict)
+                  Positioned(
+                    left: 4,
+                    bottom: 8,
+                    child: Material(
+                      shape: const CircleBorder(),
+                      elevation: 2,
+                      child: IconButton(
+                        tooltip: 'Resolve file conflict',
+                        icon: Icon(
+                          Icons.merge_type,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                        onPressed: () {
+                          final note = _tabs[_selected].note;
+                          showDialog<void>(
+                            context: context,
+                            builder: (dialog) => Dialog(
+                              child: _fileConflictBanner(note, dialog: dialog),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
                 if (_busy)
                   const Positioned(
                     top: 0,

@@ -324,7 +324,9 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final pane = await open(tester);
-      await tester.tap(find.byTooltip('Hide toolbars'));
+      await tester.tap(find.byTooltip('Tools and export'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hide toolbars'));
       await tester.pumpAndSettle();
       pane.viewer.selectAllTextOn(0);
       await tester.pumpAndSettle();
@@ -451,6 +453,10 @@ void main() {
         final overview = find.byTooltip('Page overview');
         final toggle = find.byTooltip('Toggle page thumbnails');
         expect(sidebar, size.width < 600 ? findsNothing : findsOneWidget);
+        if (size.width < 600) {
+          await tester.tap(find.byTooltip('Page navigation'));
+          await tester.pumpAndSettle();
+        }
         await tester.tap(overview);
         await tester.pumpAndSettle();
         expect(manager, findsOneWidget);

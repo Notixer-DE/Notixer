@@ -42,6 +42,14 @@ abstract final class NoterTheme {
 
   static bool mobileLayout(double width) => width < 600;
 
+  static bool phonePdf(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return mobileLayout(size.width) ||
+        (mobileLayout(size.height) &&
+            (defaultTargetPlatform == TargetPlatform.android ||
+                defaultTargetPlatform == TargetPlatform.iOS));
+  }
+
   static bool desktopControls(BuildContext context) =>
       (defaultTargetPlatform == TargetPlatform.linux ||
           defaultTargetPlatform == TargetPlatform.macOS ||

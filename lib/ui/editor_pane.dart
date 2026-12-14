@@ -5,7 +5,7 @@ import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
-    show RenderSemanticsAnnotations, RendererBinding;
+    show RenderSemanticsAnnotations, RendererBinding, RenderMetaData;
 import 'package:flutter/services.dart';
 import 'package:pdf_document/pdf_document.dart'
     show PdfRect, PdfGoToAction, PdfNamedAction, PdfAnnotationEditing;
@@ -25,6 +25,7 @@ import '../editor/navigation.dart';
 import 'navigation_dialog.dart';
 import 'noter_theme.dart';
 import 'workspace_chrome.dart';
+import 'editor_toolbar.dart' show PhoneColorBar;
 import 'text_selection_toolbar.dart';
 import 'ink_layer.dart';
 import 'pdf_thumbnail.dart';
@@ -655,9 +656,7 @@ class EditorPaneState extends State<EditorPane> {
   }
 
   void togglePageThumbnails() {
-    final compact =
-        NoterTheme.mobileLayout(MediaQuery.sizeOf(context).width) ||
-        widget.split;
+    final compact = NoterTheme.phonePdf(context) || widget.split;
     _togglePages(_showPages ?? !compact, compact);
   }
 
@@ -684,6 +683,178 @@ class EditorPaneState extends State<EditorPane> {
     if (mounted) await viewer.jumpToPage(page);
   }
 
+  bool _pageMenu = false;
+  static const _overlayTag = Symbol('pdfControls');
+  Widget _overlay(Widget child) => MetaData(
+    metaData: _overlayTag,
+    behavior: HitTestBehavior.opaque,
+    child: child,
+  );
+
+  Widget _phonePages() => ListenableBuilder(
+    listenable: Listenable.merge([viewer, widget.session, navigation]),
+    builder: (context, _) {
+      final page = viewer.currentPage;
+      final count = editing.document.pageCount;
+      Widget action(String label, IconData icon, VoidCallback? callback) =>
+          IconButton(
+            tooltip: label,
+            icon: Icon(icon, size: 16),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: callback,
+          );
+      return Material(
+        elevation: 3,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              action(
+                'Previous page',
+                Icons.chevron_left,
+                page > 0 ? () => navigation.jumpToPage(page - 1) : null,
+              ),
+              Tooltip(
+                message: 'Page navigation',
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                  ),
+                  onLongPress: _pageNumber,
+                  onPressed: () => setState(() => _pageMenu = !_pageMenu),
+                  child: Text(
+                    '${page + 1} / $count',
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                ),
+              ),
+              action(
+                'Next page',
+                Icons.chevron_right,
+                page + 1 < count ? () => navigation.jumpToPage(page + 1) : null,
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _pageOptions() => Material(
+    elevation: 4,
+    borderRadius: BorderRadius.circular(8),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListenableBuilder(
+          listenable: widget.session,
+          builder: (_, _) => Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: _pageNumber,
+                  child: const Text('Go to page'),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  widget.session.saveStatus,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Close navigation',
+                onPressed: () => setState(() => _pageMenu = false),
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+        ),
+        _navigationBar(false, true),
+      ],
+    ),
+  );
+
+  // Place actions beside the selected page region, following pan and zoom.
+  Widget _floatingSelection(Widget actions) => ListenableBuilder(
+    listenable: viewer.viewportChanges,
+    builder: (context, _) {
+      final box = _pdfKey.currentContext?.findRenderObject();
+      double top = 4;
+      if (box is RenderBox && box.hasSize) {
+        final ink = widget.session.ink;
+        final slots = editing.selectedAnnotationSlots;
+        final strokes = [for (final id in ink.selected) ?ink.index[id]];
+        final page =
+            slots.firstOrNull?.$1 ??
+            (strokes.isEmpty
+                ? null
+                : List.generate(editing.document.pageCount, (i) => i)
+                      .where(
+                        (i) =>
+                            inkPageId(editing.document, i) ==
+                            strokes.first.page,
+                      )
+                      .firstOrNull);
+        if (page != null) {
+          final model = editing.document.page(page);
+          final region = viewer.globalRectOf(page, model.cropBox);
+          if (region != null) {
+            final geometry = PdfPageGeometry(
+              cropBox: model.cropBox,
+              rotation: (model.rotation + viewer.viewRotation) % 360,
+              viewSize: region.size,
+            );
+            final bounds = [
+              for (final stroke in strokes) stroke.bounds,
+              for (final slot in slots)
+                if (slot.$1 == page)
+                  (() {
+                    final r = model.annotations[slot.$2].rect;
+                    return Rect.fromLTRB(r.left, r.bottom, r.right, r.top);
+                  })(),
+            ].reduce((a, b) => a.expandToInclude(b));
+            final offset = box.globalToLocal(region.topLeft);
+            final rect = Rect.fromPoints(
+              geometry.toViewOffset(bounds.left, bounds.top),
+              geometry.toViewOffset(bounds.right, bounds.bottom),
+            ).shift(offset);
+            top = (rect.top > 48 ? rect.top - 44 : rect.bottom + 8)
+                .clamp(0.0, (box.size.height - 40).clamp(0, double.infinity))
+                .toDouble();
+          }
+        }
+      }
+      return Stack(
+        children: [
+          Positioned(
+            top: top,
+            left: 4,
+            right: 4,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Material(
+                elevation: 3,
+                borderRadius: BorderRadius.circular(8),
+                child: _overlay(actions),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
   Widget _navigationBar(bool pagesVisible, bool compact) => ListenableBuilder(
     listenable: Listenable.merge([
       viewer,
@@ -692,6 +863,7 @@ class EditorPaneState extends State<EditorPane> {
       widget.shortcuts,
     ]),
     builder: (context, _) => WorkspaceToolbar(
+      phoneOverlay: NoterTheme.phonePdf(context),
       child: Row(
         children: [
           Expanded(
@@ -968,7 +1140,10 @@ class EditorPaneState extends State<EditorPane> {
       final style = Theme.of(context).textTheme.bodySmall!;
       final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
       return WorkspaceToolbar(
-        minHeight: fontSize * (style.height ?? 1.4) * 2 + 8,
+        phoneOverlay: NoterTheme.phonePdf(context),
+        minHeight: NoterTheme.phonePdf(context)
+            ? 0
+            : fontSize * (style.height ?? 1.4) * 2 + 8,
         child: LayoutBuilder(
           builder: (context, constraints) => Row(
             children: [
@@ -1686,6 +1861,9 @@ class EditorPaneState extends State<EditorPane> {
       WidgetsBinding.instance.hitTestInView(hit, event.position, event.viewId);
       if (hit.path.any((entry) {
         final target = entry.target;
+        if (target is RenderMetaData && target.metaData == _overlayTag) {
+          return true;
+        }
         return target is RenderSemanticsAnnotations &&
             target.properties.button == true;
       })) {
@@ -2290,7 +2468,8 @@ class EditorPaneState extends State<EditorPane> {
       final compactPages = NoterTheme.mobileLayout(constraints.maxWidth);
       final pagesVisible =
           !compactPages && (_showPages ?? constraints.maxWidth >= 900);
-      final sidebarVisible = widget.showChrome && pagesVisible;
+      final sidebarVisible =
+          !NoterTheme.phonePdf(context) && widget.showChrome && pagesVisible;
       if (_lastSidebar != null && _lastSidebar != sidebarVisible) {
         final viewport = viewer.captureViewport();
         final scale = viewer.zoom;
@@ -2312,6 +2491,157 @@ class EditorPaneState extends State<EditorPane> {
         });
       }
       _lastSidebar = sidebarVisible;
+      final phone = NoterTheme.phonePdf(context);
+      final loupe = _loupe && widget.showChrome
+          ? ListenableBuilder(
+              listenable: _overviewChanges,
+              builder: (context, _) => _overview(compact ? 64 : 112),
+            )
+          : null;
+      final controls = <Widget>[
+        if (phone && loupe != null) loupe,
+        if (_learning) _reviewControls(),
+        if (_showSearch && widget.showChrome)
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: PdfSearchField(
+                    controller: viewer,
+                    searchController: _searchText,
+                    hintText: 'Search PDF',
+                    showOptions: false,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Close search',
+                onPressed: toggleSearch,
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+        if (!phone && widget.split && widget.showChrome)
+          SizedBox(
+            height:
+                12 + MediaQuery.textScalerOf(context).scale(16).clamp(20, 48),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  widget.session.note.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ),
+        if (!phone && widget.showChrome && _mode != _Mode.normal && !_learning)
+          Container(
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              border: Border(
+                bottom: BorderSide(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
+              ),
+            ),
+            padding: const EdgeInsets.only(left: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _learning
+                        ? 'Study mode · tap to reveal'
+                        : _mode == _Mode.lasso
+                        ? 'Circle content with the pen'
+                        : 'Draw a study cover with the pen',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Exit mode',
+                  onPressed: normalTool,
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          ),
+      ];
+      final paste = editing.hasAnnotationClipboard
+          ? () {
+              try {
+                editing.pasteAnnotations(viewer.currentPage);
+              } catch (error) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Could not paste the selection: $error'),
+                  ),
+                );
+              }
+            }
+          : null;
+      final selection =
+          widget.showChrome &&
+              widget.active &&
+              (editing.selectedAnnotationSlots.isNotEmpty ||
+                  widget.session.ink.selected.isNotEmpty ||
+                  (editing.tool == PdfEditTool.select &&
+                      editing.hasAnnotationClipboard))
+          ? SizedBox(
+              height: phone ? 36 : 48,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    if (phone) ...[
+                      IconButton(
+                        tooltip: 'Copy',
+                        onPressed: editing.copySelectedAnnotations,
+                        icon: const Icon(Icons.copy),
+                      ),
+                      IconButton(
+                        tooltip: 'Cut',
+                        onPressed: editing.cutSelectedAnnotations,
+                        icon: const Icon(Icons.content_cut),
+                      ),
+                    ] else
+                      TextButton.icon(
+                        onPressed: editing.copySelectedAnnotations,
+                        icon: const Icon(Icons.copy),
+                        label: const Text('Copy'),
+                      ),
+                    if (phone)
+                      IconButton(
+                        tooltip: 'Paste',
+                        onPressed: paste,
+                        icon: const Icon(Icons.paste),
+                      )
+                    else
+                      TextButton.icon(
+                        onPressed: paste,
+                        icon: const Icon(Icons.paste),
+                        label: const Text('Paste'),
+                      ),
+                    IconButton(
+                      tooltip: 'Transform selection',
+                      onPressed: _transformDialog,
+                      icon: const Icon(Icons.transform),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete selection',
+                      onPressed: editing.deleteSelected,
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null;
       return Focus(
         onFocusChange: (focused) {
           if (focused) widget.onActivate();
@@ -2330,133 +2660,9 @@ class EditorPaneState extends State<EditorPane> {
         },
         child: Column(
           children: [
-            if (_learning) _reviewControls(),
-            if (_showSearch && widget.showChrome)
-              Row(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: PdfSearchField(
-                        controller: viewer,
-                        searchController: _searchText,
-                        hintText: 'Search PDF',
-                        showOptions: false,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Close search',
-                    onPressed: toggleSearch,
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-            if (widget.split && widget.showChrome)
-              SizedBox(
-                height:
-                    12 +
-                    MediaQuery.textScalerOf(context).scale(16).clamp(20, 48),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      widget.session.note.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ),
-              ),
-            if (widget.showChrome && _mode != _Mode.normal && !_learning)
-              Container(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  border: Border(
-                    bottom: BorderSide(
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                    ),
-                  ),
-                ),
-                padding: const EdgeInsets.only(left: 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _learning
-                            ? 'Study mode · tap to reveal'
-                            : _mode == _Mode.lasso
-                            ? 'Circle content with the pen'
-                            : 'Draw a study cover with the pen',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Exit mode',
-                      onPressed: normalTool,
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
-              ),
-            if (widget.showChrome &&
-                widget.active &&
-                (editing.selectedAnnotationSlots.isNotEmpty ||
-                    widget.session.ink.selected.isNotEmpty ||
-                    (editing.tool == PdfEditTool.select &&
-                        editing.hasAnnotationClipboard)))
-              SizedBox(
-                height: 48,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      TextButton.icon(
-                        onPressed: editing.copySelectedAnnotations,
-                        icon: const Icon(Icons.copy),
-                        label: const Text('Copy'),
-                      ),
-                      TextButton.icon(
-                        onPressed: editing.hasAnnotationClipboard
-                            ? () {
-                                try {
-                                  editing.pasteAnnotations(viewer.currentPage);
-                                } catch (error) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        'Could not paste the selection: $error',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            : null,
-                        icon: const Icon(Icons.paste),
-                        label: const Text('Paste'),
-                      ),
-                      IconButton(
-                        tooltip: 'Transform selection',
-                        onPressed: _transformDialog,
-                        icon: const Icon(Icons.transform),
-                      ),
-                      IconButton(
-                        tooltip: 'Delete selection',
-                        onPressed: editing.deleteSelected,
-                        icon: const Icon(Icons.delete_outline),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (_loupe && widget.showChrome)
-              ListenableBuilder(
-                listenable: _overviewChanges,
-                builder: (context, _) => _overview(compact ? 64 : 112),
-              ),
+            if (!phone) ...controls,
+            if (!phone && selection != null) selection,
+            if (!phone && loupe != null) loupe,
             Expanded(
               child: Row(
                 children: [
@@ -2593,6 +2799,58 @@ class EditorPaneState extends State<EditorPane> {
                             ),
                           ),
                         ),
+                        if (phone && (widget.showChrome || _learning)) ...[
+                          if (selection != null) _floatingSelection(selection),
+                          if (widget.active &&
+                              !widget.readOnlyMode &&
+                              _mode == _Mode.normal &&
+                              controls.isEmpty &&
+                              selection == null)
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              child: Align(
+                                alignment: Alignment.topCenter,
+                                child: _overlay(
+                                  PhoneColorBar(session: widget.session),
+                                ),
+                              ),
+                            ),
+                          if (controls.isNotEmpty)
+                            Positioned(
+                              top: 4,
+                              left: 4,
+                              right: 4,
+                              child: Material(
+                                elevation: 3,
+                                borderRadius: BorderRadius.circular(8),
+                                child: _overlay(
+                                  Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: controls,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (widget.showChrome && _pageMenu)
+                            Positioned(
+                              bottom: 42,
+                              left: 4,
+                              right: 4,
+                              child: _overlay(_pageOptions()),
+                            ),
+                          if (widget.showChrome)
+                            Positioned(
+                              bottom: 6,
+                              left: 4,
+                              right: 4,
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                child: _overlay(_phonePages()),
+                              ),
+                            ),
+                        ],
                         if (!widget.session.toolsReady)
                           const Positioned.fill(
                             child: IgnorePointer(
@@ -2608,7 +2866,8 @@ class EditorPaneState extends State<EditorPane> {
                 ],
               ),
             ),
-            if (widget.showChrome) _navigationBar(pagesVisible, compactPages),
+            if (!phone && widget.showChrome)
+              _navigationBar(pagesVisible, compactPages),
           ],
         ),
       );

@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:dart_pdf_editor/dart_pdf_editor.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:noter/ui/noter_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noter/data/catalog.dart';
@@ -104,6 +106,106 @@ void main() {
     expect(done, isTrue);
     await flushing;
   }
+
+  testWidgets('phone toolbar supports mouse, pen and touch in dark mode', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final tab = DocumentTabController(session.note.title);
+    addTearDown(tab.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NoterTheme.dark,
+        home: EditorPage(
+          note: session.note,
+          bytes: session.editing.bytes,
+          repository: repository,
+          tabController: tab,
+        ),
+      ),
+    );
+    final pane = tester.state<EditorPaneState>(find.byType(EditorPane));
+    await settleFileIo(tester, () => pane.widget.session.toolsReady);
+    await tester.pumpAndSettle();
+    final bar = find.byKey(const ValueKey('phone-pdf-bar'));
+    final pen = find.byTooltip('Pen');
+    expect(tester.getSize(pen), const Size(24, 20));
+    final palette = find.byKey(const ValueKey('phone-pdf-colors'));
+    expect(palette, findsNothing);
+    final bounds = tester.getRect(find.byType(PdfEditorView));
+    for (final (kind, label, tool) in [
+      (PointerDeviceKind.mouse, 'Highlighter', PdfEditTool.highlight),
+      (PointerDeviceKind.stylus, 'Eraser', PdfEditTool.eraser),
+      (PointerDeviceKind.touch, 'Pen', PdfEditTool.ink),
+    ]) {
+      await tester.tap(find.byTooltip(label), kind: kind);
+      await tester.pumpAndSettle();
+      expect(pane.editing.tool, tool);
+      expect(
+        palette,
+        tool == PdfEditTool.eraser ? findsNothing : findsOneWidget,
+      );
+      expect(tester.getRect(find.byType(PdfEditorView)), bounds);
+      expect(tester.takeException(), isNull);
+    }
+    expect(tester.getSize(palette).height, 24);
+    expect(tester.getTopLeft(palette).dy, tester.getBottomLeft(bar).dy);
+    await tester.tap(
+      find.byTooltip('Quick color · Teal'),
+      kind: PointerDeviceKind.stylus,
+    );
+    await tester.pumpAndSettle();
+    expect(pane.editing.color, const Color(0xFF238B7E));
+    expect(tester.getRect(find.byType(PdfEditorView)), bounds);
+    await tester.tap(find.byTooltip('File menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<String>, 'Show color bar'),
+    );
+    await settleFileIo(tester, () => palette.evaluate().isEmpty);
+    expect(repository.catalog.displayPreferences.phoneColors, isFalse);
+    expect(tester.getRect(find.byType(PdfEditorView)), bounds);
+    for (final (label, control) in [
+      ('Current color', 'Color (hex)'),
+      ('Stroke width', 'Opacity:'),
+    ]) {
+      final button = find.byTooltip(label);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.textContaining(control), findsWidgets);
+      expect(tester.getSize(bar).height, 24);
+      expect(tester.getRect(find.byType(PdfEditorView)), bounds);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('Close tool settings'));
+      await tester.pumpAndSettle();
+    }
+    final preset = find.byKey(const ValueKey('pen-preset-0'));
+    await tester.ensureVisible(preset);
+    await tester.pumpAndSettle();
+    await tester.longPress(preset);
+    await tester.pumpAndSettle();
+    expect(find.text('Edit pen preset'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('File menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Toolbar size'));
+    await tester.pumpAndSettle();
+    for (final size in ['Small · 24 dp', 'Medium · 32 dp', 'Large · 48 dp']) {
+      expect(find.text(size), findsOneWidget);
+    }
+    await tester.tap(find.text('Medium · 32 dp'));
+    await settleFileIo(tester, () => tester.getSize(bar).height == 32);
+    expect(tester.getSize(pen), const Size(30, 28));
+    expect(pane.widget.session.ink.index.strokes, isEmpty);
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
 
   testWidgets(
     'eraser diameter is independent of pen width and configurable for the side button',

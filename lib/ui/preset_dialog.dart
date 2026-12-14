@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../data/catalog.dart';
 import 'drawing_color_swatch.dart';
 import 'drawing_palette.dart';
+import 'noter_theme.dart';
 
 class PresetDialog extends StatefulWidget {
   const PresetDialog({super.key, required this.preset});
@@ -34,6 +35,7 @@ class _PresetDialogState extends State<PresetDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    insetPadding: NoterTheme.phonePdf(context) ? const EdgeInsets.all(8) : null,
     scrollable: true,
     title: const Text('Edit pen preset'),
     content: SizedBox(
@@ -52,6 +54,7 @@ class _PresetDialogState extends State<PresetDialog> {
                   v == null || v.trim().isEmpty ? 'Please enter a name.' : null,
             ),
             DropdownButtonFormField<String>(
+              isExpanded: NoterTheme.phonePdf(context),
               initialValue: tool,
               decoration: const InputDecoration(labelText: 'Tool'),
               items: const [
