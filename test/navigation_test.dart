@@ -205,6 +205,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       final before = pane.viewer.captureViewport()!;
+      await tester.tap(find.byTooltip('Page navigation'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Bookmarks and table of contents'));
       await tester.pumpAndSettle();
       expect(
