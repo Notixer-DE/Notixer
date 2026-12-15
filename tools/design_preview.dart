@@ -377,7 +377,13 @@ Future<void> _run() async {
     await destination(WorkspaceArea.journal);
     await _capture('workspace-journal-$device');
     await destination(WorkspaceArea.tasks);
-    await _waitFor((w) => w is Text && w.data == 'Collect sources');
+    await _waitFor(
+      (w) =>
+          w is ChoiceChip &&
+          w.key == const ValueKey('task-view-all') &&
+          w.onSelected != null,
+    );
+    await _pause();
     await _capture('workspace-tasks-$device');
     await destination(WorkspaceArea.files);
     await _capture('library-$device');
@@ -403,14 +409,22 @@ Future<void> _run() async {
     await _capture('workspace-pdf-return-$device');
     await workspace.openNotebook(markdownNote);
     await _pause();
-    final hideTabs =
-        _find(
-              (widget) =>
-                  widget is IconButton &&
-                  widget.tooltip == 'Hide document tabs',
-            ).widget
-            as IconButton;
-    hideTabs.onPressed!();
+    final hideTabs = _lookup(
+      (w) => w is IconButton && w.tooltip == 'Hide document tabs',
+    );
+    if (hideTabs != null) {
+      await tapElement(hideTabs);
+    } else {
+      await tapElement(
+        await _waitFor(
+          (w) => w is PopupMenuButton && w.tooltip == 'Document tab actions',
+        ),
+      );
+      await tapElement(
+        await _waitFor((w) => w is Text && w.data == 'Hide document tabs'),
+      );
+    }
+    await _waitFor((w) => w is IconButton && w.tooltip == 'Show document tabs');
     await _pause();
     await _capture('workspace-hidden-tabs-$device');
     await _show(_app(LibraryGraphPage(repository: repository)));
