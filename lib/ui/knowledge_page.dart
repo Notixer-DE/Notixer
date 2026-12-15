@@ -16,6 +16,7 @@ import '../data/notebook.dart';
 import '../data/quick_todos.dart';
 import '../data/markdown_document.dart';
 import '../data/markdown_library.dart';
+import 'landscape_cover.dart';
 import 'journal_calendar.dart';
 import 'journal_template_dialog.dart';
 import 'template_library.dart';
@@ -66,6 +67,7 @@ class KnowledgePage extends StatefulWidget {
     this.onRecoverMedia,
     this.hasRecoverableMedia,
     this.onOpenViews,
+    this.searchSettings,
     this.onOpenGraph,
     this.addJournalEntry = false,
     this.showToday = false,
@@ -95,6 +97,7 @@ class KnowledgePage extends StatefulWidget {
   final ValueChanged<KnowledgeView>? onUseSavedView;
   final VoidCallback? onRecoverMedia;
   final ValueListenable<bool>? hasRecoverableMedia;
+  final ValueChanged<String>? searchSettings;
   final VoidCallback? onOpenViews, onOpenGraph, onManageTemplates;
   @override
   State<KnowledgePage> createState() => KnowledgePageState();
@@ -1342,6 +1345,22 @@ class KnowledgePageState extends State<KnowledgePage> {
                         ),
                       ),
                     ),
+                    if (_section == 'Search' && widget.searchSettings != null)
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _query,
+                        builder: (context, value, _) {
+                          final query = value.text.trim();
+                          if (query.isEmpty) return const SizedBox.shrink();
+                          return Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TextButton.icon(
+                              onPressed: () => widget.searchSettings!(query),
+                              icon: const Icon(Icons.settings_outlined),
+                              label: const Text('Search in settings'),
+                            ),
+                          );
+                        },
+                      ),
                     if (filtersVisible) const SizedBox(height: 8),
                     if (!filtersVisible && !_taskSection && _dateFilter != null)
                       Align(
@@ -1583,7 +1602,7 @@ class KnowledgePageState extends State<KnowledgePage> {
               );
               final width = MediaQuery.sizeOf(context).width;
               final stackActions =
-                  width < 400 ||
+                  width < 350 ||
                   (width < 620 &&
                       MediaQuery.textScalerOf(context).scale(14) >= 24);
               final actions = _view.tasksOnly && task != null
@@ -1627,6 +1646,14 @@ class KnowledgePageState extends State<KnowledgePage> {
                     )
                   : null;
               final row = ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                horizontalTitleGap: 8,
+                shape: Border(
+                  bottom: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
+                ),
+                titleTextStyle: Theme.of(context).textTheme.titleMedium,
                 leading: _view.tasksOnly && task != null
                     ? Checkbox(
                         value: task.done,
@@ -1857,6 +1884,19 @@ class KnowledgePageState extends State<KnowledgePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (widget.repository.catalog.displayPreferences.flag(
+                        'landscapes',
+                        true,
+                      ) &&
+                      constraints.maxWidth >= 680) ...[
+                    SizedBox(
+                      height: 104,
+                      width: double.infinity,
+                      child: LandscapeCover(journalDate(_date), variant: 3),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
                   Text(
                     MaterialLocalizations.of(context).formatFullDate(_date),
                     style: Theme.of(context).textTheme.titleLarge,

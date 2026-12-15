@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.8.0+12
+version: 2.0.0+13
 
 environment:
   sdk: ^3.12.0
@@ -84,10 +84,19 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
+    - assets/landscapes/
+    - assets/fonts/v2/Inter.txt
+    - assets/fonts/v2/Manrope.txt
     - LICENSE
     - COPYRIGHT
     - assets/fonts/roboto/Roboto_LICENSE.txt
   fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/v2/Inter.ttf
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/v2/Manrope.ttf
     - family: Roboto
       fonts:
         - asset: assets/fonts/roboto/Roboto-Regular.ttf

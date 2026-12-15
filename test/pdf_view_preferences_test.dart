@@ -55,7 +55,13 @@ void main() {
       Future<void> menu(String name) async {
         await tester.tap(find.byTooltip('Tools and export'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text(name));
+        final target = find.ancestor(
+          of: find.text(name),
+          matching: find.bySubtype<PopupMenuItem<String>>(),
+        );
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
         await tester.pump();
       }
 

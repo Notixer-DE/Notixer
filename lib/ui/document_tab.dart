@@ -105,6 +105,8 @@ class DocumentTabController extends ChangeNotifier {
 }
 
 enum LibraryWorkspaceAction {
+  markdown,
+  deck,
   capture,
   addMedia,
   liveCanvas,
@@ -118,6 +120,7 @@ class LibraryWorkspaceController {
   final conflicts = ValueNotifier(0);
   final hasRecoverableMedia = ValueNotifier(false);
   Map<LibraryWorkspaceAction, ShortcutAction> actions = const {};
+  ValueChanged<String>? openFolder;
   VoidCallback? onLegacyTasksMigrated;
   Future<bool> Function()? addQuickTodo;
   Future<void> Function()? refresh;

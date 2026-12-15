@@ -126,7 +126,13 @@ void main() {
       tester,
       () => find.text('Due to-dos').evaluate().isNotEmpty,
     );
-    await tester.tap(study);
+    if (study.evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('workspace-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('more-study')));
+    } else {
+      await tester.tap(study);
+    }
     final freeStudy = find.widgetWithText(OutlinedButton, 'Free study');
     await settleFileIo(tester, () => freeStudy.evaluate().isNotEmpty);
     await tester.tap(freeStudy);

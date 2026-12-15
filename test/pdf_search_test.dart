@@ -85,7 +85,10 @@ void main() {
       await settleFileIo(tester, () => more.evaluate().isNotEmpty);
       await tester.tap(more);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Search PDFs'));
+      final pdfSearch = find.text('Search PDFs');
+      await tester.ensureVisible(pdfSearch);
+      await tester.pumpAndSettle();
+      await tester.tap(pdfSearch.hitTestable());
       await settleFileIo(
         tester,
         () => find.byType(KnowledgePage).evaluate().isNotEmpty,

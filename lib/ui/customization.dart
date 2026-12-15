@@ -20,7 +20,15 @@ const tools = [
   'Tool settings',
   'Search PDF',
 ];
-const accents = [0, 0xff2661bd, 0xff703db5, 0xffb52368, 0xffb14025, 0xff4a7522];
+const accents = [
+  0,
+  0xff1d766b,
+  0xff2661bd,
+  0xff703db5,
+  0xffb52368,
+  0xffb14025,
+  0xff4a7522,
+];
 const folderIcons = [
   Icons.folder_outlined,
   Icons.school_outlined,
@@ -138,7 +146,13 @@ Future<void> customizeToolbar(
 }
 
 class SettingsIndex extends StatefulWidget {
-  const SettingsIndex({super.key, required this.items, required this.display});
+  const SettingsIndex({
+    super.key,
+    this.initialQuery = '',
+    required this.items,
+    required this.display,
+  });
+  final String initialQuery;
   final List<Widget> items;
   final DisplayPreferences display;
   @override
@@ -146,7 +160,15 @@ class SettingsIndex extends StatefulWidget {
 }
 
 class _SettingsIndexState extends State<SettingsIndex> {
-  String query = '';
+  late final _input = TextEditingController(text: widget.initialQuery);
+  late String query = widget.initialQuery.trim().toLowerCase();
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = widget.display;
@@ -222,11 +244,11 @@ class _SettingsIndexState extends State<SettingsIndex> {
               for (final c in accents)
                 IconButton(
                   tooltip: c == 0
-                      ? 'Notixer teal'
+                      ? 'Notixer violet'
                       : 'Accent #${c.toRadixString(16).substring(2)}',
                   icon: Icon(
                     d.number('accent') == c ? Icons.check_circle : Icons.circle,
-                    color: Color(c == 0 ? 0xff1d766b : c),
+                    color: Color(c == 0 ? 0xff704be1 : c),
                   ),
                   onPressed: () => save('accent', c),
                 ),
@@ -288,7 +310,14 @@ class _SettingsIndexState extends State<SettingsIndex> {
           onChanged: (v) => save('tabSwipe', v),
         ),
       ],
-      'Files and Markdown': [],
+      'Files and Markdown': [
+        SwitchListTile(
+          title: const Text('Landscape covers'),
+          subtitle: const Text('Today, journal and file list'),
+          value: d.flag('landscapes', true),
+          onChanged: (v) => save('landscapes', v),
+        ),
+      ],
       'Sync and backup': [],
       'About': [],
     };
@@ -336,15 +365,39 @@ class _SettingsIndexState extends State<SettingsIndex> {
           ),
         ),
       );
-      matches.addAll(rows);
+      matches.add(
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (final (index, row) in rows.indexed) ...[
+                if (index > 0)
+                  const Divider(height: 1, indent: 16, endIndent: 16),
+                row,
+              ],
+            ],
+          ),
+        ),
+      );
     }
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         TextField(
-          decoration: const InputDecoration(
+          controller: _input,
+          decoration: InputDecoration(
+            suffixIcon: query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Clear settings search',
+                    onPressed: () => setState(() {
+                      _input.clear();
+                      query = '';
+                    }),
+                    icon: const Icon(Icons.clear),
+                  ),
             labelText: 'Search settings',
-            prefixIcon: Icon(Icons.search),
+            prefixIcon: const Icon(Icons.search),
           ),
           onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
         ),

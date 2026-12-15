@@ -56,11 +56,11 @@ void main() {
   test(
     'shared palette and typography distinguish chrome from document content',
     () {
-      expect(NoterTheme.accent, const Color(0xFF1D766B));
-      expect(NoterTheme.workspace, const Color(0xFFF5F7F7));
-      expect(NoterTheme.ink, const Color(0xFF293139));
-      expect(NoterTheme.border, const Color(0xFFE7EBE9));
-      expect(NoterTheme.active, const Color(0xFFEAF5F1));
+      expect(NoterTheme.accent, const Color(0xFF704BE1));
+      expect(NoterTheme.workspace, const Color(0xFFF7F7FB));
+      expect(NoterTheme.ink, const Color(0xFF202036));
+      expect(NoterTheme.border, const Color(0xFFE6E5EF));
+      expect(NoterTheme.active, const Color(0xFFEEE9FF));
       expect(NoterTheme.light.cardTheme.elevation, 0);
       expect(NoterTheme.light.textTheme.bodyMedium!.fontSize, 14);
     },

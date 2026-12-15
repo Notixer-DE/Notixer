@@ -1,3 +1,5 @@
+import 'customization.dart' show folderSymbol;
+import 'landscape_cover.dart';
 import '../data/display_preferences.dart';
 import 'dart:async';
 import '../data/media_gateway.dart';
@@ -143,6 +145,89 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
+  Widget _typeMenu() {
+    final types = {
+      'all': 'All types',
+      'markdown': 'Markdown',
+      'todo': 'To-do lists',
+      if (_notes.any((note) => note.isFlashcardDeck) || _kind == 'flashcards')
+        'flashcards': 'Flashcard decks',
+      'notes': 'Notebooks',
+      'pdf': 'PDFs',
+      'media': 'Media',
+      if (_notes.any(_isConflict) || _kind == 'conflicts')
+        'conflicts': 'Conflicts',
+    };
+    return PopupMenuButton<String>(
+      tooltip: 'Filter by type',
+      onSelected: (id) => setState(() => _kind = id),
+      itemBuilder: (_) => [
+        for (final e in types.entries)
+          CheckedPopupMenuItem(
+            value: e.key,
+            checked: e.key == _kind,
+            child: Text(e.value),
+          ),
+      ],
+      child: Chip(
+        avatar: const Icon(Icons.filter_list, size: 17),
+        label: Text(types[_kind] ?? 'All types'),
+      ),
+    );
+  }
+
+  Widget _folderStrip() {
+    final folders = widget.repository.catalog.folders;
+    if (folders.isEmpty ||
+        _folderFilter != null ||
+        _selecting ||
+        _collection != 'Library' ||
+        _hasFilters) {
+      return const SizedBox.shrink();
+    }
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final (index, f) in folders.indexed)
+            Padding(
+              padding: const EdgeInsets.only(top: 12, right: 10),
+              child: Material(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => setState(() => _folderFilter = f.id),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 9, 18, 9),
+                    child: Row(
+                      children: [
+                        WorkspaceBadge(
+                          folderSymbol(_display, f.id).icon!,
+                          index,
+                          tint: folderSymbol(_display, f.id).color,
+                        ),
+                        const SizedBox(width: 10),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 175),
+                          child: Text(
+                            f.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _collections() => SingleChildScrollView(
     scrollDirection: Axis.horizontal,
     child: Row(
@@ -216,7 +301,22 @@ class _LibraryPageState extends State<LibraryPage> {
       workspace.syncJournal = _syncChangedNote;
       workspace.syncFiles = _syncFiles;
       workspace.addQuickTodo = _quickTodo;
+      workspace.openFolder = (id) {
+        if (!mounted) return;
+        _searchText.clear();
+        setState(() {
+          _collection = 'Library';
+          _folderFilter = id;
+          _tagFilter = null;
+          _query = '';
+          _kind = 'all';
+          _dateFilter = null;
+        });
+        if (_filesScroll.hasClients) _filesScroll.jumpTo(0);
+      };
       workspace.actions = {
+        LibraryWorkspaceAction.markdown: () => _create(type: 'markdown'),
+        LibraryWorkspaceAction.deck: () => _create(type: 'flashcards'),
         LibraryWorkspaceAction.capture: _captureInbox,
         LibraryWorkspaceAction.addMedia: _addMedia,
         LibraryWorkspaceAction.liveCanvas: _liveCanvas,
@@ -714,13 +814,13 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   });
 
-  Future<void> _create() async {
+  Future<void> _create({String type = "notebook"}) async {
     final choice = await showDialog<_NewFileChoice>(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
           : const AnimationStyle(duration: Duration(milliseconds: 120)),
-      builder: (_) => _NewNoteDialog(repository: widget.repository),
+      builder: (_) => _NewNoteDialog(repository: widget.repository, type: type),
     );
     if (choice == null || !mounted) return;
     if (choice.paper == 'media') {
@@ -1662,28 +1762,7 @@ class _LibraryPageState extends State<LibraryPage> {
                                     spacing: 8,
                                     runSpacing: 8,
                                     children: [
-                                      for (final (id, label) in [
-                                        ('all', 'All'),
-                                        ('markdown', 'Markdown'),
-                                        ('todo', 'To-do lists'),
-                                        if (_notes.any(
-                                              (note) => note.isFlashcardDeck,
-                                            ) ||
-                                            _kind == 'flashcards')
-                                          ('flashcards', 'Flashcard decks'),
-                                        ('notes', 'Notebooks'),
-                                        ('pdf', 'PDFs'),
-                                        ('media', 'Media'),
-                                        if (_notes.any(_isConflict) ||
-                                            _kind == 'conflicts')
-                                          ('conflicts', 'Conflicts'),
-                                      ])
-                                        ChoiceChip(
-                                          label: Text(label),
-                                          selected: _kind == id,
-                                          onSelected: (_) =>
-                                              setState(() => _kind = id),
-                                        ),
+                                      _typeMenu(),
                                       if (_tagFilter != null)
                                         InputChip(
                                           label: Text('#$_tagFilter'),
@@ -1708,6 +1787,9 @@ class _LibraryPageState extends State<LibraryPage> {
                                         ),
                                     ],
                                   ),
+                                  if (!showFolders &&
+                                      widget.onWorkspaceSection != null)
+                                    _folderStrip(),
                                   if ((_selecting && visible.any(_isOpen)) ||
                                       (!_selecting &&
                                           visible.isNotEmpty &&
@@ -2436,25 +2518,37 @@ class _LibraryPageState extends State<LibraryPage> {
           ),
           child: Row(
             children: [
-              Container(
-                width: density?.height ?? 36,
-                height: density?.height ?? 40,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(4),
+              if (_display.flag('landscapes', true) &&
+                  !note.isMedia &&
+                  !note.isTodoList &&
+                  !note.isFlashcardDeck)
+                SizedBox(
+                  width: density?.height ?? 40,
+                  height: density?.height ?? 48,
+                  child: LandscapeCover(note.id),
+                )
+              else
+                Container(
+                  width: density?.height ?? 36,
+                  height: density?.height ?? 40,
+                  decoration: BoxDecoration(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Icon(
+                    note.isMedia
+                        ? mediaIcon(note.mediaFormat!)
+                        : note.isTodoList
+                        ? Icons.checklist
+                        : note.isMarkdown
+                        ? Icons.description_outlined
+                        : Icons.picture_as_pdf_outlined,
+                    size: density?.icon ?? 20,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
-                child: Icon(
-                  note.isMedia
-                      ? mediaIcon(note.mediaFormat!)
-                      : note.isTodoList
-                      ? Icons.checklist
-                      : note.isMarkdown
-                      ? Icons.description_outlined
-                      : Icons.picture_as_pdf_outlined,
-                  size: density?.icon ?? 20,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -2685,7 +2779,8 @@ typedef _NewFileChoice = ({
 });
 
 class _NewNoteDialog extends StatefulWidget {
-  const _NewNoteDialog({required this.repository});
+  const _NewNoteDialog({required this.repository, required this.type});
+  final String type;
   final LocalNotebookRepository repository;
   @override
   State<_NewNoteDialog> createState() => _NewNoteDialogState();
@@ -2701,7 +2796,8 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
   };
   final _title = TextEditingController();
   final _hexColor = TextEditingController(text: 'DCE4EC');
-  String _type = 'notebook', _paper = 'blank';
+  late String _type = widget.type;
+  String _paper = 'blank';
   int _lineColor = 0xDCE4EC;
   bool _customColor = false, _choosingTemplate = false;
   NoteTemplate? _pdfTemplate;

@@ -202,3 +202,42 @@ bool workspaceUsesRail(BuildContext context, double width, double height) =>
     height >= 480 &&
     (width >= 840 || width >= height) &&
     MediaQuery.textScalerOf(context).scale(14) <= 21;
+
+/// Shared semantic accents for shortcuts, folders and document types.
+class WorkspaceBadge extends StatelessWidget {
+  const WorkspaceBadge(this.icon, this.index, {super.key, this.tint});
+  final Color? tint;
+  final IconData icon;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final color =
+        tint ??
+        switch (index % 4) {
+          1 =>
+            colors.brightness == Brightness.dark
+                ? const Color(0xff83dbc5)
+                : const Color(0xff137563),
+          2 =>
+            colors.brightness == Brightness.dark
+                ? const Color(0xffffb589)
+                : const Color(0xffb35425),
+          3 =>
+            colors.brightness == Brightness.dark
+                ? const Color(0xff91baff)
+                : const Color(0xff365bb7),
+          _ => colors.primary,
+        };
+    return Container(
+      width: 38,
+      height: 38,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .11),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Icon(icon, color: color, size: 19),
+    );
+  }
+}

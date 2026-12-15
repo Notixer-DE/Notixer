@@ -7,6 +7,8 @@ import '../data/file_gateway.dart';
 import '../data/knowledge.dart';
 import '../data/notebook.dart';
 import 'study_page.dart';
+import '../data/display_preferences.dart';
+import 'landscape_cover.dart';
 import 'plan_todo_dialog.dart';
 import 'todo_timer.dart';
 import 'busy_progress.dart';
@@ -19,6 +21,7 @@ class WorkspaceToday extends StatefulWidget {
     required this.revision,
     required this.recentIds,
     required this.onOpen,
+    this.onBrowse,
     required this.onCreateFile,
     required this.onImportFile,
     required this.onTasks,
@@ -35,6 +38,7 @@ class WorkspaceToday extends StatefulWidget {
   final int revision;
   final List<String> recentIds;
   final ValueChanged<Notebook> onOpen;
+  final VoidCallback? onBrowse;
   final VoidCallback onTasks, onCreateFile, onImportFile;
   final void Function({required bool addEntry}) onJournal;
   final Future<void> Function() onStudy;
@@ -206,13 +210,14 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
     }
   }
 
-  Widget? _timer(KnowledgeTask task) {
+  Widget? _timer(KnowledgeTask task, {bool focus = false}) {
     final todo = task.todo;
     if (todo == null) return null;
     var current = task;
     return TodoTimer(
       todo: todo,
       directStart: true,
+      focusControl: focus,
       onComplete: () => _change(current, true),
       onChanged: ({timer, workTime, countdown}) async {
         final previous = current;
@@ -252,9 +257,12 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Card(
+      color: title == 'Study'
+          ? Color.alphaBlend(const Color(0x1819b290), colors.surface)
+          : colors.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         side: BorderSide(color: colors.outlineVariant),
       ),
       child: ListTileTheme(
@@ -420,56 +428,259 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
     ),
   ]);
 
-  Widget _continueReading(
-    List<Notebook> notes,
-    List<Notebook> recent,
-  ) => _section('Continue reading', Icons.bookmark_outline, [
-    if (notes.isEmpty)
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            FilledButton.icon(
-              onPressed: widget.onCreateFile,
-              icon: const Icon(Icons.add),
-              label: const Text('Create a file'),
+  static const _sections = ['Reading', 'Tasks', 'Focus', 'Study', 'Journal'];
+  List<String> get _order => <String>{
+    ..._display.strings('todayOrder').where(_sections.contains),
+    ..._sections,
+  }.toList();
+  DisplayPreferences get _display =>
+      widget.repository.catalog.displayPreferences;
+
+  Future<void> _customize() async {
+    final order = _order;
+    final hidden = _display
+        .strings('todayHidden')
+        .where(_sections.contains)
+        .toSet();
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: const Text('Customize Today'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (i, name) in order.indexed)
+                  Row(
+                    children: [
+                      Checkbox(
+                        value: !hidden.contains(name),
+                        semanticLabel: 'Show $name',
+                        onChanged: (show) => update(() {
+                          if (show == true) {
+                            hidden.remove(name);
+                          } else {
+                            hidden.add(name);
+                          }
+                        }),
+                      ),
+                      Expanded(child: Text(name)),
+                      IconButton(
+                        tooltip: 'Move $name up',
+                        icon: const Icon(Icons.arrow_upward),
+                        onPressed: i == 0
+                            ? null
+                            : () => update(
+                                () => order.insert(i - 1, order.removeAt(i)),
+                              ),
+                      ),
+                      IconButton(
+                        tooltip: 'Move $name down',
+                        icon: const Icon(Icons.arrow_downward),
+                        onPressed: i == order.length - 1
+                            ? null
+                            : () => update(
+                                () => order.insert(i + 1, order.removeAt(i)),
+                              ),
+                      ),
+                    ],
+                  ),
+              ],
             ),
-            OutlinedButton.icon(
-              onPressed: widget.onImportFile,
-              icon: const Icon(Icons.file_open),
-              label: const Text('Import a file'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => update(() {
+                order
+                  ..clear()
+                  ..addAll(_sections);
+                hidden.clear();
+              }),
+              child: const Text('Reset'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: hidden.length == order.length
+                  ? null
+                  : () => Navigator.pop(context, true),
+              child: const Text('Save'),
             ),
           ],
         ),
-      )
-    else if (recent.isEmpty)
-      const ListTile(title: Text('Open a PDF or Markdown note to start.')),
-    for (final note in recent.take(3))
-      ListTile(
-        leading: Icon(
-          note.isPdf
-              ? Icons.picture_as_pdf_outlined
-              : Icons.description_outlined,
-        ),
-        title: Text(note.title),
-        subtitle: note.isPdf
-            ? Text(
-                'Page ${widget.repository.catalog.readingPositions.pageFor(note.id, 100000) + 1}',
-              )
-            : null,
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => widget.onOpen(note),
       ),
-  ]);
+    );
+    if (save != true || !mounted) return;
+    try {
+      await _display.update({
+        'todayOrder': order,
+        'todayHidden': hidden.toList(),
+      });
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save Today layout.')),
+        );
+      }
+    }
+  }
+
+  Widget _reading(List<Notebook> notes, List<Notebook> recent) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final note = recent.firstOrNull;
+    final count = note == null ? 0 : _display.number('pages.${note.id}');
+    final page = note == null
+        ? 1
+        : widget.repository.catalog.readingPositions.pageFor(
+                note.id,
+                count > 0 ? count : 100000,
+              ) +
+              1;
+    final banner = Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: note != null
+            ? () => widget.onOpen(note)
+            : notes.isEmpty
+            ? null
+            : widget.onBrowse,
+        child: Padding(
+          padding: const EdgeInsets.all(21),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.menu_book_outlined,
+                    size: 17,
+                    color: colors.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Continue reading',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (note != null) ...[
+                FractionallySizedBox(
+                  widthFactor: .74,
+                  child: Text(
+                    note.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.headlineSmall,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        note.isPdf
+                            ? 'Page $page${count > 0 ? " of $count" : ""}'
+                            : 'Markdown',
+                        style: theme.textTheme.titleSmall,
+                      ),
+                    ),
+                    const CircleAvatar(
+                      radius: 16,
+                      backgroundColor: Color(0x9e201c42),
+                      child: Icon(
+                        Icons.north_east,
+                        size: 17,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+                if (note.isPdf && count > 0)
+                  FractionallySizedBox(
+                    widthFactor: .52,
+                    child: LinearProgressIndicator(
+                      value: page / count,
+                      minHeight: 5,
+                    ),
+                  ),
+              ] else if (notes.isEmpty)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: widget.onCreateFile,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Create a file'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: widget.onImportFile,
+                      icon: const Icon(Icons.file_open),
+                      label: const Text('Import a file'),
+                    ),
+                  ],
+                )
+              else
+                FractionallySizedBox(
+                  widthFactor: .64,
+                  child: Text(
+                    'Open a PDF or Markdown note to start.',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final illustrated = _display.flag('landscapes', true);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (illustrated)
+          LandscapeCover(note?.id ?? '', variant: 0, child: banner)
+        else
+          Card(child: banner),
+        for (final n in recent.skip(1).take(2))
+          ListTile(
+            leading: illustrated
+                ? SizedBox(width: 39, height: 44, child: LandscapeCover(n.id))
+                : Icon(
+                    n.isPdf
+                        ? Icons.picture_as_pdf_outlined
+                        : Icons.article_outlined,
+                  ),
+            title: Text(n.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(
+              n.isPdf
+                  ? 'Page ${widget.repository.catalog.readingPositions.pageFor(n.id, 100000) + 1}'
+                  : 'Markdown',
+            ),
+            trailing: const Icon(Icons.arrow_outward, size: 17),
+            onTap: () => widget.onOpen(n),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
-      backgroundColor: colors.surfaceContainerHighest,
+      backgroundColor: colors.surface,
       body: FutureBuilder(
         future: _data,
         builder: (context, snapshot) {
@@ -500,7 +711,7 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
             ),
           ], count: tasks.isEmpty ? null : tasks.length);
           final readingSection = snapshot.hasData
-              ? _continueReading(notes, recent)
+              ? _reading(notes, recent)
               : _section('Continue reading', Icons.bookmark_outline, const []);
           final studySection = _studySection();
           final journalSection =
@@ -521,7 +732,8 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                   onTap: () => widget.onJournal(addEntry: true),
                 ),
               ]);
-          return Center(
+          return Align(
+            alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1120),
               child: LayoutBuilder(
@@ -530,66 +742,122 @@ class _WorkspaceTodayState extends State<WorkspaceToday> {
                   final wide =
                       constraints.maxWidth >= 900 &&
                       MediaQuery.textScalerOf(context).scale(16) <= 24;
-                  const gap = SizedBox(height: 16, width: 20);
-                  return ListView(
+                  const gap = SizedBox(height: 18, width: 24);
+                  final focus = tasks
+                      .where((task) => task.todo != null)
+                      .firstOrNull;
+                  final sections = <String, Widget>{
+                    'Reading': readingSection,
+                    'Tasks': dueSection,
+                    'Focus': _section('Focus time', Icons.timer_outlined, [
+                      if (focus != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Next · ${focus.text}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 10),
+                              ?_timer(focus, focus: true),
+                            ],
+                          ),
+                        )
+                      else
+                        ListTile(
+                          title: const Text('Choose a task to focus on'),
+                          trailing: const Icon(Icons.arrow_forward),
+                          onTap: widget.onTasks,
+                        ),
+                    ]),
+                    'Study': studySection,
+                    'Journal': journalSection,
+                  };
+                  final shown = _order
+                      .where(
+                        (n) => !_display.strings('todayHidden').contains(n),
+                      )
+                      .toList();
+                  List<Widget> cards(Iterable<String> names) => [
+                    for (final n in names) ...[
+                      KeyedSubtree(
+                        key: ValueKey('today-$n'),
+                        child: sections[n]!,
+                      ),
+                      gap,
+                    ],
+                  ];
+                  final custom = !listEquals(_order, _sections);
+                  final left = custom
+                      ? shown.indexed.where((e) => e.$1.isEven).map((e) => e.$2)
+                      : shown.where((n) => n == 'Reading' || n == 'Tasks');
+                  final right = shown.where((n) => !left.contains(n));
+                  return SingleChildScrollView(
                     key: const PageStorageKey('workspace-today'),
                     padding: EdgeInsets.fromLTRB(inset, 24, inset, 24),
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          'Today',
-                          style: theme.textTheme.headlineMedium,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        MaterialLocalizations.of(context).formatFullDate(now),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      BusyProgress(
-                        busy: snapshot.connectionState != ConnectionState.done,
-                      ),
-                      if (snapshot.hasError)
-                        ListTile(
-                          title: const Text('Could not load Today'),
-                          trailing: TextButton(
-                            onPressed: () => setState(_reload),
-                            child: const Text('Retry'),
-                          ),
-                        ),
-                      if (wide)
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
                         Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
-                              flex: 6,
-                              child: Column(
-                                children: [dueSection, gap, studySection],
+                              child: Semantics(
+                                header: true,
+                                child: Text(
+                                  'Today',
+                                  style: theme.textTheme.headlineMedium,
+                                ),
                               ),
                             ),
-                            gap,
-                            Expanded(
-                              flex: 5,
-                              child: Column(
-                                children: [readingSection, gap, journalSection],
-                              ),
+                            IconButton(
+                              tooltip: 'Customize Today',
+                              onPressed: _customize,
+                              icon: const Icon(Icons.tune),
                             ),
                           ],
-                        )
-                      else ...[
-                        dueSection,
-                        gap,
-                        readingSection,
-                        gap,
-                        studySection,
-                        gap,
-                        journalSection,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          MaterialLocalizations.of(context).formatFullDate(now),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        BusyProgress(
+                          busy:
+                              snapshot.connectionState != ConnectionState.done,
+                        ),
+                        if (snapshot.hasError)
+                          ListTile(
+                            title: const Text('Could not load Today'),
+                            trailing: TextButton(
+                              onPressed: () => setState(_reload),
+                              child: const Text('Retry'),
+                            ),
+                          ),
+                        if (wide && left.isNotEmpty && right.isNotEmpty)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                flex: 6,
+                                child: Column(children: cards(left)),
+                              ),
+                              gap,
+                              Expanded(
+                                flex: 5,
+                                child: Column(children: cards(right)),
+                              ),
+                            ],
+                          )
+                        else
+                          ...cards(shown),
                       ],
-                    ],
+                    ),
                   );
                 },
               ),
