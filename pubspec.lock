@@ -494,7 +494,7 @@ packages:
     source: hosted
     version: "0.13.0"
   mermaid_core:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: mermaid_core
       sha256: d42859dfb0426a9996d271c0fdc85ed4d1dc065bdd206b2ab46b0e281929a10e

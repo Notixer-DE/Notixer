@@ -35,7 +35,7 @@ Open **More → Settings → Keyboard shortcuts** to change tool and navigation 
 ## Markdown
 
 - In **Edit**, choose **Mermaid diagram** beside **Code block**. Pick a template or type Mermaid in the live editor, then press the check mark. To edit an existing diagram with a live preview, select the entire fenced block first. Closing the editor cancels the change.
-- In **Read**, tap a diagram for fullscreen pan and zoom. Rendering runs offline with [mermaid_flutter](https://pub.dev/packages/mermaid_flutter). Source stays in ordinary Markdown. Diagrams over 16,000 characters or 300 lines stay available as source only. Syntax support may differ from Mermaid.js.
+- In **Read**, tap a diagram for fullscreen pan and zoom. Rendering runs offline with [mermaid_flutter](https://pub.dev/packages/mermaid_flutter). Source stays in ordinary Markdown. Large diagrams are laid out in a cancellable background worker using approximate font metrics. Tap **Render diagram** to retry after cancellation. Syntax support may differ from Mermaid.js.
 
 ```mermaid
 flowchart LR

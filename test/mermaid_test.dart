@@ -7,6 +7,48 @@ import 'package:noter/ui/markdown_preview.dart';
 
 void main() {
   testWidgets(
+    'large diagrams render beyond both old limits and support cancellation and retry',
+    (tester) async {
+      final source = [
+        'sequenceDiagram',
+        for (var i = 0; i < 350; i++)
+          'Alice->>Bob: Message $i for the background layout regression test',
+      ].join('\n');
+      expect(source.length, greaterThan(16000));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(child: DiagramPreview(source: source)),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Rendering diagram… Cancel'));
+      await tester.pump();
+      expect(find.text('Render diagram'), findsOneWidget);
+      await tester.tap(find.text('Render diagram'));
+      await tester.pump();
+      final painted = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is ScenePainter,
+      );
+      for (var i = 0; i < 250 && painted.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+        if (find.textContaining('Cannot display').evaluate().isNotEmpty) break;
+      }
+      expect(find.textContaining('Cannot display'), findsNothing);
+      expect(painted, findsOneWidget);
+      await tester.tap(painted);
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(painted, findsOneWidget);
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
     'Mermaid fences render in Markdown and open an interactive viewer',
     (tester) async {
       tester.view.physicalSize = const Size(320, 640);

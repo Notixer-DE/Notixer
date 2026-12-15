@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:isolate';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show compute;
+import 'package:mermaid_core/mermaid_core.dart' as core;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -39,14 +44,29 @@ class DiagramPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Layout runs synchronously. Avoid processing unbounded imported fences.
-    if (source.length > 16000 || '\n'.allMatches(source).length >= 300) {
-      return const Text(
-        'Mermaid diagram too large. Open Edit to view the source.',
-      );
-    }
     if (source.trim().isEmpty) return const Text('Empty Mermaid diagram');
     final theme = MaterialMermaidTheme.fromTheme(Theme.of(context));
+    if (source.length > 2000 || '\n'.allMatches(source).length >= 40) {
+      return _BackgroundDiagram(this, theme);
+    }
+    return _viewer(
+      context,
+      MermaidDiagram(
+        source: source,
+        theme: theme,
+        keepLastGoodSceneOnError: false,
+        errorBuilder: _error,
+      ),
+      MermaidView(
+        source: source,
+        theme: theme,
+        allowFullscreen: false,
+        errorBuilder: _error,
+      ),
+    );
+  }
+
+  Widget _viewer(BuildContext context, Widget inline, Widget fullscreen) {
     return Semantics(
       button: true,
       label: 'Open Mermaid diagram',
@@ -56,14 +76,7 @@ class DiagramPreview extends StatelessWidget {
             fullscreenDialog: true,
             builder: (context) => Scaffold(
               appBar: AppBar(title: const Text('Mermaid')),
-              body: SafeArea(
-                child: MermaidView(
-                  source: source,
-                  theme: theme,
-                  allowFullscreen: false,
-                  errorBuilder: _error,
-                ),
-              ),
+              body: SafeArea(child: fullscreen),
             ),
           ),
         ),
@@ -71,16 +84,155 @@ class DiagramPreview extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 420),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: MermaidDiagram(
-                source: source,
-                theme: theme,
-                keepLastGoodSceneOnError: false,
-                errorBuilder: _error,
-              ),
-            ),
+            child: FittedBox(fit: BoxFit.scaleDown, child: inline),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+// Layout of large graphs is CPU-bound. Only send pure Dart data across
+// isolates. TextPainter needs the UI isolate, so use the package's portable
+// font metrics here and keep Flutter's exact metrics for small diagrams.
+void _layout((SendPort, String, MermaidTheme) input) {
+  final (reply, source, theme) = input;
+  try {
+    final scene = core.Mermaid(
+      measurer: const core.ApproximateTextMeasurer(),
+      theme: theme,
+    ).render(source);
+    Isolate.exit(reply, scene);
+  } catch (error) {
+    Isolate.exit(reply, error.toString());
+  }
+}
+
+class _BackgroundDiagram extends StatefulWidget {
+  const _BackgroundDiagram(this.diagram, this.theme);
+  final DiagramPreview diagram;
+  final MermaidTheme theme;
+
+  @override
+  State<_BackgroundDiagram> createState() => _BackgroundDiagramState();
+}
+
+class _BackgroundDiagramState extends State<_BackgroundDiagram> {
+  ReceivePort? _port;
+  Isolate? _worker;
+  RenderScene? _scene;
+  String? _error;
+  bool _cancelled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  @override
+  void didUpdateWidget(_BackgroundDiagram oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.diagram.source != oldWidget.diagram.source ||
+        widget.theme != oldWidget.theme) {
+      _start();
+    }
+  }
+
+  void _stop() {
+    _port?.close();
+    _port = null;
+    _worker?.kill(priority: Isolate.immediate);
+    _worker = null;
+  }
+
+  Future<void> _start() async {
+    _stop();
+    _cancelled = false;
+    _scene = null;
+    _error = null;
+    final port = _port = ReceivePort();
+    port.listen((result) {
+      if (_port != port) return;
+      _stop();
+      setState(() {
+        if (result is RenderScene) {
+          _scene = result;
+        } else {
+          _error = result is List ? result.first.toString() : result.toString();
+        }
+      });
+    });
+    try {
+      final worker = await Isolate.spawn(
+        _layout,
+        (port.sendPort, widget.diagram.source, widget.theme),
+        onError: port.sendPort,
+        debugName: 'notixer:mermaid',
+      );
+      if (_port != port) {
+        worker.kill(priority: Isolate.immediate);
+      } else {
+        _worker = worker;
+      }
+    } catch (error) {
+      if (_port != port) return;
+      _stop();
+      setState(() => _error = error.toString());
+    }
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) return widget.diagram._error(context, _error!);
+    final scene = _scene;
+    if (scene == null) {
+      return Center(
+        child: TextButton.icon(
+          icon: Icon(_cancelled ? Icons.refresh : Icons.stop_circle_outlined),
+          label: Text(
+            _cancelled ? 'Render diagram' : 'Rendering diagram… Cancel',
+          ),
+          onPressed: () {
+            if (_cancelled) {
+              _start();
+            } else {
+              _stop();
+              _cancelled = true;
+            }
+            setState(() {});
+          },
+        ),
+      );
+    }
+    final painting = RepaintBoundary(
+      child: CustomPaint(
+        size: Size(scene.size.width, scene.size.height),
+        painter: ScenePainter(scene),
+      ),
+    );
+    return widget.diagram._viewer(
+      context,
+      painting,
+      LayoutBuilder(
+        builder: (context, box) => InteractiveViewer(
+          minScale: 1,
+          maxScale:
+              8 *
+              math.max(
+                1.0,
+                math.max(
+                  scene.size.width / box.maxWidth,
+                  scene.size.height / box.maxHeight,
+                ),
+              ),
+          child: FittedBox(fit: BoxFit.scaleDown, child: painting),
         ),
       ),
     );
@@ -96,20 +248,24 @@ const _samples = {
   'Pie chart': 'pie title Progress\n  "Done" : 60\n  "Open" : 40',
 };
 
-Future<String?> editMermaid(BuildContext context, String selection) {
-  final nodes = selection.length <= 16500
-      ? parseMarkdownForPreview(selection)
-      : const <md.Node>[];
+String _selectedSource(String selection) {
+  final nodes = parseMarkdownForPreview(selection);
   final existing =
       nodes.length == 1 &&
       nodes.first is md.Element &&
       (nodes.first as md.Element).tag == MermaidFence.tag;
+  return existing ? nodes.first.textContent.trimRight() : selection;
+}
+
+Future<String?> editMermaid(BuildContext context, String selection) async {
+  final source = selection.length > 2000
+      ? await compute(_selectedSource, selection)
+      : _selectedSource(selection);
+  if (!context.mounted) return null;
   return Navigator.of(context).push<String>(
     MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => _DiagramEditor(
-        existing ? nodes.first.textContent.trimRight() : selection,
-      ),
+      builder: (_) => _DiagramEditor(source),
     ),
   );
 }
