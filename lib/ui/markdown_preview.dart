@@ -11,6 +11,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../data/markdown_document.dart';
+import 'markdown_mermaid.dart';
 import 'markdown_style.dart';
 
 class _PreviewBlock {
@@ -597,7 +598,7 @@ class _MarkdownBlockState extends State<_MarkdownBlock>
         return bullet;
       },
       bulletBuilder: null,
-      builders: builders,
+      builders: {...builders, MermaidFence.tag: MermaidBuilder()},
       paddingBuilders: const {},
       listItemCrossAxisAlignment: MarkdownListItemCrossAxisAlignment.baseline,
     );

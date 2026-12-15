@@ -1,6 +1,7 @@
 import 'media_acquisition.dart';
 import 'media_page.dart';
 import '../data/media.dart';
+import 'markdown_mermaid.dart';
 import 'markdown_zoom_surface.dart';
 
 import 'dart:async';
@@ -1361,16 +1362,37 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
     });
   }
 
+  Future<void> _mermaid() async {
+    final original = _text.text;
+    final range = _text.selection;
+    final selected = range.isValid ? range.textInside(original) : '';
+    final code = await editMermaid(context, selected);
+    if (!mounted ||
+        code == null ||
+        _busy ||
+        _leaving ||
+        _text.text != original) {
+      return;
+    }
+    if (range.isValid) _text.selection = range;
+    final fence = _fence(code);
+    _insertLiteral('\n${fence}mermaid\n$code\n$fence\n');
+  }
+
+  String _fence(String selected) {
+    var length = 3;
+    for (final match in RegExp(r'`+').allMatches(selected)) {
+      if (match.group(0)!.length >= length) length = match.group(0)!.length + 1;
+    }
+    return '`' * length;
+  }
+
   void _codeBlock() {
     final selection = _text.selection;
     final selected = selection.isValid && !selection.isCollapsed
         ? _text.text.substring(selection.start, selection.end)
         : '';
-    var length = 3;
-    for (final match in RegExp(r'`+').allMatches(selected)) {
-      if (match.group(0)!.length >= length) length = match.group(0)!.length + 1;
-    }
-    final fence = '`' * length;
+    final fence = _fence(selected);
     _insert('\n$fence\n', '\n$fence\n', 'Code');
   }
 
@@ -2080,6 +2102,7 @@ class _MarkdownEditorPageState extends State<_LoadedMarkdownEditor>
             Icons.integration_instructions_outlined,
             _codeBlock,
           ),
+          tool('Mermaid diagram', Icons.account_tree_outlined, _mermaid),
           if (widget.tabController != null)
             tool(
               'Insert template',

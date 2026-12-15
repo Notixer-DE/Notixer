@@ -3,6 +3,8 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import '../data/document_task.dart';
 import '../data/knowledge.dart';
+import '../data/markdown_document.dart';
+import 'markdown_mermaid.dart';
 import 'markdown_style.dart';
 
 Future<(String, String, bool)?> showJournalTemplateSettings(
@@ -96,6 +98,8 @@ class _JournalTemplateDialogState extends State<JournalTemplateDialog> {
             const SizedBox(height: 12),
             if (_preview)
               MarkdownBody(
+                blockSyntaxes: const [MermaidFence()],
+                builders: {MermaidFence.tag: MermaidBuilder()},
                 inlineSyntaxes: [TaskMetadataSyntax()],
                 key: const ValueKey('journal-template-preview'),
                 data: sample.trim().isEmpty

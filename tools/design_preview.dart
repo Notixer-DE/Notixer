@@ -1,7 +1,5 @@
 // Real-font screenshots of the existing application. Not an alternative UI.
 // Run with tools/design_preview.py; all documents are disposable sample data.
-// Website captures use NOTER_DESIGN_WEBSITE=1 and
-// NOTER_DESIGN_DEVICES=desktop,phone,tablet-landscape.
 import 'dart:io';
 import 'package:noter/data/media.dart';
 import 'package:noter/data/display_preferences.dart';
@@ -101,14 +99,13 @@ Future<void> main() async {
 Future<void> _run() async {
   const interactive = bool.fromEnvironment('NOTIXER_DESIGN_INTERACTIVE');
   final device = Platform.environment['NOTER_DESIGN_DEVICE'] ?? 'desktop';
-  final website = Platform.environment['NOTER_DESIGN_WEBSITE'] == '1';
   PreviewBinding.size = switch (device) {
-    'phone' || 'phone-large-text' => Size(390, website ? 932 : 844),
+    'phone' || 'phone-large-text' => Size(390, 844),
     'phone-landscape' => const Size(844, 390),
     'phone-small' => const Size(320, 568),
     'tablet-600' => const Size(600, 960),
     'tablet-768' => const Size(768, 1024),
-    'tablet-landscape' => Size(1024, website ? 900 : 768),
+    'tablet-landscape' => Size(1024, 768),
     'desktop-window' => const Size(795, 617),
     'desktop-small' => const Size(1280, 720),
     'small-desktop' => const Size(1024, 768),
@@ -329,27 +326,6 @@ Future<void> _run() async {
       }
       return;
     }
-    if (website && device == 'desktop') {
-      final workspace =
-          (_find((widget) => widget is DocumentWorkspace) as StatefulElement)
-                  .state
-              as DocumentWorkspaceState;
-      await workspace.openNotebook(pdfNote);
-      await tapElement(
-        await _waitFor(
-          (widget) => widget.key == const ValueKey('pdf-mode-draw'),
-        ),
-      );
-      await _pause();
-      await _capture('pdf-desktop');
-      return;
-    }
-    if (website && device == 'tablet-landscape') {
-      await destination(WorkspaceArea.journal);
-      await _pause();
-      await _capture('journal-tablet');
-      return;
-    }
     final timeOptions = await _waitFor(
       (widget) => widget is PopupMenuButton && widget.tooltip == 'Time options',
     );
@@ -371,7 +347,6 @@ Future<void> _run() async {
     );
     await _pause();
     await _capture('focus-timer-$device');
-    if (website) return;
     Navigator.of(running).pop();
     await _pause();
     await destination(WorkspaceArea.journal);

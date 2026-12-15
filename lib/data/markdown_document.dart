@@ -195,11 +195,27 @@ Future<(MarkdownDocument, String)> addMarkdownAttachmentAsync(
   debugName: 'noter:add-markdown-attachment',
 );
 
-List<md.Node> parseMarkdown(String source) => md.Document(
-  extensionSet: md.ExtensionSet.gitHubFlavored,
-  inlineSyntaxes: [WikiLinkSyntax(), TaskMetadataSyntax()],
-  encodeHtml: false,
-).parseLines(const LineSplitter().convert(source));
+// Keep CommonMark fence handling (including nested blocks and tilde fences).
+class MermaidFence extends md.FencedCodeBlockSyntax {
+  const MermaidFence();
+  static const tag = 'notixer-mermaid';
+  @override
+  md.Node parse(md.BlockParser parser) {
+    final pre = super.parse(parser) as md.Element;
+    final code = pre.children!.single as md.Element;
+    return code.attributes['class']?.toLowerCase() == 'language-mermaid'
+        ? md.Element.text(tag, code.textContent)
+        : pre;
+  }
+}
+
+List<md.Node> parseMarkdown(String source, {bool diagrams = false}) =>
+    md.Document(
+      blockSyntaxes: diagrams ? const [MermaidFence()] : null,
+      extensionSet: md.ExtensionSet.gitHubFlavored,
+      inlineSyntaxes: [WikiLinkSyntax(), TaskMetadataSyntax()],
+      encodeHtml: false,
+    ).parseLines(const LineSplitter().convert(source));
 
 /// Wiki links are parsed as inline syntax, so code spans/fences stay literal.
 class WikiLinkSyntax extends md.InlineSyntax {
@@ -487,7 +503,10 @@ List<md.Node> parseMarkdownForPreview(String source) {
   }
 
   final lines = const LineSplitter().convert(source);
-  return parseMarkdown(lines.map(mark).join('\n')).map(clean).toList();
+  return parseMarkdown(
+    lines.map(mark).join('\n'),
+    diagrams: true,
+  ).map(clean).toList();
 }
 
 /// PDF destinations use one-based page numbers in portable Markdown links.

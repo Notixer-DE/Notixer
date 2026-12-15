@@ -7,6 +7,7 @@ import '../data/document_task.dart';
 import '../data/notebook.dart';
 import '../data/markdown_document.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'markdown_mermaid.dart';
 import 'markdown_style.dart';
 import 'busy_progress.dart';
 
@@ -370,6 +371,8 @@ class _RecoveryPreviewState extends State<_RecoveryPreview> {
                     ? SingleChildScrollView(
                         padding: const EdgeInsets.all(24),
                         child: MarkdownBody(
+                          blockSyntaxes: const [MermaidFence()],
+                          builders: {MermaidFence.tag: MermaidBuilder()},
                           inlineSyntaxes: [TaskMetadataSyntax()],
                           styleSheet: noterMarkdownStyle(context),
                           data: (snapshot.data! as MarkdownDocument).source,
