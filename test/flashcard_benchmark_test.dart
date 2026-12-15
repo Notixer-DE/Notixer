@@ -16,8 +16,12 @@ void main() {
     'a 10,000-card deck with media roundtrips and builds its due queue',
     () async {
       final assets = <String, Uint8List>{};
-      for (final name in ['pdf-desktop', 'journal-tablet', 'today-phone']) {
-        final bytes = await File('website/screenshots/$name.png').readAsBytes();
+      for (final name in [
+        'draw-desktop',
+        'draw-tablet-768',
+        'draw-tablet-landscape',
+      ]) {
+        final bytes = await File('docs/mobile-pdf/$name.png').readAsBytes();
         assets['assets/${sha256.convert(bytes)}.png'] = bytes;
       }
       final paths = assets.keys.toList();
