@@ -107,6 +107,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
   late final Set<WorkspaceArea> _visited = {WorkspaceArea.files, _area};
   int _homeRevision = 0, _request = 0;
   String? _requestedTaskView;
+  String _settingsQuery = '';
   bool _addJournalEntry = false, _showJournalToday = false;
   DateTime? _lastSyncedAt;
   bool _settingsSync = true;
@@ -430,6 +431,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
   Future<void> _openArea(
     WorkspaceArea area, {
     String? taskView,
+    String settingsQuery = '',
     bool addEntry = false,
     bool showToday = false,
   }) async {
@@ -450,6 +452,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
       _visited.add(area);
       _area = area;
       _requestedTaskView = taskView;
+      if (area == WorkspaceArea.settings) _settingsQuery = settingsQuery;
       _addJournalEntry = addEntry;
       _showJournalToday = showToday || addEntry;
       _request++;
@@ -547,7 +550,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
   Widget _workspacePanel(WorkspaceArea area) {
     ListTile entry(String title, IconData icon, VoidCallback action) =>
         ListTile(
-          leading: Icon(icon),
+          leading: WorkspaceBadge(icon, 0),
           title: Text(title),
           trailing: const Icon(Icons.chevron_right),
           onTap: action,
@@ -557,11 +560,28 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     final drawing = catalog.drawingPreferences;
     final items = switch (area) {
       WorkspaceArea.more => [
-        entry(
-          'Study',
-          Icons.school_outlined,
-          () => _openArea(WorkspaceArea.study),
-        ),
+        for (final (index, target) in [
+          WorkspaceArea.journal,
+          WorkspaceArea.study,
+          WorkspaceArea.views,
+          WorkspaceArea.settings,
+          WorkspaceArea.inbox,
+          WorkspaceArea.tags,
+        ].indexed)
+          ListTile(
+            key: ValueKey(
+              target == WorkspaceArea.journal || target == WorkspaceArea.study
+                  ? 'more-${target.name}'
+                  : 'workspace-${target.name}',
+            ),
+            leading: WorkspaceBadge(target.icon, index + 2),
+            title: Text(
+              target == WorkspaceArea.views ? 'Saved views' : target.label,
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _openArea(target),
+          ),
+        entry('Sync', Icons.cloud_sync_outlined, _openSync),
         entry(
           'Live Canvas',
           Icons.cast,
@@ -578,11 +598,6 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
           () => _action(_library.commands[AppShortcut.graph]),
         ),
         entry(
-          'Saved views',
-          Icons.bookmarks_outlined,
-          () => _openArea(WorkspaceArea.views),
-        ),
-        entry(
           'Templates',
           Icons.dashboard_customize_outlined,
           () => _openArea(WorkspaceArea.templates),
@@ -591,11 +606,6 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
           'Backups and recovery',
           Icons.backup_outlined,
           () => _openArea(WorkspaceArea.backups),
-        ),
-        entry(
-          'Settings',
-          Icons.settings_outlined,
-          () => _openArea(WorkspaceArea.settings),
         ),
       ],
       WorkspaceArea.settings => [
@@ -712,8 +722,34 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 780),
           child: area == WorkspaceArea.settings
-              ? SettingsIndex(display: display, items: items)
-              : ListView(padding: const EdgeInsets.all(16), children: items),
+              ? SettingsIndex(
+                  key: ValueKey(_settingsQuery),
+                  initialQuery: _settingsQuery,
+                  display: display,
+                  items: items,
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    for (final (name, group) in [
+                      ('Personal', items.take(2)),
+                      ('Organize', items.skip(2).take(4)),
+                      ('Tools & storage', items.skip(6)),
+                    ]) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                        child: Text(
+                          name,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(children: group.toList()),
+                      ),
+                    ],
+                  ],
+                ),
         ),
       ),
     );
@@ -778,6 +814,8 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     },
     onTaskPlanned: (note) =>
         _action(() async => _library.syncJournal?.call(note)),
+    searchSettings: (query) =>
+        _openArea(WorkspaceArea.settings, settingsQuery: query),
     onOpenViews: () => _openArea(WorkspaceArea.views),
     onOpenGraph: () => _action(_library.commands[AppShortcut.graph]),
     onManageTemplates: () => _openArea(WorkspaceArea.templates),
@@ -804,16 +842,56 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     unawaited(_openArea(WorkspaceArea.search));
   }
 
-  Widget _globalSearch() => IconButton(
-    tooltip: _shortcuts.tooltip('Search', AppShortcut.knowledgeSearch),
-    onPressed: () => _openArea(WorkspaceArea.search),
-    icon: const Icon(Icons.search),
-  );
+  Widget _globalSearch([bool expanded = false]) {
+    if (expanded) {
+      return Tooltip(
+        message: _shortcuts.tooltip('Search', AppShortcut.knowledgeSearch),
+        child: SizedBox(
+          width: 300,
+          child: FilledButton.tonal(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(
+                context,
+              ).colorScheme.surfaceContainerHighest,
+              foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+            onPressed: () => _openArea(WorkspaceArea.search),
+            child: const Row(
+              children: [
+                Icon(Icons.search, size: 18),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Search',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Icon(Icons.arrow_forward, size: 16),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return IconButton(
+      tooltip: _shortcuts.tooltip('Search', AppShortcut.knowledgeSearch),
+      onPressed: () => _openArea(WorkspaceArea.search),
+      icon: const Icon(Icons.search),
+    );
+  }
 
-  Widget _syncStatus() => ListenableBuilder(
+  Widget _syncStatus([bool expanded = false]) => ListenableBuilder(
     listenable: Listenable.merge([_sync, _library.conflicts]),
     builder: (context, _) {
       if (_sync.canCancel && !_busy) {
+        if (expanded) {
+          return OutlinedButton.icon(
+            onPressed: _sync.cancelSync,
+            icon: const Icon(Icons.stop_circle_outlined),
+            label: const Text('Cancel sync'),
+          );
+        }
         return IconButton(
           tooltip: 'Cancel sync',
           onPressed: _sync.cancelSync,
@@ -836,18 +914,19 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
           : _sync.lastSyncedAt == null
           ? ('Sync connected', Icons.cloud_outlined)
           : ('Synchronized', Icons.cloud_done_outlined);
+      final symbol = Icon(
+        icon,
+        color: _sync.error != null
+            ? Theme.of(context).colorScheme.error
+            : _sync.pendingNotes.isNotEmpty
+            ? Colors.orange.shade800
+            : _sync.lastSyncedAt != null
+            ? Theme.of(context).colorScheme.primary
+            : null,
+      );
       return PopupMenuButton<ShortcutAction>(
         tooltip: label,
-        icon: Icon(
-          icon,
-          color: _sync.error != null
-              ? Theme.of(context).colorScheme.error
-              : _sync.pendingNotes.isNotEmpty
-              ? Colors.orange.shade800
-              : _sync.lastSyncedAt != null
-              ? Theme.of(context).colorScheme.primary
-              : null,
-        ),
+        icon: expanded ? null : symbol,
         onSelected: _action,
         itemBuilder: (_) => [
           PopupMenuItem(value: _openSync, child: const Text('Sync settings')),
@@ -865,6 +944,27 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
               child: const Text('View conflicts'),
             ),
         ],
+        child: expanded
+            ? Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 10,
+                ),
+                child: Row(
+                  children: [
+                    symbol,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : null,
       );
     },
   );
@@ -990,10 +1090,137 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
     ],
   );
 
+  Future<void> _showCreate() async {
+    final actions = [
+      (
+        'New file',
+        Icons.note_add_outlined,
+        'Notebook, to-do list or template',
+        _library.commands[AppShortcut.newNote],
+      ),
+      (
+        'Import file',
+        Icons.file_open_outlined,
+        'PDF, Markdown or archive',
+        _library.commands[AppShortcut.importFile],
+      ),
+      (
+        'Quick to-do',
+        Icons.check_circle_outline,
+        'Plan a task',
+        _library.commands[AppShortcut.quickTodo],
+      ),
+      (
+        'Markdown',
+        Icons.text_snippet_outlined,
+        'Text, checklists and diagrams',
+        _library.actions[LibraryWorkspaceAction.markdown],
+      ),
+      (
+        'Flashcard deck',
+        Icons.layers_outlined,
+        'Study with spaced repetition',
+        _library.actions[LibraryWorkspaceAction.deck],
+      ),
+      (
+        'Add media',
+        Icons.add_photo_alternate_outlined,
+        'Photos, audio and more',
+        _library.actions[LibraryWorkspaceAction.addMedia],
+      ),
+      (
+        'Capture to Inbox',
+        Icons.inbox_outlined,
+        'Save a thought for later',
+        _library.actions[LibraryWorkspaceAction.capture],
+      ),
+    ];
+    final action = await showModalBottomSheet<ShortcutAction>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      constraints: BoxConstraints(
+        maxWidth: 510,
+        maxHeight: MediaQuery.sizeOf(context).height * .9,
+      ),
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  'Create',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                trailing: const CloseButton(),
+              ),
+              for (final (index, (name, icon, hint, callback))
+                  in actions.indexed)
+                ListTile(
+                  enabled: callback != null,
+                  leading: WorkspaceBadge(icon, index),
+                  title: Text(name),
+                  subtitle: Text(hint),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: callback == null
+                      ? null
+                      : () => Navigator.pop(context, callback),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mounted && action != null) await _action(action);
+  }
+
+  List<Widget> _folderLinks() {
+    final catalog = widget.repository.catalog;
+    final d = catalog.displayPreferences;
+    if (catalog.folders.isEmpty) return const [];
+    final ids = d.strings('pinnedFolders');
+    return [
+      const SizedBox(height: 16),
+      ListTile(
+        title: Text('Pinned', style: Theme.of(context).textTheme.labelLarge),
+        trailing: PopupMenuButton<String>(
+          tooltip: 'Pin folders',
+          icon: const Icon(Icons.push_pin_outlined),
+          itemBuilder: (_) => [
+            for (final f in catalog.folders)
+              CheckedPopupMenuItem(
+                value: f.id,
+                checked: ids.contains(f.id),
+                child: Text(f.name),
+              ),
+          ],
+          onSelected: (id) => _action(
+            () => d.set(
+              'pinnedFolders',
+              ids.contains(id) ? ([...ids]..remove(id)) : [...ids, id],
+            ),
+          ),
+        ),
+      ),
+      for (final f in catalog.folders.where((f) => ids.contains(f.id)))
+        ListTile(
+          leading: folderSymbol(d, f.id),
+          title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          onTap: () async {
+            await _openArea(WorkspaceArea.files);
+            if (mounted) _library.openFolder?.call(f.id);
+          },
+        ),
+    ];
+  }
+
   Widget _workspaceHome(Widget files) {
     final areas = WorkspaceArea.values.where(_visited.contains).toList();
     return WorkspaceNavigation(
-      destinations: _destinations,
+      onCreate: _showCreate,
+      shortcuts: _folderLinks(),
       selected: _area,
       onSelect: _openArea,
       back: _destinations.contains(_area) ? null : _backArea,
@@ -1010,10 +1237,9 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   );
           },
         ),
-        _globalSearch(),
-        _syncStatus(),
-        _createMenu(),
       ],
+      search: _globalSearch,
+      syncStatus: _syncStatus,
       child: IndexedStack(
         index: areas.indexOf(_area),
         children: [
@@ -1037,6 +1263,7 @@ class DocumentWorkspaceState extends State<DocumentWorkspace>
                   current: _selected < 0 && area == _area,
                   revision: _homeRevision,
                   recentIds: _recent,
+                  onBrowse: () => _openArea(WorkspaceArea.files),
                   onOpen: (note) => openNotebook(
                     note,
                     anchor: note.isMarkdown ? 'resume:reading' : null,

@@ -119,6 +119,9 @@ class _PlanTodoDialogState extends State<PlanTodoDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
+    alignment: MediaQuery.sizeOf(context).width >= 960
+        ? Alignment.centerRight
+        : Alignment.center,
     title: const Text('Plan to-do'),
     content: SizedBox(
       width: 380,
@@ -126,6 +129,16 @@ class _PlanTodoDialogState extends State<PlanTodoDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.task.quickTodo == null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.link),
+              title: Text(
+                widget.task.note.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           if (widget.task.quickTodo != null)
             TextFormField(
               initialValue: _text,

@@ -413,18 +413,67 @@ class _SyncPageState extends State<SyncPage> {
                 child: ListView(
                   padding: const EdgeInsets.all(24),
                   children: [
-                    Text(
-                      sync.enabled ? 'Connected' : 'Not connected',
-                      style: Theme.of(context).textTheme.titleLarge,
+                    Card(
+                      color: sync.offline
+                          ? Theme.of(context).colorScheme.errorContainer
+                          : Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerHighest,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  sync.offline
+                                      ? Icons.cloud_off_outlined
+                                      : sync.enabled
+                                      ? Icons.cloud_done_outlined
+                                      : Icons.cloud_outlined,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    sync.offline
+                                        ? 'Offline'
+                                        : sync.enabled
+                                        ? 'Connected'
+                                        : 'Not connected',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleLarge,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (sync.enabled) Text(sync.serverUrl),
+                            const SizedBox(height: 12),
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(sync.error ?? sync.status),
+                            ),
+                            if (sync.offline)
+                              const Text('Local files remain available.'),
+                            SyncDetails(controller: sync),
+                            if (sync.busy && sync.totalFiles > 0)
+                              LinearProgressIndicator(
+                                value: (sync.currentFile / sync.totalFiles)
+                                    .clamp(0, 1),
+                              )
+                            else
+                              BusyProgress(busy: sync.busy || _validating),
+                            if (sync.canCancel)
+                              OutlinedButton.icon(
+                                onPressed: sync.cancelSync,
+                                icon: const Icon(Icons.stop_circle_outlined),
+                                label: const Text('Stop transfer'),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
-                    if (sync.enabled) Text(sync.serverUrl),
-                    const SizedBox(height: 12),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(sync.error ?? sync.status),
-                    ),
-                    SyncDetails(controller: sync),
-                    BusyProgress(busy: sync.busy || _validating),
                     if (sync.enabled) ...[
                       const SizedBox(height: 12),
                       if (sync.warnsAboutHttp)

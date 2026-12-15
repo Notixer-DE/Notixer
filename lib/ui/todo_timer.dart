@@ -67,6 +67,7 @@ class TodoTimer extends StatefulWidget {
     this.directStart = false,
     this.headerIndicator = false,
     this.boardControl = false,
+    this.focusControl = false,
     this.onTimerClosed,
     this.onComplete,
   });
@@ -75,7 +76,7 @@ class TodoTimer extends StatefulWidget {
   final ChangeTodoTimer? onChanged;
   final bool directStart;
   final bool headerIndicator;
-  final bool boardControl;
+  final bool boardControl, focusControl;
   final VoidCallback? onTimerClosed;
   final Future<bool> Function()? onComplete;
 
@@ -183,6 +184,33 @@ class _TodoTimerState extends State<TodoTimer> {
     final todo = widget.todo;
     final running = todo.timerStartedAt != null;
     final duration = todo.workTimeAt(DateTime.now());
+    if (widget.focusControl) {
+      final remaining = todo.countdownRemainingAt(DateTime.now());
+      return Wrap(
+        spacing: 18,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            _elapsedLabel(remaining ?? duration),
+            style: Theme.of(context).textTheme.headlineMedium,
+          ),
+          FilledButton.icon(
+            onPressed: widget.onChanged == null
+                ? null
+                : () => _focus(start: !running),
+            icon: Icon(running ? Icons.open_in_full : Icons.play_arrow),
+            label: Text(
+              running
+                  ? 'View timer'
+                  : todo.timerPaused
+                  ? 'Resume focus'
+                  : 'Start focus',
+            ),
+          ),
+        ],
+      );
+    }
     if (widget.boardControl) {
       return Wrap(
         spacing: 8,

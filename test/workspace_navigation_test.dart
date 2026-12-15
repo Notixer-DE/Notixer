@@ -22,6 +22,33 @@ import 'widget_test.dart' show settleFileIo;
 
 Finder _destination(String name) => find.byKey(ValueKey('workspace-$name'));
 
+Future<void> _go(WidgetTester tester, String name) async {
+  if (name == 'board') {
+    if (find.text('Board').evaluate().isEmpty) {
+      await tester.tap(_destination('tasks'));
+      await settleFileIo(
+        tester,
+        () => find.text('Board').evaluate().isNotEmpty,
+      );
+    }
+    await tester.tap(find.text('Board'));
+    return;
+  }
+  final direct = _destination(name);
+  if (direct.evaluate().isNotEmpty) {
+    await tester.tap(direct);
+    return;
+  }
+  await tester.tap(_destination('more'));
+  await tester.pumpAndSettle();
+  final target = name == 'journal'
+      ? find.byKey(const ValueKey('more-journal'))
+      : direct;
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+}
+
 Future<void> _disposeWorkspace(
   WidgetTester tester,
   LocalNotebookRepository repository,
@@ -59,6 +86,73 @@ void main() {
     );
   }
 
+  testWidgets('Today keeps card order and visibility after a restart', (
+    tester,
+  ) async {
+    await launch(tester, const Size(360, 800));
+    await tester.tap(find.byTooltip('Customize Today'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is Checkbox && w.semanticLabel == 'Show Reading',
+      ),
+    );
+    await tester.tap(find.byTooltip('Move Focus up'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await settleFileIo(
+      tester,
+      () => find.text('Continue reading').evaluate().isEmpty,
+    );
+    await _disposeWorkspace(tester, repository);
+    repository = LocalNotebookRepository(root);
+    await launch(tester, const Size(360, 800));
+    expect(find.text('Continue reading'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Focus time')).dy,
+      lessThan(tester.getTopLeft(find.text('Due to-dos')).dy),
+    );
+    await _disposeWorkspace(tester, repository);
+  });
+
+  testWidgets('Create on a phone preselects Markdown in the file dialog', (
+    tester,
+  ) async {
+    await launch(tester, const Size(320, 640));
+    await tester.tap(find.byTooltip('Create'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Markdown'));
+    await tester.pumpAndSettle();
+    final type = find.byKey(const ValueKey('new-file-type'));
+    expect(tester.state<FormFieldState<String>>(type).value, 'markdown');
+    await tester.tap(find.text('Cancel'));
+    await settleFileIo(tester, () => type.evaluate().isEmpty);
+    await _disposeWorkspace(tester, repository);
+  });
+
+  testWidgets('Workspace search carries a query into Settings and clears it', (
+    tester,
+  ) async {
+    await launch(tester, const Size(1440, 900));
+    expect(find.text('Notixer'), findsOneWidget);
+    await tester.tap(find.byTooltip('Search (Ctrl + Shift + K)'));
+    final query = find.widgetWithText(
+      TextField,
+      'Search titles, text and tasks',
+    );
+    await settleFileIo(tester, () => query.evaluate().isNotEmpty);
+    await tester.enterText(query, 'toolbar');
+    await tester.pump();
+    await tester.tap(find.text('Search in settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('PDF toolbar size'), findsOneWidget);
+    expect(find.text('Input profile'), findsNothing);
+    await tester.tap(find.byTooltip('Clear settings search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Input profile'), findsOneWidget);
+    await _disposeWorkspace(tester, repository);
+  });
+
   testWidgets('Board navigation moves and tracks tasks on a phone', (
     tester,
   ) async {
@@ -72,7 +166,7 @@ void main() {
       );
     }))!;
     await launch(tester, const Size(390, 844));
-    await tester.tap(_destination('board'));
+    await _go(tester, 'board');
     final title = find.text(task.text);
     await settleFileIo(tester, () => title.evaluate().isNotEmpty);
     final card = find.byKey(ValueKey('quick:${task.id}:task'));
@@ -144,10 +238,10 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pump();
-    await tester.tap(_destination('board'));
+    await _go(tester, 'board');
     await settleFileIo(tester, () => title.evaluate().isNotEmpty);
     expect(
-      tester.getSize(_destination('board')).width,
+      tester.getSize(_destination('tasks')).width,
       greaterThanOrEqualTo(48),
     );
     expect(find.text('Planned · 1'), findsOneWidget);
@@ -183,9 +277,9 @@ void main() {
     await tester.tap(find.byTooltip('Open library and another note'));
     await settleFileIo(
       tester,
-      () => _destination('board').evaluate().isNotEmpty,
+      () => _destination('tasks').evaluate().isNotEmpty,
     );
-    await tester.tap(_destination('board'));
+    await _go(tester, 'board');
     final card = find.byKey(const ValueKey('linked:research'));
     await settleFileIo(tester, () => card.evaluate().isNotEmpty);
     expect(find.text('Outline the research'), findsOneWidget);
@@ -234,9 +328,9 @@ void main() {
     await tester.tap(find.byTooltip('Open library and another note'));
     await settleFileIo(
       tester,
-      () => _destination('board').evaluate().isNotEmpty,
+      () => _destination('tasks').evaluate().isNotEmpty,
     );
-    await tester.tap(_destination('board'));
+    await _go(tester, 'board');
     final done = find.ancestor(
       of: find.text('Done'),
       matching: find.byType(DragTarget<TaskBoardCard>),
@@ -316,7 +410,7 @@ void main() {
       await tester.tap(find.byTooltip('Clear date filter'));
       await settleFileIo(tester, () => edited.evaluate().isNotEmpty);
 
-      await tester.tap(_destination('views'));
+      await _go(tester, 'views');
       final newFiles = find.text('New files');
       await settleFileIo(tester, () => newFiles.evaluate().isNotEmpty);
       await tester.tap(newFiles);
@@ -778,7 +872,7 @@ void main() {
       await tester.pump();
       expect(search, findsNothing);
 
-      await tester.tap(_destination('journal'));
+      await _go(tester, 'journal');
       final calendar = find.byType(JournalCalendar);
       await settleFileIo(tester, () => calendar.evaluate().isNotEmpty);
       await tester.tap(find.byTooltip('Previous month'));
@@ -895,7 +989,7 @@ void main() {
     }))!;
 
     await launch(tester, const Size(1200, 900));
-    await tester.tap(_destination('journal'));
+    await _go(tester, 'journal');
     final date = find.byKey(ValueKey('journal-day-${journalDate(day)}'));
     await settleFileIo(tester, () => date.evaluate().isNotEmpty);
     await tester.tap(date);
@@ -964,7 +1058,7 @@ void main() {
       tester,
       () => _destination('journal').evaluate().isNotEmpty,
     );
-    await tester.tap(_destination('journal'));
+    await _go(tester, 'journal');
     final link = find.text('Linked notebook', findRichText: true);
     await settleFileIo(tester, () => link.evaluate().isNotEmpty);
     await tester.tap(link);
@@ -992,15 +1086,12 @@ void main() {
     ]) {
       tester.view.physicalSize = size;
       await tester.pump();
-      expect(find.byType(NavigationRail), rail ? findsOneWidget : findsNothing);
+      expect(_destination('rail'), rail ? findsOneWidget : findsNothing);
       for (final name in [
         'today',
         'files',
         'tasks',
-        'board',
-        'study',
-        'journal',
-        'views',
+        if (rail) ...['study', 'journal'],
         'more',
       ]) {
         final destination = _destination(name);
@@ -1017,13 +1108,13 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pump();
-    final journal = _destination('journal');
-    expect(tester.getSize(journal).width, greaterThanOrEqualTo(48));
+    expect(_destination('journal'), findsNothing);
+    expect(_destination('board'), findsNothing);
     expect(
-      tester.getCenter(journal).dy,
-      greaterThan(tester.getCenter(_destination('today')).dy),
+      tester.getCenter(_destination('more')).dy,
+      tester.getCenter(_destination('today')).dy,
     );
-    await tester.tap(_destination('journal'));
+    await _go(tester, 'journal');
     final date = find.byKey(
       ValueKey('journal-day-${journalDate(DateTime.now())}'),
     );

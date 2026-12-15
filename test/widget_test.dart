@@ -528,7 +528,15 @@ void main() {
         find.text('1 file · Most recently modified first'),
         findsOneWidget,
       );
-      await tester.tap(find.text('PDFs'));
+      await tester.tap(find.byTooltip('Filter by type'));
+      await tester.pumpAndSettle();
+      final pdfOption = find.widgetWithText(
+        CheckedPopupMenuItem<String>,
+        'PDFs',
+      );
+      await tester.ensureVisible(pdfOption);
+      await tester.pumpAndSettle();
+      await tester.tap(pdfOption);
       await tester.pumpAndSettle();
       expect(
         find.text('0 files · Most recently modified first'),

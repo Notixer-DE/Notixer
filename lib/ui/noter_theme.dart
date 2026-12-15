@@ -4,8 +4,8 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 
 /// Shared visual language for PDF, Markdown and all supporting screens.
 abstract final class NoterTheme {
-  static const accent = Color(0xFF1D766B);
-  static const accentStrong = Color(0xFF176B61);
+  static const accent = Color(0xFF704BE1);
+  static const accentStrong = Color(0xFF5835BF);
 
   static ButtonStyle selectableIconStyle(
     ButtonStyle base,
@@ -27,15 +27,15 @@ abstract final class NoterTheme {
           : null,
     ),
   );
-  static const ink = Color(0xFF293139);
-  static const secondary = Color(0xFF869197);
+  static const ink = Color(0xFF202036);
+  static const secondary = Color(0xFF818197);
   // Small, informative text needs more contrast than decorative muted icons.
-  static const muted = Color(0xFF647178);
+  static const muted = Color(0xFF65667C);
   static const background = Colors.white;
-  static const workspace = Color(0xFFF5F7F7);
-  static const active = Color(0xFFEAF5F1);
-  static const border = Color(0xFFE7EBE9);
-  static const controlBorder = Color(0xFF74847F);
+  static const workspace = Color(0xFFF7F7FB);
+  static const active = Color(0xFFEEE9FF);
+  static const border = Color(0xFFE6E5EF);
+  static const controlBorder = Color(0xFF74758A);
   static const markupYellow = Color(0xFFFFE481);
   static const markupBlue = Color(0xFFB3E1F4);
   static const markupPink = Color(0xFFF4BBD0);
@@ -175,31 +175,31 @@ abstract final class NoterTheme {
         ? null
         : ColorScheme.fromSeed(seedColor: Color(seed), brightness: brightness);
     final accent =
-        custom?.primary ?? (dark ? const Color(0xff8bd6c7) : NoterTheme.accent);
+        custom?.primary ?? (dark ? const Color(0xffb59aff) : NoterTheme.accent);
     final accentStrong =
         custom?.onPrimaryContainer ??
-        (dark ? const Color(0xffbceadd) : NoterTheme.accentStrong);
-    final ink = dark ? const Color(0xffe8eeed) : NoterTheme.ink;
-    final muted = dark ? const Color(0xffaebbb8) : NoterTheme.muted;
+        (dark ? const Color(0xffded2ff) : NoterTheme.accentStrong);
+    final ink = dark ? const Color(0xfff6f5ff) : NoterTheme.ink;
+    final muted = dark ? const Color(0xffb4b2c7) : NoterTheme.muted;
     final background = black
         ? Colors.black
         : dark
-        ? const Color(0xff192322)
+        ? const Color(0xff191922)
         : NoterTheme.background;
     final workspace = black
         ? Colors.black
         : dark
-        ? const Color(0xff101918)
+        ? const Color(0xff242430)
         : NoterTheme.workspace;
     final active =
         custom?.primaryContainer ??
-        (dark ? const Color(0xff2b4943) : NoterTheme.active);
-    final border = dark ? const Color(0xff3d5350) : NoterTheme.border;
+        (dark ? const Color(0xff392d5a) : NoterTheme.active);
+    final border = dark ? const Color(0xff383744) : NoterTheme.border;
     final controlBorder = dark
-        ? const Color(0xff829591)
+        ? const Color(0xff928fa6)
         : NoterTheme.controlBorder;
     final onAccent =
-        custom?.onPrimary ?? (dark ? const Color(0xff103630) : Colors.white);
+        custom?.onPrimary ?? (dark ? const Color(0xff241640) : Colors.white);
     final scheme =
         ColorScheme.fromSeed(
           seedColor: accent,
@@ -220,56 +220,85 @@ abstract final class NoterTheme {
           outlineVariant: border,
         );
     final rounded = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(12),
     );
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      fontFamily: 'Roboto',
-      fontFamilyFallback: const ['Inter', 'Noto Sans', 'Arial'],
+      fontFamily: 'Inter',
+      fontFamilyFallback: const ['Roboto', 'Noto Sans', 'Arial'],
     );
     final text = base.textTheme
         .apply(bodyColor: ink, displayColor: ink)
         .copyWith(
           headlineMedium: TextStyle(
-            fontSize: 28,
+            fontFamily: 'Manrope',
+            letterSpacing: -.55,
+            fontSize: 30,
             height: 1.3,
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w800,
             color: ink,
           ),
           headlineSmall: TextStyle(
+            fontFamily: 'Manrope',
+            letterSpacing: -.55,
             fontSize: 22,
             height: 1.3,
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w800,
             color: ink,
           ),
           titleLarge: TextStyle(
+            fontFamily: 'Manrope',
+            letterSpacing: -.55,
             fontSize: 18,
             height: 1.3,
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w800,
             color: ink,
           ),
           titleMedium: TextStyle(
+            fontFamily: 'Inter',
             fontSize: 14,
             height: 1.4,
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w600,
             color: ink,
           ),
           titleSmall: TextStyle(
+            fontFamily: 'Inter',
             fontSize: 13,
             height: 1.4,
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w600,
             color: ink,
           ),
-          bodyLarge: TextStyle(fontSize: 15, height: 1.5, color: ink),
-          bodyMedium: TextStyle(fontSize: 14, height: 1.45, color: ink),
-          bodySmall: TextStyle(fontSize: 12, height: 1.45, color: muted),
+          bodyLarge: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 15,
+            height: 1.5,
+            color: ink,
+          ),
+          bodyMedium: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 14,
+            height: 1.45,
+            color: ink,
+          ),
+          bodySmall: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 12,
+            height: 1.45,
+            color: muted,
+          ),
           labelLarge: TextStyle(
+            fontFamily: 'Inter',
             fontSize: 13,
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w600,
             color: ink,
           ),
-          labelSmall: TextStyle(fontSize: 11, height: 1.4, color: muted),
+          labelSmall: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 11,
+            height: 1.4,
+            color: muted,
+          ),
         );
     return base.copyWith(
       textTheme: text,
@@ -286,22 +315,29 @@ abstract final class NoterTheme {
         titleTextStyle: text.titleMedium,
         iconTheme: IconThemeData(size: 20, color: muted),
       ),
+      checkboxTheme: CheckboxThemeData(
+        shape: const CircleBorder(),
+        side: BorderSide(color: controlBorder, width: 1.5),
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        borderRadius: BorderRadius.all(Radius.circular(8)),
+      ),
       cardTheme: CardThemeData(
         color: background,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
-          side: BorderSide(color: controlBorder),
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: border),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size(48, 48),
           shape: rounded,
-          backgroundColor: active,
-          foregroundColor: accentStrong,
+          backgroundColor: accent,
+          foregroundColor: onAccent,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           textStyle: text.labelLarge,
         ),
@@ -339,20 +375,20 @@ abstract final class NoterTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: background,
+        fillColor: workspace,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 12,
           vertical: 12,
         ),
         isDense: true,
         hintStyle: text.bodyMedium?.copyWith(color: muted),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
-          borderSide: BorderSide(color: controlBorder),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: accent),
         ),
       ),
@@ -376,10 +412,10 @@ abstract final class NoterTheme {
         horizontalTitleGap: 10,
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: background,
+        backgroundColor: workspace,
         selectedColor: active,
-        side: BorderSide(color: controlBorder),
-        shape: rounded,
+        side: BorderSide(color: border),
+        shape: const StadiumBorder(),
         labelStyle: text.labelLarge,
         padding: const EdgeInsets.symmetric(horizontal: 4),
         showCheckmark: false,
@@ -410,7 +446,7 @@ abstract final class NoterTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 2,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
       drawerTheme: DrawerThemeData(
@@ -430,7 +466,7 @@ abstract final class NoterTheme {
         style: ButtonStyle(
           textStyle: WidgetStatePropertyAll(text.labelLarge),
           shape: WidgetStatePropertyAll(rounded),
-          side: WidgetStatePropertyAll(BorderSide(color: controlBorder)),
+          side: WidgetStatePropertyAll(BorderSide(color: border)),
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) =>
                 states.contains(WidgetState.selected) ? active : background,

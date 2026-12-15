@@ -22,6 +22,11 @@ void main() {
     final copyright = await rootBundle.loadString('COPYRIGHT');
     final gpl = await rootBundle.loadString('LICENSE');
     yield LicenseEntryWithLineBreaks(['Notixer'], '$copyright\n$gpl');
+    for (final family in ['Inter', 'Manrope']) {
+      yield LicenseEntryWithLineBreaks([
+        family,
+      ], await rootBundle.loadString('assets/fonts/v2/$family.txt'));
+    }
     final roboto = await rootBundle.loadString(
       'assets/fonts/roboto/Roboto_LICENSE.txt',
     );

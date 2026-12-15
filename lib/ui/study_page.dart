@@ -12,6 +12,7 @@ import '../data/tapes.dart';
 import 'editor.dart';
 import 'document_tab.dart';
 import 'busy_progress.dart';
+import 'workspace_chrome.dart';
 import 'flashcard_review_dialog.dart';
 
 sealed class StudyItem {
@@ -594,11 +595,23 @@ class _StudyPageState extends State<StudyPage> {
       child: Column(
         children: [
           BusyProgress(busy: _loading || (_opening && !_ratingCard)),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              '${_tasks.length} ${_tasks.length == 1 ? 'review' : 'reviews'} due · $_total ${_total == 1 ? 'item' : 'items'}\n'
-              'Reveal and rate answers from cards and PDF study covers.',
+          Card(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            margin: const EdgeInsets.all(12),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  const WorkspaceBadge(Icons.school_outlined, 1),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      '${_tasks.length} ${_tasks.length == 1 ? 'review' : 'reviews'} due · $_total ${_total == 1 ? 'item' : 'items'}\n'
+                      'Reveal and rate answers from cards and PDF study covers.',
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           Wrap(
@@ -653,7 +666,7 @@ class _StudyPageState extends State<StudyPage> {
                 if (task is _CardStudyItem) {
                   return ListTile(
                     key: ValueKey('${task.note.id}:${task.itemId}'),
-                    leading: const Icon(Icons.style_outlined),
+                    leading: const WorkspaceBadge(Icons.style_outlined, 0),
                     title: Text(
                       task.card.prompt.isEmpty
                           ? 'Media card'

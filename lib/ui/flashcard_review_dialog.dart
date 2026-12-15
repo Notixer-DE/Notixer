@@ -56,6 +56,14 @@ Future<fsrs.Rating?> showFlashcardReview(
       (fsrs.Rating.easy, 'Easy'),
     ])
       OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: switch (score) {
+            fsrs.Rating.again => const Color(0x24f45b63),
+            fsrs.Rating.hard => const Color(0x28f9ae38),
+            fsrs.Rating.good => const Color(0x2423c99e),
+            fsrs.Rating.easy => Theme.of(context).colorScheme.primaryContainer,
+          },
+        ),
         onPressed: () => Navigator.pop(context, score),
         child: Text(
           '$label · ${_interval(schedule.preview(card.id, score, at).difference(at))}',
@@ -82,12 +90,20 @@ Future<T?> _showFlashcard<T>(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SelectableText(card.prompt),
+            SelectableText(
+              card.prompt,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
             FlashcardAttachments(names: card.promptAssets, assets: assets),
             if (card.hint.isNotEmpty && !revealed) Text(card.hint),
             if (revealed) ...[
               const Divider(),
-              SelectableText(card.answer),
+              SelectableText(
+                card.answer,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
               FlashcardAttachments(names: card.answerAssets, assets: assets),
             ],
           ],

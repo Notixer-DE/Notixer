@@ -123,8 +123,8 @@ class JournalCalendar extends StatelessWidget {
           style: TextButton.styleFrom(
             minimumSize: const Size(0, 44),
             padding: const EdgeInsets.symmetric(vertical: 4),
-            backgroundColor: isSelected ? colors.primaryContainer : null,
-            foregroundColor: isSelected ? colors.onPrimaryContainer : null,
+            backgroundColor: isSelected ? colors.primary : null,
+            foregroundColor: isSelected ? colors.onPrimary : null,
             side: DateUtils.isSameDay(day, today)
                 ? BorderSide(color: colors.primary)
                 : null,
@@ -138,7 +138,9 @@ class JournalCalendar extends StatelessWidget {
               Icon(
                 Icons.circle,
                 size: 5,
-                color: hasEntry ? colors.primary : Colors.transparent,
+                color: hasEntry
+                    ? (isSelected ? colors.onPrimary : colors.primary)
+                    : Colors.transparent,
               ),
             ],
           ),

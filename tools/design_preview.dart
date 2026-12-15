@@ -1,5 +1,6 @@
 // Real-font screenshots of the existing application. Not an alternative UI.
 // Run with tools/design_preview.py; all documents are disposable sample data.
+import 'dart:convert';
 import 'dart:io';
 import 'package:noter/data/media.dart';
 import 'package:noter/data/display_preferences.dart';
@@ -68,7 +69,9 @@ Widget _app(Widget home) => MaterialApp(
   home: home,
 );
 
-Element _find(bool Function(Widget) matches) {
+Element _find(bool Function(Widget) matches) =>
+    _lookup(matches) ?? (throw StateError("Preview control missing"));
+Element? _lookup(bool Function(Widget) matches) {
   Element? found;
   void visit(Element element) {
     if (matches(element.widget)) found ??= element;
@@ -76,7 +79,7 @@ Element _find(bool Function(Widget) matches) {
   }
 
   WidgetsBinding.instance.rootElement!.visitChildren(visit);
-  return found ?? (throw StateError('Preview control missing'));
+  return found;
 }
 
 Future<Element> _waitFor(bool Function(Widget) matches) async {
@@ -291,9 +294,29 @@ Future<void> _run() async {
       return;
     }
 
-    Future<void> destination(WorkspaceArea area) => tapElement(
-      _find((widget) => widget.key == ValueKey('workspace-${area.name}')),
-    );
+    Future<void> destination(WorkspaceArea area) async {
+      final direct = _lookup(
+        (widget) => widget.key == ValueKey('workspace-${area.name}'),
+      );
+      if (direct != null) {
+        await tapElement(direct);
+        return;
+      }
+      await tapElement(
+        _find((widget) => widget.key == const ValueKey('workspace-more')),
+      );
+      await _pause();
+      await tapElement(
+        _find((widget) => widget.key == ValueKey('more-${area.name}')),
+      );
+    }
+
+    await File(
+      '${directory.path}/.workspace-recent.json',
+    ).writeAsString(jsonEncode([pdfNote.id, markdownNote.id]));
+    await repository.catalog.displayPreferences.set('pinnedFolders', [
+      folder.id,
+    ]);
     await _show(_app(DocumentWorkspace(repository: repository)));
     if (Platform.environment['NOTER_DESIGN_PDF_ONLY'] == '1') {
       final workspace =
@@ -329,6 +352,8 @@ Future<void> _run() async {
     final timeOptions = await _waitFor(
       (widget) => widget is PopupMenuButton && widget.tooltip == 'Time options',
     );
+    await _waitFor((w) => w is Text && w.data == pdfNote.title);
+    await _pause();
     await _capture('today-$device');
     await tapElement(timeOptions);
     await tapElement(
@@ -352,6 +377,7 @@ Future<void> _run() async {
     await destination(WorkspaceArea.journal);
     await _capture('workspace-journal-$device');
     await destination(WorkspaceArea.tasks);
+    await _waitFor((w) => w is Text && w.data == 'Collect sources');
     await _capture('workspace-tasks-$device');
     await destination(WorkspaceArea.files);
     await _capture('library-$device');

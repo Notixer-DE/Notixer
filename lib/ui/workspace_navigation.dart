@@ -5,10 +5,10 @@ import 'workspace_chrome.dart';
 enum WorkspaceArea {
   today('Today', Icons.wb_sunny_outlined),
   files('Files', Icons.folder_outlined),
-  tasks('Tasks', Icons.checklist),
+  tasks('Tasks', Icons.check_circle_outline),
   board('Board', Icons.view_kanban_outlined),
-  study('Study', Icons.school_outlined),
-  journal('Journal', Icons.event_note_outlined),
+  study('Study', Icons.layers_outlined),
+  journal('Journal', Icons.menu_book_outlined),
   more('More', Icons.more_horiz),
   search('Search', Icons.search),
   inbox('Inbox', Icons.inbox_outlined),
@@ -32,7 +32,10 @@ enum WorkspaceArea {
 class WorkspaceNavigation extends StatefulWidget {
   const WorkspaceNavigation({
     super.key,
-    required this.destinations,
+    required this.onCreate,
+    required this.search,
+    required this.syncStatus,
+    this.shortcuts = const [],
     required this.selected,
     required this.onSelect,
     required this.child,
@@ -40,7 +43,10 @@ class WorkspaceNavigation extends StatefulWidget {
     this.actions = const [],
   });
 
-  final List<WorkspaceArea> destinations;
+  final VoidCallback onCreate;
+  final Widget Function(bool expanded) search;
+  final Widget Function(bool expanded) syncStatus;
+  final List<Widget> shortcuts;
   final WorkspaceArea selected;
   final ValueChanged<WorkspaceArea> onSelect;
   final VoidCallback? back;
@@ -56,230 +62,340 @@ class _WorkspaceNavigationState extends State<WorkspaceNavigation> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final rail = workspaceUsesRail(
-        context,
-        constraints.maxWidth,
-        constraints.maxHeight,
-      );
-      final canExtend = rail && constraints.maxWidth >= 800;
-      final extended =
-          canExtend && !(_collapsed ?? constraints.maxWidth < 1200);
-      final destinations = widget.destinations;
-      final selected = widget.selected;
-      final back = widget.back;
-      final index = destinations.indexOf(selected.group);
-      final bottomBar = !rail && MediaQuery.viewInsetsOf(context).bottom == 0;
-      final theme = Theme.of(context);
-      final colors = theme.colorScheme;
-      return Column(
-        children: [
-          Material(
-            color: colors.surface,
-            child: SafeArea(
-              bottom: false,
-              child: SizedBox(
-                height: theme.listTileTheme.minTileHeight == null
-                    ? 52
-                    : (theme.appBarTheme.toolbarHeight ?? 48).clamp(32, 56),
-                child: Row(
-                  children: [
-                    if (back != null) BackButton(onPressed: back),
-                    if (canExtend)
-                      IconButton(
-                        tooltip: extended
-                            ? 'Collapse navigation'
-                            : 'Expand navigation',
-                        icon: Icon(extended ? Icons.menu_open : Icons.menu),
-                        onPressed: () => setState(() => _collapsed = extended),
-                      )
-                    else if (back == null)
-                      const SizedBox(width: 16),
-                    Expanded(
-                      child: Text(
-                        selected == WorkspaceArea.today
-                            ? 'Notixer'
-                            : selected.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleLarge,
-                      ),
+    builder: (context, box) {
+      final rail = workspaceUsesRail(context, box.maxWidth, box.maxHeight);
+      final expanded = rail && !(_collapsed ?? box.maxWidth < 1150);
+      final colors = Theme.of(context).colorScheme;
+      final destinations = [
+        WorkspaceArea.today,
+        WorkspaceArea.files,
+        WorkspaceArea.tasks,
+        if (rail) ...[WorkspaceArea.journal, WorkspaceArea.study],
+        WorkspaceArea.more,
+      ];
+      final area = widget.selected;
+      final group = area == WorkspaceArea.board
+          ? WorkspaceArea.tasks
+          : area.group;
+      final selected = destinations.contains(group)
+          ? group
+          : WorkspaceArea.more;
+      final header = Material(
+        color: colors.surface,
+        child: SafeArea(
+          bottom: false,
+          child: SizedBox(
+            height:
+                Theme.of(context).appBarTheme.toolbarHeight?.clamp(44, 56) ??
+                54,
+            child: Row(
+              children: [
+                if (widget.back != null)
+                  BackButton(onPressed: widget.back)
+                else
+                  const SizedBox(width: 16),
+                if (!rail && area == WorkspaceArea.today) ...[
+                  _mark(context, 28),
+                  const SizedBox(width: 9),
+                ],
+                if (expanded && area == WorkspaceArea.today)
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: widget.search(true),
                     ),
-                    ...widget.actions,
-                    const SizedBox(width: 8),
-                  ],
-                ),
-              ),
+                  )
+                else
+                  Expanded(
+                    child: Text(
+                      area == WorkspaceArea.today ? 'Notixer' : area.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                ...widget.actions,
+                if (!expanded || area != WorkspaceArea.today)
+                  widget.search(false),
+                if (!expanded) widget.syncStatus(false),
+                if (rail) ...[
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: 'Create',
+                    child: FilledButton.icon(
+                      onPressed: widget.onCreate,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('New'),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 12),
+              ],
             ),
           ),
-          const Divider(height: 1),
+        ),
+      );
+      return Column(
+        children: [
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (rail)
-                  WorkspaceSidebar(
-                    child: NavigationRail(
-                      key: const ValueKey('workspace-rail'),
-                      backgroundColor: colors.surface,
-                      useIndicator: true,
-                      indicatorColor: colors.primaryContainer,
-                      selectedLabelTextStyle: theme.textTheme.labelLarge
-                          ?.copyWith(color: colors.onPrimaryContainer),
-                      scrollable: true,
-                      extended: extended,
-                      labelType: extended
-                          ? NavigationRailLabelType.none
-                          : NavigationRailLabelType.all,
-                      selectedIndex: index < 0 ? null : index,
-                      onDestinationSelected: (index) =>
-                          widget.onSelect(destinations[index]),
-                      minExtendedWidth: 176,
-                      destinations: [
-                        for (final destination in destinations)
-                          NavigationRailDestination(
-                            icon: Icon(
-                              destination.icon,
-                              key: ValueKey('workspace-${destination.name}'),
+                  Material(
+                    key: const ValueKey('workspace-rail'),
+                    color: colors.surfaceContainerHighest,
+                    child: SafeArea(
+                      right: false,
+                      child: SizedBox(
+                        width: expanded ? 218 : 80,
+                        child: Column(
+                          children: [
+                            SizedBox(
+                              height: 64,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (expanded) ...[
+                                    const SizedBox(width: 18),
+                                    _mark(context, 32),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Notixer',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleLarge,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                  IconButton(
+                                    tooltip: expanded
+                                        ? 'Collapse navigation'
+                                        : 'Expand navigation',
+                                    onPressed: () =>
+                                        setState(() => _collapsed = expanded),
+                                    icon: Icon(
+                                      expanded ? Icons.menu_open : Icons.menu,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                            label: Text(destination.label),
-                          ),
-                      ],
+                            Expanded(
+                              child: ListView(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: expanded ? 12 : 6,
+                                  vertical: 10,
+                                ),
+                                children: [
+                                  for (final d in destinations)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 5),
+                                      child: _item(
+                                        context,
+                                        d,
+                                        selected,
+                                        expanded: expanded,
+                                        rail: true,
+                                      ),
+                                    ),
+                                  if (expanded) ...widget.shortcuts,
+                                ],
+                              ),
+                            ),
+                            if (expanded && selected != WorkspaceArea.more)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  4,
+                                  12,
+                                  16,
+                                ),
+                                child: _item(
+                                  context,
+                                  WorkspaceArea.settings,
+                                  area,
+                                  expanded: true,
+                                  rail: true,
+                                ),
+                              ),
+                            if (expanded)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  0,
+                                  12,
+                                  12,
+                                ),
+                                child: widget.syncStatus(true),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 Expanded(
                   key: const ValueKey('workspace-content'),
-                  child: MediaQuery.removePadding(
-                    context: context,
-                    removeTop: true,
-                    removeBottom: bottomBar,
-                    child: widget.child,
+                  child: Column(
+                    children: [
+                      header,
+                      const Divider(height: 1),
+                      Expanded(child: widget.child),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
-          if (bottomBar && destinations.isNotEmpty)
-            SizedBox(
-              width: double.infinity,
-              child: _WorkspaceBottomBar(
-                destinations: destinations,
-                selected: selected.group,
-                onSelect: widget.onSelect,
+          if (!rail && MediaQuery.viewInsetsOf(context).bottom == 0)
+            Material(
+              color: colors.surface,
+              shape: Border(top: BorderSide(color: colors.outlineVariant)),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(
+                    children: [
+                      for (final d in destinations) ...[
+                        if (d == WorkspaceArea.tasks)
+                          Expanded(
+                            child: Center(
+                              child: IconButton.filled(
+                                tooltip: 'Create',
+                                onPressed: widget.onCreate,
+                                style: IconButton.styleFrom(
+                                  backgroundColor: colors.primary,
+                                  foregroundColor: colors.onPrimary,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  fixedSize: const Size.square(48),
+                                ),
+                                icon: const Icon(Icons.add, size: 23),
+                              ),
+                            ),
+                          ),
+                        Expanded(child: _item(context, d, selected)),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
         ],
       );
     },
   );
-}
 
-class _WorkspaceBottomBar extends StatelessWidget {
-  const _WorkspaceBottomBar({
-    required this.destinations,
-    required this.selected,
-    required this.onSelect,
-  });
+  Widget _mark(BuildContext context, double size) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: colors.primary,
+        borderRadius: BorderRadius.circular(size * .31),
+      ),
+      child: Text(
+        'N',
+        textScaler: TextScaler.noScaling,
+        style: TextStyle(
+          fontFamily: 'Manrope',
+          height: 1,
+          fontSize: size * .68,
+          fontWeight: FontWeight.w900,
+          color: colors.onPrimary,
+        ),
+      ),
+    );
+  }
 
-  final List<WorkspaceArea> destinations;
-  final WorkspaceArea selected;
-  final ValueChanged<WorkspaceArea> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _item(
+    BuildContext context,
+    WorkspaceArea d,
+    WorkspaceArea selected, {
+    bool expanded = false,
+    bool rail = false,
+  }) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final label = theme.textTheme.labelSmall!;
-    return Material(
-      color: colors.surface,
-      shape: Border(top: BorderSide(color: colors.outlineVariant)),
-      child: SafeArea(
-        top: false,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final count = destinations.length;
-            final capacity = (constraints.maxWidth / 48).floor().clamp(
-              1,
-              count,
-            );
-            final rows = (count / capacity).ceil();
-            final columns = (count / rows).ceil();
-            final width = (constraints.maxWidth / columns).floorToDouble();
-            final text = TextPainter(
-              textDirection: Directionality.of(context),
-              textScaler: MediaQuery.textScalerOf(context),
-              maxLines: 1,
-            );
-            final showLabels = destinations.every((destination) {
-              text.text = TextSpan(text: destination.label, style: label);
-              text.layout();
-              return text.width + 8 <= width;
-            });
-            text.dispose();
-            return Wrap(
-              alignment: WrapAlignment.center,
-              children: [
-                for (final destination in destinations)
-                  SizedBox(
-                    width: width,
-                    child: Semantics(
-                      label: destination.label,
-                      selected: destination == selected,
-                      button: true,
-                      child: Tooltip(
-                        message: destination.label,
-                        excludeFromSemantics: true,
-                        child: InkWell(
-                          key: ValueKey('workspace-${destination.name}'),
-                          onTap: () => onSelect(destination),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Container(
-                                    width: 40,
-                                    height: 28,
-                                    decoration: ShapeDecoration(
-                                      shape: const StadiumBorder(),
-                                      color: destination == selected
-                                          ? colors.primaryContainer
-                                          : Colors.transparent,
-                                    ),
-                                    child: Icon(
-                                      destination.icon,
-                                      color: destination == selected
-                                          ? colors.onPrimaryContainer
-                                          : colors.onSurfaceVariant,
-                                    ),
-                                  ),
-                                  if (showLabels)
-                                    ExcludeSemantics(
-                                      child: Text(
-                                        destination.label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: label.copyWith(
-                                          color: destination == selected
-                                              ? colors.onPrimaryContainer
-                                              : colors.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
+    final active = d == selected;
+    final color = active ? colors.primary : colors.onSurfaceVariant;
+    return Tooltip(
+      message: d.label,
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        selected: active,
+        label: d.label,
+        child: Material(
+          color: active && rail ? colors.primaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: ValueKey('workspace-${d.name}'),
+            onTap: () => widget.onSelect(d),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: expanded ? 12 : 1,
+                  vertical: 5,
+                ),
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final icon = Icon(
+                      d.icon,
+                      color: color,
+                      size: expanded ? 20 : 22,
+                    );
+                    final label = ExcludeSemantics(
+                      child: Text(
+                        d.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            (expanded
+                                    ? theme.textTheme.titleMedium
+                                    : theme.textTheme.labelSmall)
+                                ?.copyWith(
+                                  color: color,
+                                  fontWeight: active
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
                       ),
-                    ),
-                  ),
-              ],
-            );
-          },
+                    );
+                    if (expanded) {
+                      return Row(
+                        children: [
+                          icon,
+                          const SizedBox(width: 12),
+                          Expanded(child: label),
+                        ],
+                      );
+                    }
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        icon,
+                        if (MediaQuery.textScalerOf(context).scale(11) * 4.5 <=
+                            box.maxWidth) ...[
+                          const SizedBox(height: 4),
+                          label,
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
