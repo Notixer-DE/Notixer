@@ -16,6 +16,7 @@ import 'package:noter/ui/editor_pane.dart';
 import 'package:noter/main.dart';
 import 'package:noter/ui/markdown_editor.dart';
 import 'package:noter/ui/markdown_preview.dart';
+import 'package:noter/ui/markdown_mermaid.dart';
 import 'package:noter/ui/media_page.dart';
 import 'package:noter/ui/todo_list_page.dart';
 import 'package:noter/ui/wiki_link_suggestions.dart';
@@ -209,6 +210,38 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'Mermaid toolbar saves portable Markdown and reopens the diagram',
+    (tester) async {
+      await open(tester, const Size(1440, 1000));
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('markdown-source'));
+      await tester.enterText(field, '## Study plan\n');
+      await tester.ensureVisible(find.byTooltip('Mermaid diagram'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Mermaid diagram'));
+      await tester.pumpAndSettle();
+      const diagram = 'flowchart LR\n  A --> B';
+      await tester.enterText(find.byType(TextField), diagram);
+      await tester.tap(find.byTooltip('Insert diagram'));
+      await tester.pumpAndSettle();
+      const expected = '## Study plan\n\n```mermaid\n$diagram\n```\n';
+      expect(tester.widget<TextField>(field).controller!.text, expected);
+      var done = false;
+      FileGateway.beforeClose!().then((saved) => done = saved);
+      await markdownIo(tester, () => done);
+      final bytes = await tester.runAsync(() => repository.load(a.id));
+      expect(MarkdownDocument.decode(bytes!).source, expected);
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, const Size(390, 844));
+      expect(
+        tester.widget<DiagramPreview>(find.byType(DiagramPreview)).source,
+        diagram,
+      );
+    },
   );
 
   testWidgets('Tab indents selected source lines and code blocks render', (

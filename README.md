@@ -34,6 +34,15 @@ Open **More → Settings → Keyboard shortcuts** to change tool and navigation 
 
 ## Markdown
 
+- In **Edit**, choose **Mermaid diagram** beside **Code block**. Pick a template or type Mermaid in the live editor, then press the check mark. To edit an existing diagram with a live preview, select the entire fenced block first. Closing the editor cancels the change.
+- In **Read**, tap a diagram for fullscreen pan and zoom. Rendering runs offline with [mermaid_flutter](https://pub.dev/packages/mermaid_flutter). Source stays in ordinary Markdown. Diagrams over 16,000 characters or 300 lines stay available as source only. Syntax support may differ from Mermaid.js.
+
+```mermaid
+flowchart LR
+  A[Write] --> B[Review]
+  B --> C[Publish]
+```
+
 - Switch between editable CommonMark/GFM source and a formatted reading view with interactive checklists.
 - Use **Edit** to update the title or source. Links to Markdown notes open **Read**, including links to headings. Checklist boxes remain interactive in the formatted view.
 - **Tab** inserts four spaces, or indents all selected lines. **Shift+Tab** removes one indentation level. Selection direction and existing line endings are preserved.
